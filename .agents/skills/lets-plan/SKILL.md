@@ -31,11 +31,12 @@ artifact is still needed.
    lets backlog find <branch>
    ```
 
-   Of the `issues` it prints, keep the one whose title starts with
-   `<branch> — `. Its `key` is `<i>`. If none or several match, say
-   that `lets-plan` needs the issue number, and stop. When it prints an
-   `error`, show the user its `message`, and stop. For `no-backlog`, say to run the
-   `lets-setup-backlog` skill.
+   Of the issues in its `issues` field, keep the one whose title starts
+   with `<branch> — `. Its `key` field is `<i>`. If none or several
+   match, say that `lets-plan` needs the issue number, and stop. When it
+   prints an `error` field, show the user its `message` field, and
+   stop. For `error: no-backlog`, say to run the `lets-setup-backlog`
+   skill.
 
 ## Plan
 
@@ -68,3 +69,8 @@ openspec instructions apply --change <name> --json
 - Never plan on the default branch.
 - Never build, and offer no handoff.
 - Write no artifact yourself. The skills you invoke write them.
+- When the prompt has an `## Author` section, put its `Co-Authored-By`
+  line in the trailer block of every commit this step makes: the
+  message's last paragraph, after a blank line, with any other
+  trailers. Git reads trailers only from that paragraph, and review
+  plan reads this one to find the plan's model family.

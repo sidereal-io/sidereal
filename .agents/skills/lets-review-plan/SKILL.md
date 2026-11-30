@@ -51,21 +51,38 @@ Find who wrote the plan. First answer wins:
 
 - **A provenance note** on the plan.
 - **The commits' trailers**, for an OpenSpec change. Each family named in
-  the `Co-Authored-By` lines of the plan's commits is an author. `<base>` is
-  the pull request's base, from `gh pr view --json baseRefName`:
+  the `Co-Authored-By` lines of the plan's commits is an **author family**,
+  and every one counts. `<base>` is the pull request's base, from
+  `gh pr view --json baseRefName`:
 
   ```bash
   git log --format='%(trailers:key=Co-Authored-By,valueonly)' <base>..HEAD -- openspec/changes/<name>/ docs/decisions/ | sort -u
   ```
+
+  A plan step that `lets-go` runs adds a value of `<family>` or
+  `<family>/<model>`, such as `gpt/gpt-6-luna` or `gemini`: `lets`
+  names the model it started, and the step copies it. Such a value names
+  the family before the first `/`: `gpt`, `claude` or `gemini`. A value
+  in another form that names a family, such as a harness's
+  `Claude Opus 5.5 <noreply@anthropic.com>`, names that family too.
+
+  For a plan commit with no such line, the author is you if you wrote it
+  in this session, such as a revision after a REVISE verdict. Your family
+  is then an author family too, along with every family the trailers
+  name.
 
 - **This session** — you wrote or shaped the plan here.
 - **Ask the author.** Do not guess. A wrong answer turns the review into a
   rubber stamp.
 
 A session that cannot ask, such as `lets-go`'s review plan step, takes its
-own family as the author's when nothing above answers. It usually runs in
-the same harness as the plan step, so its own family is its best estimate.
-The report then says that the plan's author was not recorded.
+own family as the author's only when nothing above answers, and for an
+OpenSpec change only when no plan commit carries a `Co-Authored-By`
+trailer that names a family. It usually runs in the same harness as the
+plan step, so its own family is its best estimate. The report then says
+that the plan's author was not recorded. When a trailer names a family,
+do not take your own family as this fallback, and do not say the author
+was not recorded.
 
 Then [run the review](#run-the-review).
 
@@ -87,17 +104,19 @@ In a `lets-go` step, return `needs-input` whenever this skill asks the user.
 2. Ask what can run. From the repo root, run:
 
    ```bash
-   lets delegate review instructions --for plan
+   lets delegate step instructions --for review-plan
    ```
 
    It prints one JSON line. `options` is the **listed models**, the ones the
    resolver can run now. `guidance` is the user's prose for plan reviews,
-   from `delegate.review.plan.guidance` in the `lets` config, or `null`.
+   from `delegate.review-plan.guidance` in the `lets` config, or `null`.
    If it exits non-zero, stop, and show the user its stderr.
 3. Keep the **allowed models**: the listed models left after guidance
    exclusions. Rank the allowed models: the guidance first, then families
-   other than the author's, then the order the options came in. A model's
-   family is the part before the first `/`.
+   outside every author family, then the order the options came in. A
+   model's family is the part before the first `/`. For example, with
+   `gpt` and `claude` authors and no preference in the guidance, the
+   `gemini` options rank first, and the rest keep the order they came in.
 
    Leave out a model the guidance rules out. The guidance only ranks and
    filters the listed models.
@@ -113,30 +132,43 @@ In a `lets-go` step, return `needs-input` whenever this skill asks the user.
    and take the [subagent step](#review-in-a-subagent).
 4. Run the review with one `--model` per ranked allowed model, best first,
    such as `--model <first> --model <second>`. `<family>` is the author's family:
-   `gpt`, `claude` or `gemini`.
+   `gpt`, `claude` or `gemini`. The option takes one family, so with more
+   than one author family, pass one of them. The CLI's `independent`
+   value then compares the reviewer with that family alone; it does not
+   establish independence from the other author families.
 
    ```bash
-   lets delegate review run --for plan --name <change>-plan-review \
+   lets delegate step run --for review-plan --name <change>-plan-review \
      --prompt-file .workspace/<change>-review-prompt.md \
      --source-family <family> --effort <tier> --model <first> --model <second> \
-     > .workspace/<change>-review-raw.md 2> .workspace/<change>-review-meta.txt
+     > .workspace/<change>-review-report.json 2> .workspace/<change>-review-meta.txt
    ```
 
 5. Act on its exit code:
-   - **0**: the findings are in the raw file. The meta file's last line is
-     JSON. It names what the review was for, the resolver, the family and
-     model that answered, and whether the review was independent. Then
-     read on below this list: note the commit, and check what the review
-     read.
+   - **0**: the report file holds one JSON line, the report. Read its
+     `outcome`:
+     - `done`: the findings are the report's `findings`, the reviewer's
+       final message unchanged. Save them to
+       `.workspace/<change>-review-raw.md`, the file the subagent step
+       writes too. The meta file's last line is JSON. It names what the
+       review was for, the resolver, the family and model that answered,
+       and whether the review was independent. Then read on below this
+       list: note the commit, and check what the review read.
+     - `failed`: the reviewer did not finish its review. Its session
+       failed, gave an empty final message, or changed files outside
+       `.workspace/`. Record no review. Show the user the report's
+       `reason` and the meta file, and stop. Do not run the command again
+       until something has changed.
    - **3**: no fresh session can run here, for example because no resolver
      started one, or every model was refused. Take the [subagent
      step](#review-in-a-subagent).
    - **Anything else**: stop. Show the user the meta file and the exit code.
      Do not run the command again until something has changed.
 
-`lets delegate review run` sends the first model to the resolver, and the
-next one each time a model is refused. When only the author's family can
-run, the review still runs, and the meta line says `"independent": false`.
+`lets delegate step run` sends the first model to the resolver, and the
+next one each time a model is refused. When only author families can
+run, the review still runs. The meta line says `"independent": false` when
+the reviewer is the `--source-family` family.
 Never review in the author's own session.
 
 Note the commit you reviewed: the short form of the `<head>` you noted in
@@ -145,11 +177,13 @@ after the verdict.
 
 The report also records how the review ran, as the reviewer context:
 
-- `fresh context, other family` when the meta line says `"independent": true`;
-- `fresh context, same family` when it says `"independent": false`;
+- `fresh context, other family` when the meta line says `"independent": true`
+  and the reviewer's family is outside every author family;
+- `fresh context, same family` when it says `"independent": false`, or when
+  the reviewer's family is an author family;
 - `subagent, other family` only when the tool's own output identifies a
-  family other than the author's;
-- `subagent, same family` when the tool identifies the author's family;
+  family outside every author family;
+- `subagent, same family` when the tool identifies an author family;
 - `subagent, family not evidenced` when the tool does not identify it.
 
 ### Check what the review read
@@ -159,7 +193,8 @@ commit. Either way, the review read other code than yours. After exit 0,
 check that:
 
 - the meta line's `checkout` is `<checkout>` and its `commit` is `<head>`;
-- the raw file's last line is `Read: <checkout> <head>`.
+- the last line of the findings, in the raw file, is
+  `Read: <checkout> <head>`.
 
 After the [subagent step](#review-in-a-subagent) there is no meta line, so
 check only its `Read:` line.
@@ -172,7 +207,7 @@ When everything matches, go on to [Check the findings](#check-the-findings).
 
 ### Review in a subagent
 
-Take this step only when `lets delegate review run` exits 3, when the
+Take this step only when `lets delegate step run` exits 3, when the
 listed models are empty, or when the user explicitly chooses it after the
 excluded-all stop. A fallback must respect the guidance exclusions. If no
 permitted subagent can run, stop and ask the user. Run the prompt at the selected effort in a
@@ -182,8 +217,8 @@ cannot write files.
 Save its output to `.workspace/<change>-review-raw.md`. Run `git status --porcelain` before and after, and stop if they differ.
 
 Record the family that answered, and `independent: no` unless the subagent
-was another family and the tool's own output names it. Do not run the review
-in this session. Then [check what the review read](#check-what-the-review-read).
+was outside every author family and the tool's own output names it. Do not
+run the review in this session. Then [check what the review read](#check-what-the-review-read).
 
 This costs real tokens. Never loop it. Run again only when the plan or the
 question changed.
@@ -329,9 +364,14 @@ history is auditable.
 
 ## Report
 
-List every finding with its check, most severe first. Name the family that
-reviewed, how the review ran, and whether it was independent. When *Find the
-author* took your own family, say that the plan's author was not recorded.
+List every finding with its check, most severe first. Name every author
+family, the family that reviewed, how the review ran, and whether it was
+independent. Say `independent: yes` only when the reviewer's family is
+outside every author family, whatever the CLI's `independent` value says.
+For example, with `gpt` and `claude` authors, `--source-family gpt` and a
+`claude` reviewer, the meta line says `"independent": true`, and the report
+says `independent: no`. When *Find the author* took your own family, say
+that the plan's author was not recorded.
 
 For an OpenSpec change, also put the review in the pull request description,
 under **Plan review**. The person who merges sees it there, and a later
@@ -354,6 +394,7 @@ line starts `- **Verdict:** `, so a later check can read it.
 
 Reviewed: <sha>
 
+- **Authors:** <every author family, or "not recorded; took <family>">
 - **Reviewer:** <family/model>, <reviewer context>, independent: <yes or no>
 - **Round:** <n>. Prior round: <its verdict, or none>
 - **Vocabulary inputs:** <the glossary paths and the reference the prompt carried>

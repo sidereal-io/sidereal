@@ -17,7 +17,12 @@ that is for the epic run's own session, not for this one.
 
 [Read the request](../SKILL.md#read-the-request) sends the run here,
 after [Read the settings](../SKILL.md#read-the-settings) has found the
-default branch and the current branch, `<branch>`.
+default branch and the current branch, `<branch>`. A story run's child
+checks only that `<branch>` is `<name>`, in action 2 below. It does not
+read whether its checkout is a
+[checkout at the default branch](terms.md#checkout-at-the-default-branch):
+[Read the settings](../SKILL.md#read-the-settings) runs none of those
+checks in a story run's child.
 
 1. Take these from the story prompt: `<i>`, `<name>` and `<parent>`
    from its first line; `<issue-url>`, `<schema>` and `<route line>`
@@ -47,7 +52,7 @@ default branch and the current branch, `<branch>`.
    [subagent step](subagent.md#run-a-step-in-a-subagent) on that step's
    exit 3. Each step's prompt holds `<mode>` from the story prompt, and
    the story prompt's `## Stack` section when it has one, as
-   [Write the prompt](step-prompt.md#write-the-prompt) says.
+   [Run a step](../SKILL.md#run-a-step) says.
 
    When the story prompt ends with an `## Answers` section, first
    [Give the answers to the step](#give-the-answers-to-the-step) at the

@@ -9,12 +9,13 @@ same time, each in a git worktree of its own, and starts the next wave
 once every story of this one is settled. Each story ends at a pull
 request ready for review, and the epic run ends with one line per
 story. The epic run claims each story, routes it and creates its
-worktree itself, and its own checkout stays on the default branch. A
+worktree itself, and its own checkout stays where it is. A
 child `lets-go` session then walks the story's steps in its worktree,
 in the background, so the epic run's context grows by a few lines per
 story. When no child session can start, the epic run walks the story's
-steps in its own session, once the wave's children have ended. An epic
-with no open stories is not shaped yet.
+steps in its own session, once the wave's children have ended.
+[Check the issue](../SKILL.md#check-the-issue) sends an epic here only
+when it has open stories.
 
 ## Run the epic
 
@@ -27,18 +28,11 @@ and create no branch for it. The epic run claims each story it builds,
 as for any picked issue.
 
 1. **Start the epic run,** the first time the run reaches this part.
-   When the epic has no open sub-issues, print:
-
-   ```text
-   #<parent> has no open stories. lets-go does not shape an empty epic yet: run the lets-shape skill on #<parent>.
-   ```
-
-   Then stop, claiming nothing and creating no branch. Otherwise,
-   write `.workspace/lets-go/epic-<parent>-lines.txt` afresh, empty,
-   and `.workspace/lets-go/epic-<parent>-children.txt` beside it, so
-   that nothing of an earlier epic run mixes into this one. The lines
-   file holds each story's line, and the children file each child this
-   run waits for, as [Wait for the wave](#wait-for-the-wave) says:
+   First write `.workspace/lets-go/epic-<parent>-lines.txt` afresh,
+   empty, and `.workspace/lets-go/epic-<parent>-children.txt` beside
+   it, so that nothing of an earlier epic run mixes into this one. The
+   lines file holds each story's line, and the children file each child
+   this run waits for, as [Wait for the wave](#wait-for-the-wave) says:
 
    ```bash
    mkdir -p .workspace/lets-go
@@ -108,11 +102,21 @@ as for any picked issue.
 
    Last, sort the stories not settled yet into waves: sets of stories
    that no chain of blocked-by links joins, and whose packets name no
-   overlapping path under **Relevant code**. When every story is
+   overlapping path that both stories may change: a path under
+   **Changed paths**, or under **Relevant code** for a packet that has no
+   **Changed paths** line. A story that waits over a shared path, with
+   no blocked-by link, only waits so that the two stories do not change
+   the same files at the same time. It is not stacked: its branch starts
+   from the default branch, without the earlier story's changes, and its
+   pull request targets the default branch. The two pull requests can
+   conflict: either one can merge first, and the one merged second may
+   need its conflicts resolved. Only a blocked-by link stacks a story, as
+   [Stack the story](#stack-the-story) says. When every story is
    settled here, run no `waves` command and print no waves: go to
-   [End of the run](../SKILL.md#end-of-the-run). Otherwise, `<keys>`
-   are the keys of the epic's stories in this repository that are not
-   settled yet, in the epic's order, joined by commas, such as
+   [End of the run](../SKILL.md#end-of-the-run), once you have
+   [reported the maps' edits](#report-the-maps-edits). Otherwise,
+   `<keys>` are the keys of the epic's stories in this repository that
+   are not settled yet, in the epic's order, joined by commas, such as
    `283,285,286,287`:
 
    ```bash
@@ -124,7 +128,7 @@ as for any picked issue.
    exit 1, act as [Backlog errors](../SKILL.md#backlog-errors) says,
    with the error the file holds.
 
-   Otherwise print the waves, from the file's `waves`, in order. First
+   Otherwise print the waves, from the file's `waves` field, in order. First
    print:
 
    ```text
@@ -132,17 +136,17 @@ as for any picked issue.
    ```
 
    Then print each wave's line. `<wave>` is the wave's number,
-   counted from 1. `<wave-stories>` is the `label` of each of the
-   wave's stories, in the order the command gives, joined by `, `:
+   counted from 1. `<wave-stories>` is the `label` field of each of
+   the wave's stories, in the order the command gives, joined by `, `:
 
    ```text
    Wave <wave>: <wave-stories>
    ```
 
    After each wave's line but the first, print one line for each story
-   of that wave, in the same order. `#<other>` is the story's
-   `waitsFor` label, and `<reason>` is its `reason`, as the command
-   prints them:
+   of that wave, in the same order. `#<other>` is the label in the story's
+   `waitsFor` field, and `<reason>` is its `reason` field, as the
+   command prints them:
 
    ```text
    #<story> waits for #<other>: <reason>.
@@ -254,8 +258,8 @@ as for any picked issue.
 
    Before each pick, read
    `.workspace/lets-go/epic-<parent>-waves.json`, which *Start the epic
-   run* wrote. The current wave is the first of its `waves` that holds a
-   story not settled yet. A wave can have no such
+   run* wrote. The current wave is the first in its `waves` field that
+   holds a story not settled yet. A wave can have no such
    story before its turn, such as when each of its stories depends on a
    story that stopped: skip it.
 
@@ -332,9 +336,10 @@ as for any picked issue.
        with `lets backlog item <story>`. On an error, act as
        [Backlog errors](../SKILL.md#backlog-errors) says. The reason is
        `blocked by #<blocker>`, naming each open issue in its
-       `blockedBy` that is not a met story; else `assigned to <login>`,
-       naming each login in its `assignees`; else its `status`, `kind`
-       or `priority`, such as `its Status is Done`.
+       `blockedBy` field that is not a met story; else
+       `assigned to <login>`, naming each login in its `assignees`
+       field; else its `status` field, `kind` field or `priority` field,
+       such as `its Status is Done`.
        For a story passed in `--started`, `lets backlog ready` keeps one
        assigned to the signed-in user, so that assignee is no reason:
        name only the other logins, and with none, go on to the next
@@ -347,6 +352,10 @@ as for any picked issue.
      A story whose child this run started is not settled by the pick:
      give no `not built` line to a story that the children file lists.
      Then go to [Wait for the wave](#wait-for-the-wave).
+
+Next: [Check the issue](../SKILL.md#check-the-issue), with the story the
+epic run picked; [End of the run](../SKILL.md#end-of-the-run) when no
+story is left.
 
 ### Settle a story
 
@@ -502,7 +511,30 @@ for a story whose child could not start, which this session walks.
 3. Once no child runs and the file lists no `walk` story, the current
    wave is settled. When a later wave holds a story not settled yet,
    go back to *Pick the next story*, which picks from that wave.
-   Otherwise go to [End of the run](../SKILL.md#end-of-the-run).
+   Otherwise go to [End of the run](../SKILL.md#end-of-the-run), once
+   you have [reported the maps' edits](#report-the-maps-edits).
+
+### Report the maps' edits
+
+Discovery's edits to the maps reach a pull request only through the
+first story the epic run claims, as
+[Commit the map in an epic run](shape.md#commit-the-map-in-an-epic-run)
+says. Run this before [End of the run](../SKILL.md#end-of-the-run)
+whenever a shape step ran in this run. Otherwise skip it. The edits are
+still in the epic run's checkout when the epic run claimed no story, or
+a story it claimed stopped before its map commit. When that commit
+succeeded, the status command lists nothing.
+
+Run the status command of
+[Commit the map in an epic run](shape.md#commit-the-map-in-an-epic-run)
+in the epic run's own checkout. When it lists a path, name each one,
+and say that they hold the discovery's edits, uncommitted in the epic
+run's checkout. Say to commit or discard them before the next run,
+because the next run stops on them. This is what
+[Name the maps' edits](shape.md#name-the-maps-edits) says
+for a run that stops after discovery and before
+[Claim](../SKILL.md#claim): the discovery has finished, so no later run
+resumes it.
 
 ## Start the story run
 
@@ -517,47 +549,36 @@ works only in `<path>`, so the children of a wave never write in the
 same checkout. The epic run's own files for the story, its prompt,
 answers, report and meta files, stay in this checkout.
 
-1. **Write the story prompt.** Copy the frame below to
-   `.workspace/lets-go/<name>-story-prompt.md` in this checkout, and
-   fill in each `<...>`. `<schema>`, `<route line>` and `<mode>` are
-   the ones [Enter the branch](../SKILL.md#enter-the-branch),
+1. **Write the story prompt.** From the repo root, run
+   `lets go step-prompt --for story` with the story's values, and send
+   its stdout to `.workspace/lets-go/<name>-story-prompt.md` in this
+   checkout, through a new file that moves into place only when the
+   command exits 0, as [Run a step](../SKILL.md#run-a-step) does. Quote each value for the shell, as
+   [Run a step](../SKILL.md#run-a-step) says. `<schema>`,
+   `<route line>` and `<mode>` are the ones
+   [Enter the branch](../SKILL.md#enter-the-branch),
    [Route](../SKILL.md#route) and
    [Set the question mode](../SKILL.md#set-the-question-mode) set for
-   the story. For a stacked story only, put the `## Stack` section of
-   [Write the prompt](step-prompt.md#write-the-prompt) between
-   `## What to run` and `## Questions`, filled with the same
-   `<blocker>`, `<blocker-branch>` and `<blocker-pr>` as the story's
-   step prompts. The prompt of a story that is not stacked holds no
-   `## Stack` section.
+   the story.
 
-   ```text
-   You run a story run of a lets-go epic run: #<i>, for the change <name>, under #<parent>.
-   Issue: #<i>, <issue-url>. Branch: <name>. Schema: <schema>. <route line>
-
-   ## What to run
-
-   Invoke the `lets-go` skill for this story run, and stop where it
-   stops. The epic run has already claimed #<i>, routed it and checked
-   the branch `<name>` out in the worktree `<path>`, which is your
-   checkout and repository root. Claim nothing, route nothing, stay on
-   `<name>`, and work only in `<path>`. Walk the step table, and run
-   each step that is not done.
-
-   ## Questions
-
-   The question mode is <mode>. The epic run applies it, so answer no
-   step's question yourself, at either mode. Pass each question up in
-   your report, with the step's recommendation. Never ask the user in
-   this session: nobody here can answer.
-
-   ## The report
-
-   End your final message with one step report: a fenced block tagged
-   step-report, holding one YAML mapping, as lets-go says for a story
-   run's child. Its outcome is done, with the pull request as its first
-   evidence line; needs-input, with the step's questions; or failed,
-   with the reason.
+   ```bash
+   lets go step-prompt --for story --name '<name>' --issue '<i>' \
+     --issue-url '<issue-url>' --parent '<parent>' --checkout '<path>' \
+     --schema '<schema>' --route '<route line>' --questions <mode> \
+     > .workspace/lets-go/<name>-story-prompt.md.new &&
+     mv .workspace/lets-go/<name>-story-prompt.md.new .workspace/lets-go/<name>-story-prompt.md
    ```
+
+   For a stacked story only, add
+   `--blocker '<blocker>' --blocker-branch '<blocker-branch>' --blocker-pr '<blocker-pr>'`,
+   with the same values as the story's step prompts, so that the story
+   prompt holds the same `## Stack` section. For a story that is not
+   stacked, pass none of the three, and the story prompt holds no
+   `## Stack` section. If the command exits non-zero, remove
+   `.workspace/lets-go/<name>-story-prompt.md.new`, show the user the
+   command's stderr, and stop, as
+   [A stop in an epic run](#a-stop-in-an-epic-run) says: the story's
+   reason is its stderr.
 
 2. **Clear the story's answers and rounds,** so that the story run
    starts with no answers and no counted rounds. The answers file is in
@@ -582,7 +603,7 @@ answers, report and meta files, stay in this checkout.
    ```
 
    It prints one JSON line, as for a step. Its `guidance` comes from
-   `delegate.step.story.guidance` in the `lets` config. If it exits
+   `delegate.story.guidance` in the `lets` config. If it exits
    non-zero, show the user its stderr, and stop, as
    [A stop in an epic run](#a-stop-in-an-epic-run) says: the story's
    reason is its stderr. Rank its `options` as
@@ -778,7 +799,7 @@ before
 [Find the source of demand](../SKILL.md#find-the-source-of-demand)
 runs for the story. The story is `<i>` and `<story>`, and `<name>` is
 its change name. The open blockers are the entries of the story's
-`blockedBy`, from the blocker read, whose `state` is `OPEN`.
+`blockedBy` field, from the blocker read, whose `state` is `OPEN`.
 
 1. Read the story's pull request:
 
@@ -828,11 +849,11 @@ It returns one of these results:
   `## Stack` section, and its line ends `, stacked on #<blocker>`.
 - `not-stacked`: the story is not stacked. When its pull request's base
   was a merged blocker's branch, the base is now `<default>`.
-- `settled`: [Stack the story](#stack-the-story) settled the story.
-- `fetch-failed`: [Stack the story](#stack-the-story) could not fetch a
-  blocker's branch. It carries `<blocker-branch>` and Git's error.
-- `edit-failed`: the pull request's base could not be moved. It carries
-  gh's error.
+- `settled` and `fetch-failed`: [Stack the story](#stack-the-story)
+  returned it, as that section's list says.
+- `edit-failed`:
+  [Read a pull request's base](#read-a-pull-requests-base) returned it,
+  as that section's list says.
 - `read-failed`: the story's pull request could not be read. It carries
   gh's error.
 
@@ -852,7 +873,7 @@ story, [Claim](../SKILL.md#claim) does not run: the step prompts'
 branch, before
 [Find the source of demand](../SKILL.md#find-the-source-of-demand) runs
 for the story. The open blockers are the entries of the story's
-`blockedBy`, from the blocker read, whose `state` is `OPEN`.
+`blockedBy` field, from the blocker read, whose `state` is `OPEN`.
 
 1. Read the open pull requests again, and find the met stories as
    *Pick the next story*, in [Run the epic](#run-the-epic), does. A
@@ -889,8 +910,9 @@ for the story. The open blockers are the entries of the story's
 5. When no open blocker's branch contains all the others, settle the
    story with
    `not built, blocked by #<a> and #<b>, on different branches`, naming
-   every open blocker. Name three or more as `#<a>, #<b> and #<c>`.
-   Return `settled`.
+   every open blocker. Name three or more as `#<a>, #<b> and #<c>`:
+   `<c>` is the third such open blocker, as its key, as `<a>` and `<b>`
+   are the first and second. Return `settled`.
 6. With a base, `<blocker>` is the base, `<blocker-branch>` its branch
    and `<blocker-pr>` the number of its pull request. Print:
 
@@ -964,7 +986,7 @@ On a stop in a story run, take these actions in order.
 3. Find the stories that depend on `<failed>`, and settle them. For
    each story of the epic, in this repository and not settled yet, run
    `lets backlog item <story>`. Keep the `key` of each entry of its
-   `blockedBy` whose `state` is `OPEN` and whose `url` is the `url` of
+   `blockedBy` field whose `state` is `OPEN` and whose `url` is the `url` of
    a story of the epic in this repository. A blocker in another
    repository can share its key with a story here, so a key alone never
    makes a story a dependent.
@@ -993,7 +1015,7 @@ On a stop in a story run, take these actions in order.
    came from a child's report or a walk in this session. Every story
    settled in actions 2 and 3 is passed in `--exclude` of the next
    pick, so none of them is picked. Run no `git switch`: the epic run's
-   checkout stays on `<default>`.
+   checkout stays where it is.
 
 The epic run retries no failed step: running `lets-go` again on the
 failed story's branch carries on, as for any run. The end of the epic
