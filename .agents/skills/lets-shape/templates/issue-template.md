@@ -12,7 +12,7 @@ Title: `Epic: <capability>`
 
 ```markdown
 > Discovery status: in-progress — next phase: <personas | journey-map | moscow | stories | finalize>
-> Input: <file path, issue link, or "conversation, YYYY-MM-DD">
+> Input: <#<i> for an issue, the file path, the idea word for word, or "conversation, YYYY-MM-DD">
 > Map: <path>
 
 ## Scope
@@ -40,7 +40,16 @@ Title: `Epic: <capability>`
 ## Open questions
 
 - <question, until resolved> (only while the run is in progress)
+
+## Original description
+
+<the epic's body from before Ingest, word for word> (optional)
 ```
+
+`## Original description` appears only when the parent is an empty epic
+that discovery shaped in place, and its old body was not empty. It stays
+the last section of the body for good. Such a parent keeps the epic's own
+title instead of `Epic: <capability>`.
 
 `Map:` names the run's discovery map, from the repository root, such as
 `openspec/discovery.md` or `openspec/discovery/<product>.md`.
@@ -62,12 +71,14 @@ Title: `<kebab-story-name> — <one-line outcome>`
 - **Why this story / why now**: <rationale; the first story is the walking skeleton>
 - **Depends on**: <#N, #N — or "nothing">
 - **Scope**: in: <2-5 items> / out: <1-2 items>
-- **Relevant code**: <paths / modules found during exploration, or "new">
+- **Relevant code**: <paths / modules found during exploration, including files the story only reads, or "new">
+- **Changed paths**: <`path`, `path` — each path the story creates, edits or deletes, in a code span of its own, never a path it only reads; leave the line out when you cannot name them> (optional)
 ```
 
 When the run fits one story, the parent issue takes this shape instead, keeping the
 status line, input reference and `Map:` line above the outcome. The status line
-stays until the run finalizes; the `Input:` and `Map:` lines stay for good.
+stays until the run finalizes; the `Input:` and `Map:` lines stay for good. So does
+an `## Original description` section, at the end of the body.
 
 ## Bug issue
 
@@ -79,7 +90,8 @@ Title: `<kebab-bug-name> — <one-line outcome>`
 - **Expected**: <what should happen>
 - **Actual**: <what happens, with the error text if there is one>
 - **How to reproduce**: <steps, or the command>
-- **Relevant code**: <paths / modules, or "unknown">
+- **Relevant code**: <paths / modules, including files the fix only reads, or "unknown">
+- **Changed paths**: <`path`, `path` — each path the fix creates, edits or deletes, in a code span of its own, never a path it only reads; leave the line out when you cannot name them> (optional)
 - **Scope**: in: <1-3 items> / out: <1-2 items>
 ```
 

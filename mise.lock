@@ -3,50 +3,50 @@
 lockfile_version = 3
 
 [[tools.gh]]
-version = "2.105.0"
+version = "2.106.0"
 backend = "aqua:cli/cli"
 specifiers = ["2"]
 
 [tools.gh."platforms.linux-arm64"]
-checksum = "sha256:b1278c75107423d818f1937fd92cafc9e5e9b606631568f68d7fb816f5885a02"
-url = "https://github.com/cli/cli/releases/download/v2.105.0/gh_2.105.0_linux_arm64.tar.gz"
-url_api = "https://api.github.com/repos/cli/cli/releases/assets/761188590"
+checksum = "sha256:5e8a0c51e1a8345f36bd0b8bb88604b6a5388df16f3ab3e3b9b6d794fa223a67"
+url = "https://github.com/cli/cli/releases/download/v2.106.0/gh_2.106.0_linux_arm64.tar.gz"
+url_api = "https://api.github.com/repos/cli/cli/releases/assets/793444867"
 provenance = "github-attestations"
 
 [tools.gh."platforms.linux-arm64-musl"]
-checksum = "sha256:b1278c75107423d818f1937fd92cafc9e5e9b606631568f68d7fb816f5885a02"
-url = "https://github.com/cli/cli/releases/download/v2.105.0/gh_2.105.0_linux_arm64.tar.gz"
-url_api = "https://api.github.com/repos/cli/cli/releases/assets/761188590"
+checksum = "sha256:5e8a0c51e1a8345f36bd0b8bb88604b6a5388df16f3ab3e3b9b6d794fa223a67"
+url = "https://github.com/cli/cli/releases/download/v2.106.0/gh_2.106.0_linux_arm64.tar.gz"
+url_api = "https://api.github.com/repos/cli/cli/releases/assets/793444867"
 provenance = "github-attestations"
 
 [tools.gh."platforms.linux-x64"]
-checksum = "sha256:79e7ab5db738c48777b696e374f8b428f0647debfb424f44d2f426370407fe2f"
-url = "https://github.com/cli/cli/releases/download/v2.105.0/gh_2.105.0_linux_amd64.tar.gz"
-url_api = "https://api.github.com/repos/cli/cli/releases/assets/761188566"
+checksum = "sha256:a476449fa9625413c54a3734eded62e9e480e49f421ff08e7f3b3879c059a033"
+url = "https://github.com/cli/cli/releases/download/v2.106.0/gh_2.106.0_linux_amd64.tar.gz"
+url_api = "https://api.github.com/repos/cli/cli/releases/assets/793444853"
 provenance = "github-attestations"
 
 [tools.gh."platforms.linux-x64-musl"]
-checksum = "sha256:79e7ab5db738c48777b696e374f8b428f0647debfb424f44d2f426370407fe2f"
-url = "https://github.com/cli/cli/releases/download/v2.105.0/gh_2.105.0_linux_amd64.tar.gz"
-url_api = "https://api.github.com/repos/cli/cli/releases/assets/761188566"
+checksum = "sha256:a476449fa9625413c54a3734eded62e9e480e49f421ff08e7f3b3879c059a033"
+url = "https://github.com/cli/cli/releases/download/v2.106.0/gh_2.106.0_linux_amd64.tar.gz"
+url_api = "https://api.github.com/repos/cli/cli/releases/assets/793444853"
 provenance = "github-attestations"
 
 [tools.gh."platforms.macos-arm64"]
-checksum = "sha256:2a5d03103ae444927383b93d9ffd65579a26e2eb900ce1cf11f55258d5319ded"
-url = "https://github.com/cli/cli/releases/download/v2.105.0/gh_2.105.0_macOS_arm64.zip"
-url_api = "https://api.github.com/repos/cli/cli/releases/assets/761188673"
+checksum = "sha256:22b2b723dfbc69b6022b1b08604ff51c0db5aa8b6774b4ced1a47b8413a995d6"
+url = "https://github.com/cli/cli/releases/download/v2.106.0/gh_2.106.0_macOS_arm64.zip"
+url_api = "https://api.github.com/repos/cli/cli/releases/assets/793444946"
 provenance = "github-attestations"
 
 [tools.gh."platforms.macos-x64"]
-checksum = "sha256:23602cbccbbdc6285a8520745b714cb927ce2ca621779373c2a20cd8e33fda66"
-url = "https://github.com/cli/cli/releases/download/v2.105.0/gh_2.105.0_macOS_amd64.zip"
-url_api = "https://api.github.com/repos/cli/cli/releases/assets/761188667"
+checksum = "sha256:f43a04a5ffe0717e2e39d7591cbc50db24c6c38d09d0ea4998be27cd197758e3"
+url = "https://github.com/cli/cli/releases/download/v2.106.0/gh_2.106.0_macOS_amd64.zip"
+url_api = "https://api.github.com/repos/cli/cli/releases/assets/793444939"
 provenance = "github-attestations"
 
 [tools.gh."platforms.windows-x64"]
-checksum = "sha256:8813a72c899900afaa10e3fec8fbc64b908c89dbfe837e95ed2fa500fc140627"
-url = "https://github.com/cli/cli/releases/download/v2.105.0/gh_2.105.0_windows_amd64.zip"
-url_api = "https://api.github.com/repos/cli/cli/releases/assets/761188741"
+checksum = "sha256:d406f442ca0baa3d3e9c695e9cded1aa48e67dad3294b8947e5ab84f980b4844"
+url = "https://github.com/cli/cli/releases/download/v2.106.0/gh_2.106.0_windows_amd64.zip"
+url_api = "https://api.github.com/repos/cli/cli/releases/assets/793445150"
 provenance = "github-attestations"
 
 [[tools."github:Fission-AI/OpenSpec"]]
@@ -97,50 +97,50 @@ url_api = "https://api.github.com/repos/Fission-AI/OpenSpec/releases/assets/7695
 provenance = "github-attestations"
 
 [[tools."github:sidereal-io/lets-spec"]]
-version = "0.9.0"
+version = "0.10.0"
 backend = "github:sidereal-io/lets-spec"
-specifiers = ["0.9.0"]
+specifiers = ["0.10.0"]
 
 [tools."github:sidereal-io/lets-spec"."platforms.linux-arm64"]
-checksum = "sha256:e12f6c843bba2017bbc2acd1788b5d0182fd5980547e91ad6ff0867164c027b8"
+checksum = "sha256:29ee3f21a04c3028b28ac4e50c134fb53429acdc483961cfdceafe728c94d96d"
 checksum_source = "mise-versions"
-url = "https://github.com/sidereal-io/lets-spec/releases/download/v0.9.0/lets-spec-0.9.0.tar.gz"
-url_api = "https://api.github.com/repos/sidereal-io/lets-spec/releases/assets/774616250"
+url = "https://github.com/sidereal-io/lets-spec/releases/download/v0.10.0/lets-spec-0.10.0.tar.gz"
+url_api = "https://api.github.com/repos/sidereal-io/lets-spec/releases/assets/806730577"
 
 [tools."github:sidereal-io/lets-spec"."platforms.linux-arm64-musl"]
-checksum = "sha256:e12f6c843bba2017bbc2acd1788b5d0182fd5980547e91ad6ff0867164c027b8"
+checksum = "sha256:29ee3f21a04c3028b28ac4e50c134fb53429acdc483961cfdceafe728c94d96d"
 checksum_source = "mise-versions"
-url = "https://github.com/sidereal-io/lets-spec/releases/download/v0.9.0/lets-spec-0.9.0.tar.gz"
-url_api = "https://api.github.com/repos/sidereal-io/lets-spec/releases/assets/774616250"
+url = "https://github.com/sidereal-io/lets-spec/releases/download/v0.10.0/lets-spec-0.10.0.tar.gz"
+url_api = "https://api.github.com/repos/sidereal-io/lets-spec/releases/assets/806730577"
 
 [tools."github:sidereal-io/lets-spec"."platforms.linux-x64"]
-checksum = "sha256:e12f6c843bba2017bbc2acd1788b5d0182fd5980547e91ad6ff0867164c027b8"
-url = "https://github.com/sidereal-io/lets-spec/releases/download/v0.9.0/lets-spec-0.9.0.tar.gz"
-url_api = "https://api.github.com/repos/sidereal-io/lets-spec/releases/assets/774616250"
+checksum = "sha256:29ee3f21a04c3028b28ac4e50c134fb53429acdc483961cfdceafe728c94d96d"
+url = "https://github.com/sidereal-io/lets-spec/releases/download/v0.10.0/lets-spec-0.10.0.tar.gz"
+url_api = "https://api.github.com/repos/sidereal-io/lets-spec/releases/assets/806730577"
 
 [tools."github:sidereal-io/lets-spec"."platforms.linux-x64-musl"]
-checksum = "sha256:e12f6c843bba2017bbc2acd1788b5d0182fd5980547e91ad6ff0867164c027b8"
+checksum = "sha256:29ee3f21a04c3028b28ac4e50c134fb53429acdc483961cfdceafe728c94d96d"
 checksum_source = "mise-versions"
-url = "https://github.com/sidereal-io/lets-spec/releases/download/v0.9.0/lets-spec-0.9.0.tar.gz"
-url_api = "https://api.github.com/repos/sidereal-io/lets-spec/releases/assets/774616250"
+url = "https://github.com/sidereal-io/lets-spec/releases/download/v0.10.0/lets-spec-0.10.0.tar.gz"
+url_api = "https://api.github.com/repos/sidereal-io/lets-spec/releases/assets/806730577"
 
 [tools."github:sidereal-io/lets-spec"."platforms.macos-arm64"]
-checksum = "sha256:e12f6c843bba2017bbc2acd1788b5d0182fd5980547e91ad6ff0867164c027b8"
+checksum = "sha256:29ee3f21a04c3028b28ac4e50c134fb53429acdc483961cfdceafe728c94d96d"
 checksum_source = "mise-versions"
-url = "https://github.com/sidereal-io/lets-spec/releases/download/v0.9.0/lets-spec-0.9.0.tar.gz"
-url_api = "https://api.github.com/repos/sidereal-io/lets-spec/releases/assets/774616250"
+url = "https://github.com/sidereal-io/lets-spec/releases/download/v0.10.0/lets-spec-0.10.0.tar.gz"
+url_api = "https://api.github.com/repos/sidereal-io/lets-spec/releases/assets/806730577"
 
 [tools."github:sidereal-io/lets-spec"."platforms.macos-x64"]
-checksum = "sha256:e12f6c843bba2017bbc2acd1788b5d0182fd5980547e91ad6ff0867164c027b8"
+checksum = "sha256:29ee3f21a04c3028b28ac4e50c134fb53429acdc483961cfdceafe728c94d96d"
 checksum_source = "mise-versions"
-url = "https://github.com/sidereal-io/lets-spec/releases/download/v0.9.0/lets-spec-0.9.0.tar.gz"
-url_api = "https://api.github.com/repos/sidereal-io/lets-spec/releases/assets/774616250"
+url = "https://github.com/sidereal-io/lets-spec/releases/download/v0.10.0/lets-spec-0.10.0.tar.gz"
+url_api = "https://api.github.com/repos/sidereal-io/lets-spec/releases/assets/806730577"
 
 [tools."github:sidereal-io/lets-spec"."platforms.windows-x64"]
-checksum = "sha256:e12f6c843bba2017bbc2acd1788b5d0182fd5980547e91ad6ff0867164c027b8"
+checksum = "sha256:29ee3f21a04c3028b28ac4e50c134fb53429acdc483961cfdceafe728c94d96d"
 checksum_source = "mise-versions"
-url = "https://github.com/sidereal-io/lets-spec/releases/download/v0.9.0/lets-spec-0.9.0.tar.gz"
-url_api = "https://api.github.com/repos/sidereal-io/lets-spec/releases/assets/774616250"
+url = "https://github.com/sidereal-io/lets-spec/releases/download/v0.10.0/lets-spec-0.10.0.tar.gz"
+url_api = "https://api.github.com/repos/sidereal-io/lets-spec/releases/assets/806730577"
 
 [[tools.node]]
 version = "26.13.1"
@@ -176,50 +176,50 @@ checksum = "sha256:e2edda75bfb089654705cf65a13b58933bfd5f57148e8ebda916f58a2474f
 url = "https://nodejs.org/dist/v26.13.1/node-v26.13.1-win-x64.zip"
 
 [[tools.pnpm]]
-version = "12.23.0"
+version = "12.24.0"
 backend = "aqua:pnpm/pnpm"
 specifiers = ["12"]
 
 [tools.pnpm."platforms.linux-arm64"]
-checksum = "sha256:dd03f7616625ff8f13d952f641f0864a2300d73d0a751a682737615bd9f9a7a2"
-url = "https://github.com/pnpm/pnpm/releases/download/v12.23.0/pnpm-linux-arm64.tar.gz"
-url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/779077152"
+checksum = "sha256:25d9b8ba9f192fa645240f4070380db80ce69b329aebd2b10155683dbb3e10ff"
+url = "https://github.com/pnpm/pnpm/releases/download/v12.24.0/pnpm-linux-arm64.tar.gz"
+url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/796266457"
 provenance = "github-attestations"
 
 [tools.pnpm."platforms.linux-arm64-musl"]
-checksum = "sha256:9b250672fd320ecd349510dc1ec60c3f1f21216b2b5dae637c2e228bf4f8fdd5"
-url = "https://github.com/pnpm/pnpm/releases/download/v12.23.0/pnpm-linux-arm64-musl.tar.gz"
-url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/779077162"
+checksum = "sha256:adb56a4e1757bc35563773f7b7cf0f33ce4ac8cfb2c76fc8597d82f474103e17"
+url = "https://github.com/pnpm/pnpm/releases/download/v12.24.0/pnpm-linux-arm64-musl.tar.gz"
+url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/796266456"
 provenance = "github-attestations"
 
 [tools.pnpm."platforms.linux-x64"]
-checksum = "sha256:b515e29f2ac1adc0fbe63173414a6682827baff24f17e7ad3476821bdef236ac"
-url = "https://github.com/pnpm/pnpm/releases/download/v12.23.0/pnpm-linux-x64.tar.gz"
-url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/779077165"
+checksum = "sha256:1c67021e5203fb4c9cf11d9a4ade225417b299e6ef0316203e15b85cbe374585"
+url = "https://github.com/pnpm/pnpm/releases/download/v12.24.0/pnpm-linux-x64.tar.gz"
+url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/796266454"
 provenance = "github-attestations"
 
 [tools.pnpm."platforms.linux-x64-musl"]
-checksum = "sha256:bd5ccafed63753322371d24b6676fe9a773ef5f9961d22ea225c1b287be28d57"
-url = "https://github.com/pnpm/pnpm/releases/download/v12.23.0/pnpm-linux-x64-musl.tar.gz"
-url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/779077157"
+checksum = "sha256:f7b7a384a90de37823ea3ce7d0ee20699365ba94285c8a4750ba342846bccb5d"
+url = "https://github.com/pnpm/pnpm/releases/download/v12.24.0/pnpm-linux-x64-musl.tar.gz"
+url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/796266459"
 provenance = "github-attestations"
 
 [tools.pnpm."platforms.macos-arm64"]
-checksum = "sha256:52bb314bf0d48928fc15126ccce42aa199275e29018bef112a04ae8acdcaaf14"
-url = "https://github.com/pnpm/pnpm/releases/download/v12.23.0/pnpm-darwin-arm64.tar.gz"
-url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/779077158"
+checksum = "sha256:ea91160035f953190935084d392f0ae43f7a34eb27de5d447fa3485c57f97a64"
+url = "https://github.com/pnpm/pnpm/releases/download/v12.24.0/pnpm-darwin-arm64.tar.gz"
+url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/796266449"
 provenance = "github-attestations"
 
 [tools.pnpm."platforms.macos-x64"]
-checksum = "sha256:9655877c63f33bbb64508871e443fc05a5e4a87641c1becd83a45717a4b15d90"
-url = "https://github.com/pnpm/pnpm/releases/download/v12.23.0/pnpm-darwin-x64.tar.gz"
-url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/779077167"
+checksum = "sha256:8e582cc1474c6cae67a10ab56362323a7f2f0a66f5827f3198c9664e5f42936b"
+url = "https://github.com/pnpm/pnpm/releases/download/v12.24.0/pnpm-darwin-x64.tar.gz"
+url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/796266452"
 provenance = "github-attestations"
 
 [tools.pnpm."platforms.windows-x64"]
-checksum = "sha256:1a954bdc1b15ff036294279391d01a09407b7d46ff972a59d81f23becce96c1c"
-url = "https://github.com/pnpm/pnpm/releases/download/v12.23.0/pnpm-win32-x64.zip"
-url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/779077146"
+checksum = "sha256:1477274e0c9d4713fcfedcbec74202a655d0086a11f83276bcfc42c190f279d7"
+url = "https://github.com/pnpm/pnpm/releases/download/v12.24.0/pnpm-win32-x64.zip"
+url_api = "https://api.github.com/repos/pnpm/pnpm/releases/assets/796266461"
 provenance = "github-attestations"
 
 [[tools.rust]]

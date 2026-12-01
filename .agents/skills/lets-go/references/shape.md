@@ -1,22 +1,96 @@
 # Shape
 
 Read this file when the run starts from an idea, runs the shape step,
-or commits the discovery map.
+looks for an epic's stopped discovery, or commits the discovery map.
+
+## Find the input's discovery
+
+An earlier run may have started a discovery of this input and stopped.
+This lookup finds it, so the run resumes that discovery instead of
+searching issue titles or stopping on the discovery maps' edits. The
+input is an idea, or an issue `#<i>`.
+
+1. List the open parent issues with `lets-shape`'s own query:
+
+   ```bash
+   gh issue list --state open --limit 500 --search '"Input:" in:body' --json number,title,body
+   ```
+
+2. Keep each parent whose `Input:` line names this input: the idea word
+   for word, or `#<i>` or the issue's URL. When the input is an issue
+   `#<i>` that is itself in that list, keep it too, whatever its
+   `Input:` line names. An epic that discovery shaped in place names
+   itself, and an epic that an idea's discovery filed names the idea.
+3. A kept parent is this input's discovery in any of three states:
+   - **It says `Discovery status: in-progress`.** The discovery stopped
+     between rounds, or before [Claim](../SKILL.md#claim).
+   - **It has no status line, and an earlier shape round of this input
+     left answers.** That is, this input's answers file,
+     `.workspace/lets-go/<shape-name>-shape-answers.yaml`, holds at
+     least one pair. It is the `answers` that `lets go shape-name`
+     printed for this input:
+     [Read the request](../SKILL.md#read-the-request) ran it for an
+     idea, and [Check the issue](../SKILL.md#check-the-issue) for an
+     issue. Stopping during Finalize leaves this state: Finalize removes the
+     status line before it asks its own questions, and
+     [Read the report](../SKILL.md#read-the-report) removes the answers
+     file only when shape reports `done` or `failed`.
+   - **It is the input itself, has no status line, and an earlier shape
+     round of the input its `Input:` line names left answers.** This is
+     the case when the input is an issue `#<i>` kept because it is
+     itself in that list, and its `Input:` line names another input: an
+     epic that discovery filed from an idea, or from another issue that
+     it split. Stopping during Finalize leaves the answers under that
+     named input's `<shape-name>`, not under `issue-<i>`. Take the
+     named input. An `Input:` line that holds an issue, as `#` and its
+     number or as its URL, names that issue; any other text names an
+     idea, word for word. Name that input's shape step with
+     `lets go shape-name`. For an issue, pass its number: for a URL,
+     the number at its end, never the URL, because a `/` in the name
+     would make the answers file's path a folder. For an idea, quote
+     it as [Read the request](../SKILL.md#read-the-request) does, with
+     the idea from the `Input:` line in place of `<idea>`:
+
+     ```bash
+     # for Input: #180, or Input: https://github.com/sidereal-io/lets-spec/issues/180
+     lets go shape-name --issue 180
+     # for an idea
+     lets go shape-name --idea '<idea>'
+     ```
+
+     The epic is this input's discovery when the `answers` it prints
+     names a file that holds at least one pair. When the command exits
+     non-zero, this state finds nothing. Beside that command, which
+     reads no file, read no other file and run no other query for this
+     state: the parent list already holds the `Input:` line. The answers file
+     exists only on the machine where that round ran, so on another
+     machine this state finds nothing.
+
+   When a parent is in both the second and the third state, take the
+   state whose answers file changed last, and only that one. Rounds of
+   one discovery under two inputs can each leave answers, and the round
+   that stopped last is the one to resume: its answers hold what
+   Finalize needs.
+
+   A kept parent in none of these states is not this input's discovery:
+   for example, an open epic whose discovery finished.
+
+Return to the part that ran it, with each discovery it found, or none.
+Return each discovery with its *shape input*, the input whose shape
+round resumes it: the named input for a discovery found in the third
+state, and this input for every other one.
 
 ## Start from an idea
 
-1. Look for a discovery of this idea that an earlier run started. Use
-   `lets-shape`'s own query:
-
-   ```bash
-   gh issue list --state open --search '"Discovery status: in-progress" in:body' --json number,title,body
-   ```
-
-   When a parent's `Input:` line holds the idea word for word, say that
-   a discovery of this idea is in progress at `#<parent>`. Skip the
-   search below, and
-   [run the shape step](../SKILL.md#run-the-shape-step) for the idea:
-   its round resumes that parent.
+1. Look for a discovery of this idea that an earlier run started: run
+   [Find the input's discovery](#find-the-inputs-discovery) for the
+   idea. On its result:
+   - **One or more:** say that a discovery of this idea is in progress
+     at each `#<parent>` it found. Skip the search below, and
+     [run the shape step](../SKILL.md#run-the-shape-step) for the idea.
+     Its round resumes the discovery, or finishes its Finalize. When
+     several match, `lets-shape` asks which one; ask nothing here.
+   - **None:** go on to the search below.
 2. Run the second case of
    [Find the source of demand](../SKILL.md#find-the-source-of-demand):
    the run has described work, but no issue. It searches open issue
@@ -36,9 +110,37 @@ or commits the discovery map.
 The shape step turns an idea, or an issue whose packet is not complete,
 into one shaped issue. When the work is too large for one issue, it runs
 discovery instead, which files a parent issue and its stories. It runs
-on the default branch, before any branch or change exists, and at most
-once per run. [Check the issue](../SKILL.md#check-the-issue) decides
+in a [checkout at the default branch](terms.md#checkout-at-the-default-branch),
+before any branch or change exists, and at most once per run. [Check the issue](../SKILL.md#check-the-issue) decides
 when it runs.
+
+The step's input is the idea, or the issue `#<i>`. For an epic whose
+stopped discovery [Check the issue](../SKILL.md#check-the-issue) found,
+it is the shape input that
+[Find the input's discovery](#find-the-inputs-discovery) returned,
+which can be the idea or the issue that the epic's `Input:` line names:
+
+- **An idea:** run the step as for an idea, with the idea from the
+  `Input:` line as `<idea>`. Its `<shape-name>` is the `name` that
+  `lets go shape-name` printed for that idea in
+  [Find the input's discovery](#find-the-inputs-discovery). The idea
+  also sets the idea form of the prompt in
+  [Run a step](../SKILL.md#run-a-step).
+- **Another issue:** run the step as for an issue, with that issue in
+  place of `#<i>`: its `<shape-name>` is the `name` that
+  `lets go shape-name` printed for that issue's number in
+  [Find the input's discovery](#find-the-inputs-discovery), such as
+  `issue-180`, and the issue form of the prompt names that issue's
+  number and URL. The URL is the one the `Input:` line holds, or else the
+  epic's `<issue-url>` with that issue's number in place of the epic's.
+
+[Read the report](../SKILL.md#read-the-report) then, once the step
+reports `done` or `failed`, removes that input's answers file, the one
+the step used; for an epic whose `Input:` line names another input,
+that input's too; and, on `done` for an epic, the epic's own, under
+`issue-<parent>`. A `done` report names the epic and its stories, so
+the run goes back to [Check the issue](../SKILL.md#check-the-issue) with
+the epic.
 
 1. Check the discovery maps:
 
@@ -48,13 +150,16 @@ when it runs.
 
    It names each changed map, new files included, and works when the
    `openspec/discovery/` folder does not exist. When it lists a path,
-   look for this input's discovery: an open
-   parent issue that says `Discovery status: in-progress`, and whose
-   `Input:` line names this input, the idea's words or `#<i>`. For an
+   take this input's discovery from
+   [Find the input's discovery](#find-the-inputs-discovery). For an
    idea, use what [Start from an idea](#start-from-an-idea) found. For
-   an issue, run the query in [Start from an idea](#start-from-an-idea).
-   - **There is one:** the edits are that discovery's confirmed phases.
-     Go on: the step resumes it, and its map commit takes them.
+   an epic, or the one story an epic became, whose stopped discovery
+   [Check the issue](../SKILL.md#check-the-issue) found, use what it
+   found. For any other issue `#<i>`, run the lookup now.
+   - **There is one or more:** the edits are that discovery's confirmed
+     phases. Go on: the step resumes the discovery or finishes its
+     Finalize, and its map commit takes the edits. When several match,
+     `lets-shape` asks which one.
    - **There is none:** say that the maps have uncommitted edits, name
      each path it lists, and say to commit or discard them. Stop, and
      run no step. If the run went on, a discovery's commit could sweep
@@ -63,73 +168,46 @@ when it runs.
    [Set the question mode](../SKILL.md#set-the-question-mode)
    says for a question mode before a shape step. Then go on here, with
    the next step.
-3. For an idea, check that the answers file is this idea's. Two ideas
-   can share their first five words, and so their `<shape-name>`. When
-   `.workspace/lets-go/<shape-name>-shape-prompt.md` exists and holds
-   another idea, an earlier run stopped before it finished, on that
-   other idea. In that case, remove
-   `.workspace/lets-go/<shape-name>-shape-answers.yaml` before you write
-   the prompt.
-4. Run the shape step, as [Run a step](../SKILL.md#run-a-step) says.
-5. When it reports `done`,
-   [Read the report](../SKILL.md#read-the-report) says what it shaped:
+3. Run the shape step, as [Run a step](../SKILL.md#run-a-step) says.
+4. When it reports `done`,
+   [Read the report](../SKILL.md#read-the-report) says what it shaped.
+   Check one case first. When the check of the discovery maps above went
+   on only because one or more parents with no status line were this
+   input's discovery, and the step shaped none of those parents, the
+   maps' edits may be another discovery's. The step shaped none of them
+   when its one issue, or its parent, is not one of them. Print the
+   `Done shape` line, as [The step lines](../SKILL.md#the-step-lines)
+   says. Name each path that check listed, say to commit or discard
+   them, and stop here, before
+   [Check the issue](../SKILL.md#check-the-issue). Claim nothing, and
+   create no branch. Otherwise:
    - **One issue:** that issue is `<i>`. Go on from the blocker read in
      [Check the issue](../SKILL.md#check-the-issue) with it, as for an
      issue number.
-   - **A parent and its stories:**
-     [pick the first ready story](../SKILL.md#pick-the-first-ready-story).
+   - **A parent and its stories:** the parent is `<i>`. Go on from the
+     blocker read in [Check the issue](../SKILL.md#check-the-issue) with
+     it. That read finds the parent's new open stories, and its `epic`
+     case starts the epic run on them.
 
-## Pick the first ready story
-
-Discovery filed a parent issue, `#<parent>`, and its stories. Build one
-of them in this run.
-
-1. Run the third case, `next`, of
-   [Find the source of demand](../SKILL.md#find-the-source-of-demand),
-   with one narrowing: the candidates are the stories the report named,
-   and no other issue. Pass their keys to `lets backlog ready` with
-   `--only`, as the section says. Rank as it does: Must, then Should,
-   then Could, then the oldest issue first. Run
-   [Check the prerequisite](glossary-handoff.md#check-the-prerequisite)
-   and [Confirm the packet](../SKILL.md#confirm-the-packet) on each
-   candidate, in rank order. A ready story is one that `next` would
-   take.
-2. On its result:
-   - **`picked`:** print:
-
-     ```text
-     Picked #<i>: <title>, the first ready story under #<parent>.
-     ```
-
-     That story is `<i>`. Go on from the blocker read in
-     [Check the issue](../SKILL.md#check-the-issue) with it, as for an
-     issue number.
-   - **`nothing-ready`:** print the `Done shape` line, as
-     [The step lines](../SKILL.md#the-step-lines) says. Say
-     that no story under `#<parent>` is
-     ready. Name each story, and why it was left out, as the result
-     carries it: for example, its blocker, its assignee, an unresolved
-     prerequisite, or a packet that is not complete. For a story that
-     `lets backlog ready` did not list, read why with
-     `lets backlog item <story>`: the `assignees` it names, an open
-     issue in its `blockedBy`, or its `status`, `kind` or `priority`.
-     On an error, act as [Backlog errors](../SKILL.md#backlog-errors)
-     says. Say to run `lets-go` with a story's number once it is ready.
-     Then stop. Claim nothing, and create no branch.
+### Name the maps' edits
 
 A run that stops after discovery and before [Claim](../SKILL.md#claim),
-for any reason, leaves the maps' edits on the default branch. When the
+for any reason, leaves the maps' edits in this checkout. When the
 status command in [Commit the discovery map](#commit-the-discovery-map)
 lists a path, name each one, and say that they hold the discovery's
-edits, uncommitted on the default branch. While the parent still says
-`Discovery status: in-progress`, say to leave the maps as they are:
-running `lets-go` again with the same idea, or `#<i>`, resumes the
-discovery and keeps its edits. Otherwise, say to commit or discard them
-before the next run, because the next run stops on them.
+edits, uncommitted in this checkout. While
+[Find the input's discovery](#find-the-inputs-discovery) still takes the
+parent as this input's discovery, and this checkout is on `<default>`,
+say to leave the maps as they are: running `lets-go` again with the same
+idea, or `#<i>`, resumes the discovery and keeps its edits. Otherwise,
+say to commit or discard them before the next run, because the next run
+stops on them. On a branch of its own, such as `t3/d0dcada9`, the next
+run counts the edits as changes, so the checkout is no longer at the
+default branch, and the run stops.
 
 ## Commit the discovery map
 
-Discovery edits the discovery maps on the default branch:
+Discovery edits the discovery maps in this checkout:
 `openspec/discovery.md`, and in a repository with several products the
 files under `openspec/discovery/`. The new branch carries the edits with
 it. When a shape step ran in this run, list the changed maps on the new
@@ -155,87 +233,83 @@ Never pass the `openspec/discovery` folder itself to `git add` or
 became the one story. Commit no other path. This is the one commit
 `lets-go` makes itself, beside the glossary import.
 
+In an epic run, use the form below instead.
+
 Return to the part that ran it.
 
-## The shape step's name
+### Commit the map in an epic run
 
-`<name>` is the change's name. Shape runs before there is one, so it
-has a name of its own, `<shape-name>`, from what it shapes:
+In an epic run, the story's branch is checked out in its own worktree,
+`<path>`. [Claim](../SKILL.md#claim) created it from the committed
+default branch, so the edits stay behind in the epic run's own
+checkout. Carry them into the first story the epic run claims, then
+return the checkout to clean. Run this after
+[The story's worktree](../SKILL.md#the-storys-worktree) has prepared
+`<path>`. Run this for the first story the epic run claims, and for no
+later one.
 
-- **An issue:** `issue-<i>`, such as `issue-180`.
-- **An idea:** `idea-<slug>`. To make `<slug>`, split the idea on white
-  space. Lower-case each word, and keep only its letters and digits.
-  Drop a word left empty. Join the first five words with hyphens, or all
-  of them when there are fewer. `fix lets-sync — quiet output` becomes
-  `idea-fix-letssync-quiet-output`. The same idea typed again gets the
-  same name, so it finds its answers file.
-  [Read the request](../SKILL.md#read-the-request) has already stopped
-  an idea with no letter or digit, so `<slug>` is never empty, and no
-  shape step is named `idea-`.
+1. List the changed maps in the epic run's own checkout:
 
-## What shape runs
+   ```bash
+   git status --porcelain -uall -- openspec/discovery.md openspec/discovery
+   ```
 
-The shape step runs `lets-shape`. It shapes one issue, or runs discovery
-when the work is too large for one issue. A fresh round must find the
-discovery an earlier round started, so the text lists where to start, in
-order.
+   When it lists no path, make no commit. Return `committed`: there is
+   nothing to carry. Otherwise the listed paths are `<paths>`.
+2. Carry each listed path, `<map>`, into the worktree:
+   - **A path that exists** in the checkout: copy it to the same path
+     in `<path>`. Create its folder first, because the worktree may
+     have no `openspec/discovery/` folder:
 
-```text
-Run the `lets-shape` skill. Start at the first of these that matches:
+     ```bash
+     mkdir -p -- "$(dirname -- <path>/<map>)"
+     cp -- <map> <path>/<map>
+     ```
 
-1. An open parent issue says `Discovery status: in-progress`, and its
-   `Input:` line names this input: the idea's words, or #<i>. Run its
-   *Resume mode* on that parent, and start no second discovery. The
-   phases that the `## Answers` section confirmed are settled. So skip
-   the restatement in *Resume mode* and its confirmation, and go straight
-   to the parent's recorded next phase.
-2. An open parent issue's `Input:` line names this input, it has no
-   status line, and the `## Answers` section confirmed its Phase 5 story
-   table. Finalize has started on that parent: Finalize removes the
-   status line first, then asks its own questions. Finish Finalize on
-   that parent, from where the answers leave off, including the glossary
-   handoff. Start no second discovery.
-3. The `## Answers` section answers the discovery question with yes. Run
-   its discovery from Ingest, with the idea or #<i> as its input.
-4. Otherwise, run its *Shape one issue* to its end, including its second
-   comment fetch, its reply and its glossary handoff. For an issue: shape
-   #<i>. For an idea: lets-go has searched for it, and the user confirmed
-   that no open issue is the same work. Skip the search in
-   **Find or create the issue**, and create the issue. The packet
-   confirmation in **Confirm, then write** is a confirmation question:
-   give it no recommendation.
+   - **A path that no longer exists**, marked ` D` or `D `, which
+     discovery removed: remove it in the worktree too.
 
-The work is too large for one issue when it is Size L or XL, or when the
-input holds a large idea. Then do not fail, and do not start discovery
-yourself. End the round with a needs-input report that holds this
-question, with the recommendation yes:
+     ```bash
+     git -C <path> rm -q -- <map>
+     ```
 
-The work is Size <L or XL>, too large for one issue. Run discovery on it?
+   The paths you copied are `<copied paths>`.
+3. Commit them in the worktree. `git add` takes only the copied paths,
+   because it fails on a path that `git rm` has removed. The commit
+   takes them all:
 
-If the answer is anything but yes, end with a failed report. Its reason
-says that the work is too large for one issue and discovery was
-declined.
+   ```bash
+   git -C <path> add -- <copied paths>
+   git -C <path> commit -m "docs: the discovery map from #<parent>" -- <paths>
+   ```
 
-Discovery runs every phase from Ingest to Finalize, including the
-glossary handoff. Write the idea's words, or #<i>, in the parent's
-`Input:` line, so a later round can find the parent. Each phase's
-confirmation, and the story table in Phase 5, is a confirmation
-question: give it no recommendation. The question about which product
-an idea belongs to, and the question that moves the map for a second
-product, are confirmation questions too: give them no recommendation.
-When the glossary handoff asks who carries the edits, recommend the
-first story in dependency order.
+   When a command fails, leave the checkout's edits as they are, and
+   return `commit-failed`.
+4. Only once the commit succeeds, return the epic run's checkout to its
+   committed state, so it stays clean. The paths not
+   marked `??` are `<tracked paths>`: restore them, when there are any.
+   Then remove each path marked `??`, a map discovery created:
 
-Create no change and no change branch. The parent issue, the stories
-and a glossary holding branch that `lets-shape` makes are allowed. End on
-the branch <default>, with a clean tree, except the discovery maps,
-`openspec/discovery.md` and the files under `openspec/discovery/`, when
-discovery ran.
+   ```bash
+   git restore --source=HEAD --staged --worktree -- <tracked paths>
+   rm -- <map>
+   ```
 
-A done report's first evidence line is `issue #<i>: <title>` for one
-issue. When discovery filed stories, it is `epic #<parent>: <title>`,
-then one `story #<story>: <title>` line per story, in the order you
-created them.
-When discovery found that the whole run fits one story, the parent became
-that story: use the `issue` form.
-```
+   The edits are safe in the story's commit, so the restore loses
+   nothing. When a command fails, return `restore-failed`. Otherwise
+   return `committed`.
+
+Never pass the `openspec/discovery` folder itself to a Git command.
+`<parent>` is the epic's number.
+
+It returns one of these results:
+
+- `committed`: the story's branch holds the maps' edits, and the epic
+  run's checkout is clean; or no map had changed.
+- `commit-failed`: a copy, removal or commit in `<path>` failed. It
+  carries Git's error. The edits are still in the epic run's checkout.
+- `restore-failed`: the commit succeeded, but the restore of the epic
+  run's checkout failed. It carries Git's error. The story's commit
+  holds the edits, and the checkout still has them too.
+
+Return to the part that ran it.
