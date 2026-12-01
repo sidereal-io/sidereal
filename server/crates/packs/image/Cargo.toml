@@ -9,3 +9,16 @@ license.workspace = true
 # enforces this (ADR-002).
 [dependencies]
 sidereal-plugin-abi = { workspace = true }
+# Reads a PNG's header: its signature and IHDR chunk, and nothing after.
+png = { workspace = true }
+# Reads a JPEG's markers through its first start-of-scan segment.
+zune-jpeg = { workspace = true }
+# Writes each preview: a baseline JPEG, one row of blocks at a time.
+jpeg-encoder = { workspace = true }
+# Decodes a TIFF's first image for its preview: LZW and Deflate only.
+tiff = { workspace = true }
+
+[dev-dependencies]
+# Compress the TIFFs that tests/common/tiff.rs builds.
+weezl = { workspace = true }
+flate2 = { workspace = true }

@@ -65,6 +65,8 @@ function asset(overrides: Record<string, unknown> = {}) {
       name: "nebula.png",
       current_version_id: "7d2c9e10-1f3a-4b5c-8d6e-9f0a1b2c3d4e",
       original_url: `/api/assets/${id}/original`,
+      preview_url: null,
+      media_type: "image/png",
       facets: [fileSize],
       ...overrides,
     },
@@ -82,7 +84,11 @@ function showPage(onSessionLost = vi.fn()) {
 
 const loaded = () => screen.findByRole("heading", { name: "nebula.png" });
 const failedLine = "The image could not be loaded.";
+// The page no longer has this line: every Asset has a Format line.
 const noFactsLine = "No facts are recorded for this image.";
+const terms = () => screen.getAllByRole("term").map((term) => term.textContent);
+const definitions = () =>
+  screen.getAllByRole("definition").map((value) => value.textContent);
 
 afterEach(() => {
   cleanup();
@@ -106,10 +112,70 @@ describe("AssetPage", () => {
     await loaded();
     const image = screen.getByRole("img", { name: "nebula.png" });
     expect(image.getAttribute("src")).toBe(`/api/assets/${id}/original`);
-    const facts = screen.getByRole("term");
-    expect(facts.textContent).toBe("File size");
-    expect(screen.getByRole("definition").textContent).toBe("1,234,567 bytes");
+    expect(terms()).toEqual(["Format", "File size"]);
+    expect(definitions()).toEqual(["PNG", "1,234,567 bytes"]);
     expect(screen.queryByText(noFactsLine)).toBeNull();
+  });
+
+  it("shows the image from its preview when it has one", async () => {
+    stubServer([200, asset({ preview_url: `/api/assets/${id}/preview` })]);
+    showPage();
+    await loaded();
+    const image = screen.getByRole("img", { name: "nebula.png" });
+    expect(image.getAttribute("src")).toBe(`/api/assets/${id}/preview`);
+  });
+
+  it("shows a TIFF's page: its preview, then Format TIFF and its facts", async () => {
+    stubServer([
+      200,
+      asset({
+        name: "m42.tif",
+        media_type: "image/tiff",
+        preview_url: `/api/assets/${id}/preview`,
+        facets: [
+          fileSize,
+          { name: "image.height", label: "Height", value: 600, unit: "pixels" },
+          { name: "image.width", label: "Width", value: 800, unit: "pixels" },
+        ],
+      }),
+    ]);
+    showPage();
+    await screen.findByRole("heading", { name: "m42.tif" });
+    expect(
+      screen.getByRole("img", { name: "m42.tif" }).getAttribute("src"),
+    ).toBe(`/api/assets/${id}/preview`);
+    expect(terms()).toEqual(["Format", "File size", "Height", "Width"]);
+    expect(definitions()).toEqual([
+      "TIFF",
+      "1,234,567 bytes",
+      "600 pixels",
+      "800 pixels",
+    ]);
+  });
+
+  it("shows a TIFF whose preview failed beside the broken-image line", async () => {
+    stubServer([200, asset({ name: "cmyk.tif", media_type: "image/tiff" })]);
+    showPage();
+    await screen.findByRole("heading", { name: "cmyk.tif" });
+    fireEvent.error(screen.getByRole("img", { name: "cmyk.tif" }));
+    screen.getByText("This image could not be displayed.");
+    expect(terms()[0]).toBe("Format");
+    expect(definitions()[0]).toBe("TIFF");
+  });
+
+  it.each([
+    ["off the API", "https://example.com/x.jpg"],
+    [
+      "for another Asset",
+      "/api/assets/5e1d7a40-2b3c-4d5e-8f60-718293a4b5c6/preview",
+    ],
+    ["that is not text", 1],
+  ])("shows the load failure for a preview URL %s", async (_, previewUrl) => {
+    stubServer([200, asset({ preview_url: previewUrl })]);
+    showPage();
+    await screen.findByText(failedLine);
+    screen.getByRole("button", { name: "Retry" });
+    expect(screen.queryByRole("img")).toBeNull();
   });
 
   it("lists every fact in the order the server gives", async () => {
@@ -124,12 +190,84 @@ describe("AssetPage", () => {
     ]);
     showPage();
     await loaded();
-    expect(screen.getAllByRole("term").map((term) => term.textContent)).toEqual(
-      ["File size", "Width"],
-    );
-    expect(
-      screen.getAllByRole("definition").map((value) => value.textContent),
-    ).toEqual(["1,234,567 bytes", "6,000 px"]);
+    expect(terms()).toEqual(["Format", "File size", "Width"]);
+    expect(definitions()).toEqual(["PNG", "1,234,567 bytes", "6,000 px"]);
+  });
+
+  it("lists the Format line, then the three facets of a new PNG in the server's order", async () => {
+    stubServer([
+      200,
+      asset({
+        facets: [
+          fileSize,
+          {
+            name: "image.height",
+            label: "Height",
+            value: 2160,
+            unit: "pixels",
+          },
+          { name: "image.width", label: "Width", value: 4096, unit: "pixels" },
+        ],
+      }),
+    ]);
+    showPage();
+    await loaded();
+    expect(terms()).toEqual(["Format", "File size", "Height", "Width"]);
+    const values = screen.getAllByRole("definition");
+    expect(values.map((value) => value.textContent)).toEqual([
+      "PNG",
+      "1,234,567 bytes",
+      "2,160 pixels",
+      "4,096 pixels",
+    ]);
+    expect(values.map((value) => value.tagName)).toEqual([
+      "DD",
+      "DD",
+      "DD",
+      "DD",
+    ]);
+  });
+
+  it("shows a count with no unit without a trailing space", async () => {
+    stubServer([
+      200,
+      asset({ facets: [{ ...fileSize, value: 12, unit: "" }] }),
+    ]);
+    showPage();
+    await loaded();
+    expect(definitions()).toEqual(["PNG", "12"]);
+  });
+
+  it.each([
+    ["image/png", "PNG"],
+    ["image/jpeg", "JPEG"],
+    ["image/x-test", "image/x-test"],
+  ])("shows the media type %s as the Format %s", async (mediaType, format) => {
+    stubServer([200, asset({ media_type: mediaType })]);
+    showPage();
+    await loaded();
+    expect(terms()[0]).toBe("Format");
+    expect(definitions()[0]).toBe(format);
+  });
+
+  it("shows markup in a media type as text", async () => {
+    stubServer([200, asset({ media_type: "<i>image/png</i>" })]);
+    const { container } = showPage();
+    await loaded();
+    expect(definitions()[0]).toBe("<i>image/png</i>");
+    expect(container.querySelector("i")).toBeNull();
+  });
+
+  it("shows only the Format line and the file size, and no processing failure, when the header was not read", async () => {
+    stubServer([200, asset()]);
+    const { container } = showPage();
+    await loaded();
+    fireEvent.error(screen.getByRole("img", { name: "nebula.png" }));
+    await screen.findByText("This image could not be displayed.");
+    expect(terms()).toEqual(["Format", "File size"]);
+    expect(definitions()).toEqual(["PNG", "1,234,567 bytes"]);
+    expect(screen.queryByText(noFactsLine)).toBeNull();
+    expect(container.textContent).not.toMatch(/header|failed|run/i);
   });
 
   it("shows no provenance", async () => {
@@ -149,13 +287,14 @@ describe("AssetPage", () => {
     ).toBe("/");
   });
 
-  it("says no facts are recorded when the server returns none", async () => {
-    stubServer([200, asset({ facets: [] })]);
+  it("shows only the Format line when the server returns no facets", async () => {
+    stubServer([200, asset({ media_type: "image/jpeg", facets: [] })]);
     showPage();
     await loaded();
     expect(screen.getByRole("img", { name: "nebula.png" })).toBeTruthy();
-    expect(screen.getByText(noFactsLine)).toBeTruthy();
-    expect(screen.queryByRole("term")).toBeNull();
+    expect(terms()).toEqual(["Format"]);
+    expect(definitions()).toEqual(["JPEG"]);
+    expect(screen.queryByText(noFactsLine)).toBeNull();
   });
 
   it("shows markup in a name or a label as text", async () => {
@@ -168,7 +307,7 @@ describe("AssetPage", () => {
     ]);
     const { container } = showPage();
     await screen.findByRole("heading", { name: "<b>bold</b>.png" });
-    expect(screen.getByRole("term").textContent).toBe("<i>File</i> size");
+    expect(terms()).toEqual(["Format", "<i>File</i> size"]);
     expect(container.querySelector("b, i")).toBeNull();
   });
 
@@ -180,7 +319,7 @@ describe("AssetPage", () => {
     await screen.findByText("This image could not be displayed.");
     expect(screen.queryByRole("img")).toBeNull();
     expect(screen.getByRole("heading", { name: "nebula.png" })).toBeTruthy();
-    expect(screen.getByRole("definition").textContent).toBe("1,234,567 bytes");
+    expect(definitions()).toEqual(["PNG", "1,234,567 bytes"]);
   });
 
   it("says an Asset that does not exist is not in the library, with a Library link", async () => {
@@ -245,6 +384,14 @@ describe("AssetPage", () => {
       "a value given as text",
       [200, asset({ facets: [{ ...fileSize, value: "12" }] })],
     ],
+    [
+      "a value of true",
+      [200, asset({ facets: [{ ...fileSize, value: true }] })],
+    ],
+    ["a null value", [200, asset({ facets: [{ ...fileSize, value: null }] })]],
+    ["no media type", [200, asset({ media_type: undefined })]],
+    ["an empty media type", [200, asset({ media_type: "" })]],
+    ["a media type that is not text", [200, asset({ media_type: 7 })]],
   ];
 
   it.each(failures)(
@@ -254,6 +401,7 @@ describe("AssetPage", () => {
       showPage();
       await screen.findByText(failedLine, { exact: false });
       expect(screen.queryByText(noFactsLine)).toBeNull();
+      expect(screen.queryByRole("term")).toBeNull();
       expect(screen.queryByRole("img")).toBeNull();
       expect(screen.queryByRole("heading", { name: "nebula.png" })).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: "Retry" }));
@@ -269,9 +417,7 @@ describe("AssetPage", () => {
     ]);
     showPage();
     await loaded();
-    expect(screen.getByRole("definition").textContent).toBe(
-      "9,007,199,254,740,991 bytes",
-    );
+    expect(definitions()).toEqual(["PNG", "9,007,199,254,740,991 bytes"]);
   });
 
   it("shows nothing from an answer that arrives after the page goes away", async () => {

@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { InBar } from "./Bar.tsx";
+import { imageUrlOf } from "./entry.ts";
 import { Link } from "./navigation.tsx";
 import "./AssetPage.css";
 
@@ -11,7 +12,10 @@ interface Fact {
 
 interface Asset {
   name: string;
-  originalUrl: string;
+  // The address the image shows from: its preview, or else its original.
+  imageUrl: string;
+  // The current version's media type, such as `image/png`.
+  mediaType: string;
   facts: Fact[];
 }
 
@@ -25,6 +29,18 @@ const numbers = new Intl.NumberFormat("en-US");
 
 function isObject(body: unknown): body is Record<string, unknown> {
   return typeof body === "object" && body !== null;
+}
+
+// The common names of the media types this page knows. Any other media type
+// shows as the server gives it.
+const formats: Record<string, string> = {
+  "image/png": "PNG",
+  "image/jpeg": "JPEG",
+  "image/tiff": "TIFF",
+};
+
+function formatOf(mediaType: string): string {
+  return Object.hasOwn(formats, mediaType) ? formats[mediaType] : mediaType;
 }
 
 // The facts of a facet list, or null when any item is not a fact. Only the
@@ -50,8 +66,9 @@ function facts(list: unknown): Fact[] | null {
 }
 
 // The Asset in a body, or null when the body is not this page's Asset with
-// its facets. The original is fetched only from this Asset's own route, and
-// the name and labels are only ever shown as text.
+// its media type and facets. The image is fetched only from this Asset's own
+// preview route, or else its original route, and the name, media type and
+// labels are only ever shown as text.
 function assetOf(body: unknown, id: string): Asset | null {
   if (!isObject(body) || !isObject(body.asset)) return null;
   const { asset } = body;
@@ -59,13 +76,22 @@ function assetOf(body: unknown, id: string): Asset | null {
   if (
     asset.id !== id ||
     typeof asset.name !== "string" ||
-    asset.original_url !== original
+    asset.original_url !== original ||
+    typeof asset.media_type !== "string" ||
+    asset.media_type === ""
   ) {
     return null;
   }
   const list = facts(asset.facets);
   if (!list) return null;
-  return { name: asset.name, originalUrl: original, facts: list };
+  const imageUrl = imageUrlOf(id, asset.preview_url);
+  if (imageUrl === null) return null;
+  return {
+    name: asset.name,
+    imageUrl,
+    mediaType: asset.media_type,
+    facts: list,
+  };
 }
 
 async function fetchAsset(
@@ -102,7 +128,7 @@ function Picture({ asset }: { asset: Asset }) {
       ) : (
         <img
           className="asset-image"
-          src={asset.originalUrl}
+          src={asset.imageUrl}
           alt={asset.name}
           onError={() => {
             setBroken(true);
@@ -113,27 +139,30 @@ function Picture({ asset }: { asset: Asset }) {
   );
 }
 
+// The facts: the Format line first, from the media type, then one line per
+// facet in the server's order.
 function Details({ asset }: { asset: Asset }) {
   return (
     <section className="asset-details" aria-label="Details">
       <h2 className="asset-name">{asset.name}</h2>
-      {asset.facts.length === 0 ? (
-        <p className="asset-status">No facts are recorded for this image.</p>
-      ) : (
-        <dl className="asset-facts">
-          {asset.facts.map((fact, index) => (
-            // Two values of one facet may share a label, so the list's own
-            // order keys them. The list never reorders while it shows.
-            // eslint-disable-next-line @eslint-react/no-array-index-key
-            <div className="asset-fact" key={index}>
-              <dt>{fact.label}</dt>
-              <dd>
-                {numbers.format(fact.value)} {fact.unit}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      )}
+      <dl className="asset-facts">
+        <div className="asset-fact">
+          <dt>Format</dt>
+          <dd>{formatOf(asset.mediaType)}</dd>
+        </div>
+        {asset.facts.map((fact, index) => (
+          // Two values of one facet may share a label, so the list's own
+          // order keys them. The list never reorders while it shows.
+          // eslint-disable-next-line @eslint-react/no-array-index-key
+          <div className="asset-fact" key={index}>
+            <dt>{fact.label}</dt>
+            <dd>
+              {numbers.format(fact.value)}
+              {fact.unit !== "" && ` ${fact.unit}`}
+            </dd>
+          </div>
+        ))}
+      </dl>
     </section>
   );
 }
