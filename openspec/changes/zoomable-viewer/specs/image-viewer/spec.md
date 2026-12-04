@@ -155,6 +155,16 @@ larger than the window, the image SHALL stay centred and SHALL NOT pan.
 - **WHEN** Nova drags the image to the right, or presses the left arrow key
 - **THEN** the image's left edge stays at the window's left edge
 
+#### Scenario: A drag past the edge stops exactly at the edge
+- **GIVEN** the device pixel ratio is 1, the zoom is 200%, and the image's left edge is 50 CSS pixels beyond the window's left edge
+- **WHEN** Nova drags the image 200 CSS pixels to the right with the mouse
+- **THEN** the image's left edge is at the window's left edge, to within one device pixel
+
+#### Scenario: A cancelled drag stops panning
+- **GIVEN** the zoom is 200% and Nova is dragging the image
+- **WHEN** the browser cancels the drag, and the pointer then moves
+- **THEN** the image stays where the drag left it
+
 #### Scenario: An axis that fits stays centred
 - **GIVEN** a wide image whose zoomed height is less than the window's height
 - **WHEN** Nova drags the image upward
@@ -182,6 +192,11 @@ the fingers. The wheel SHALL NOT scroll the page while expanded.
 - **GIVEN** the zoom is 400%
 - **WHEN** Nova turns the wheel to zoom out
 - **THEN** the zoom percentage falls, and stays at or above fit
+
+#### Scenario: Nova pinches on a Safari trackpad
+- **GIVEN** the browser is Safari, the zoom is 100%, and the pointer is over a star
+- **WHEN** Nova spreads two fingers on the trackpad
+- **THEN** the zoom percentage rises, the same star is still under the pointer, unless the pan limits moved it, and the page itself does not zoom
 
 ### Requirement: Keys zoom, fit and show 100%
 
@@ -298,8 +313,9 @@ keys in "Keys zoom, fit and show 100%" SHALL work while focus is anywhere in
 the image viewer.
 
 #### Scenario: Nova uses only the keyboard
-- **WHEN** Nova tabs to `Expand`, presses Enter, presses `+`, presses an arrow key, and then presses Escape
-- **THEN** the image expanded, zoomed in, panned, and collapsed, and focus is on `Expand`
+- **GIVEN** the asset page of `nebula.png`, an image of 4,096 by 2,160 pixels, in a window of 1,440 by 900 CSS pixels with a device pixel ratio of 1
+- **WHEN** Nova tabs to `Expand`, presses Enter, presses `+` once, so the image is larger than the window on both axes, presses the right arrow key, and then presses Escape
+- **THEN** the image expanded, zoomed in, moved to the left, and collapsed, and focus is on `Expand`
 
 #### Scenario: Tab stays in the image viewer
 - **WHEN** Nova presses Tab, or Shift+Tab, three times while the image is expanded

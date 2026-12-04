@@ -77,9 +77,13 @@
   renderer in Chromium, and proves what jsdom cannot: the viewer covers the
   top bar, Tab and Shift+Tab stay in it, Escape collapses, Back leaves the
   page, no second image request is sent, a real mouse drag and the wheel
-  pan and zoom within the limits, and the pixels on screen match the
-  decoded image. It uploads a generated PNG of about 1,600 by 1,200 pixels
-  with a busy pattern, larger than its window on both axes. The token test
+  pan and zoom within the limits, a double-click keeps its point under the
+  pointer, and the pixels on screen match the decoded image. It uploads a
+  generated PNG of about 1,600 by 1,200 pixels with a busy pattern, larger
+  than its window on both axes and larger than one 1,024-pixel tile, and a
+  wide PNG of 3,200 by 400 pixels whose zoomed height fits the window. The
+  Safari pinch module has its own unit tests in
+  `web/src/safariPinch.test.ts`, with synthetic gesture events. The token test
   in `AssetPage.test.tsx`, which checks that a stylesheet uses only
   DESIGN.md tokens, is reused for the viewer's stylesheet.
 
@@ -90,7 +94,7 @@
   contract, schema, API or authorization changes. The care goes into
   device pixels, smoothing, and keyboard and focus behaviour.
 - **Blast radius:** `web/src/AssetPage.tsx` and `AssetPage.css`, a new image
-  viewer component, renderer module, stylesheet and geometry module in
+  viewer component, renderer module, Safari pinch module, stylesheet and geometry module in
   `web/src/`, `web/package.json` and the lock file, `DESIGN.md`, possibly
   `web/src/styles/tokens.css`, and the e2e journey. The Library, the server
   and the database are untouched.
@@ -166,11 +170,29 @@ own canvas drawing, can replace it later without a spec change (D18).
   6.1 accepts `context2d` data and calls only `downloadTileStart` to get a
   tile, so no request leaves the page. The `<img>` is same-origin, so
   drawing it does not taint the canvas.
-- **Drawer.** `drawer: "canvas"`. The canvas drawer sizes its canvas in
-  device pixels (container size × `OpenSeadragon.pixelDensityRatio`) and
-  honours `imageSmoothingEnabled` through the 2D context's property of that
-  name. WebGL is left out: its texture limits and its own filtering add
-  risk for no gain here.
+- **Drawer.** The canvas drawer, through a subclass of
+  `OpenSeadragon.CanvasDrawer` passed as `drawer`. The canvas drawer sizes
+  its canvas in device pixels (container size ×
+  `OpenSeadragon.pixelDensityRatio`) and honours `imageSmoothingEnabled`
+  through the 2D context's property of that name. Two of its defaults break
+  the one-pixel mapping, so the renderer turns them off (issue #561):
+  - *Tile stretching.* For a tile source with no overlap, OpenSeadragon
+    draws every tile one CSS pixel larger than its place, because the
+    canvas drawer's `minimumOverlapRequired()` returns true. At 100% and a
+    ratio of 1.5, a 1,024-pixel tile would cover 1,025.5 device pixels. The
+    subclass overrides `minimumOverlapRequired()` to return false, so each
+    tile covers exactly its own place.
+  - *Tile-edge merging.* Above `smoothTileEdgesMinZoom` (1.1 by default)
+    the canvas drawer draws the tiles at about 100% on a second canvas and
+    scales that canvas up, which resamples every pixel. The renderer sets
+    `smoothTileEdgesMinZoom: Infinity`, so tiles are always drawn straight
+    onto the viewer's canvas.
+
+  Both settings rely on OpenSeadragon's internals, not its documented
+  options; the browser pixel checks (task 4.3) sample across a tile edge to
+  catch a break. WebGL is left out: when WebGL fails, OpenSeadragon falls
+  back to the canvas drawer with stretching on again, and its texture
+  limits and own filtering add risk for no gain here.
 - **Sharp pixels (D9, D15, D18).** After each zoom change the renderer
   calls `viewer.drawer.setImageSmoothingEnabled(z < 1)`: smoothing off from
   100% up, on below it. With smoothing off, the canvas draws each device
@@ -179,21 +201,38 @@ own canvas drawing, can replace it later without a spec change (D18).
   too: OpenSeadragon may place the image off whole device pixels, and only
   then does each device pixel still show exactly one image pixel, as the
   spec requires.
-- **Device pixels (D10).** OpenSeadragon clamps its pixel density ratio to
-  at least 1. The renderer sets `OpenSeadragon.getCurrentPixelDensityRatio`
-  to return `window.devicePixelRatio` unclamped, so one canvas pixel is one
-  device pixel at every ratio, including browser zoom below 100%.
-  OpenSeadragon re-reads it on `resize` and resizes its canvas.
+- **Device pixels (D10).** OpenSeadragon keeps the ratio it draws with in
+  `OpenSeadragon.pixelDensityRatio`. It sets that value once, when the
+  module loads, clamped to at least 1, and refreshes it only on its own
+  `resize` handler; `forceResize()` does not refresh it. So the renderer
+  sets it by hand (issue #562):
+  - It replaces `OpenSeadragon.getCurrentPixelDensityRatio` with a function
+    that returns `window.devicePixelRatio` unclamped, so OpenSeadragon's own
+    `resize` handler never writes back a clamped value.
+  - Before it creates the viewer, and on every change of the ratio
+    (decision 5), it sets `OpenSeadragon.pixelDensityRatio` to
+    `window.devicePixelRatio` and then calls `forceResize()`, so the canvas
+    is resized at the new ratio.
+
+  One canvas pixel is then one device pixel at every ratio, including
+  browser zoom below 100%. `pixelDensityRatio` is shared by every
+  OpenSeadragon viewer on the page; the app has only this one.
 - **Zoom units.** The spec's zoom `z` is device pixels per image pixel.
   OpenSeadragon's image zoom is CSS pixels per image pixel. The renderer
   converts with `viewport.imageToViewportZoom(z ÷ ratio)` and back.
 - **Limits.** `minZoomLevel` and `maxZoomLevel` are set from decision 3's
-  fit and 800%, converted, and set again on each resize. `visibilityRatio:
-  1` and `constrainDuringPan: true` stop panning when an image edge reaches
-  the window's edge. OpenSeadragon's constraint keeps an image smaller than
-  the window inside it but lets it move, so on each axis where the image
-  fits, the renderer sets `panHorizontal` or `panVertical` to false and
-  centres that axis after each change.
+  fit and 800%, converted, and set again on each resize. Panning limits are
+  the renderer's own, not OpenSeadragon's `constrainDuringPan`: that option
+  drops a drag step's whole movement on an axis when the step would cross
+  the edge, so a fast drag stops short of the edge. Instead, the renderer
+  handles `canvas-drag` itself (`preventDefaultAction`), pans by the drag's
+  movement, and then sets the centre to `clampCentre` from decision 3,
+  immediately. `clampCentre` stops each axis exactly at the edge where the
+  image is larger than the window, and centres each axis where it fits, so
+  a drag on a fitting axis does not move it. The same clamp runs after the
+  arrow keys, the zoom calls and each OpenSeadragon `animation` event from
+  the wheel. Flick (pan inertia) is turned off, so nothing moves after the
+  pointer is released or the drag is cancelled.
 - **Animation.** Keys, buttons, double-click and resize call OpenSeadragon
   with `immediately: true`, so the view and the readout change at once.
   The wheel and pinch use OpenSeadragon's own handlers, which animate; the
@@ -235,6 +274,10 @@ pixel ratio. A zoom `z` of 1 means 100%: one image pixel per device pixel.
 - `cssScale(z, ratio)`: `z ÷ ratio`, the CSS pixels per image pixel.
 - `zoomText(z)`: `Math.round(z × 100)` followed by `%`.
 - `fitsAxis`: whether the zoomed image fits the window along an axis.
+- `clampCentre(centre, z, …)`: the image point to show at the window's
+  centre, limited on each axis so the image's edge does not pass the
+  window's edge, or set to the image's middle on an axis where the image
+  fits.
 
 A computed zoom within 1e-9 of a limit or of 1 is treated as equal to it,
 so `√2 × √2` from 100% reads `200%` and reaches 800% exactly. The viewer
@@ -244,14 +287,25 @@ the renderer for each change.
 ### 4. Input: the renderer's gestures, the viewer's keys
 
 - **Wheel and pinch.** OpenSeadragon's own handlers zoom around the pointer,
-  or around the point between two fingers, and stop the page scrolling. A
-  trackpad pinch arrives as a wheel event with `ctrlKey` in Chromium and
-  Firefox, and as `gesturechange` in Safari; OpenSeadragon handles both.
-  `zoomPerScroll` is tuned by hand.
-- **Drag.** OpenSeadragon pans by pointer drag, with pointer capture, and
-  ends the drag on `pointercancel`. The expanded image is OpenSeadragon's
-  canvas, not an `<img>`, so a mouse drag cannot start the browser's own
-  image drag.
+  or around the point between two fingers on a touch screen, and stop the
+  page scrolling. A trackpad pinch arrives as a wheel event with `ctrlKey`
+  in Chromium and Firefox, which OpenSeadragon handles. `zoomPerScroll` is
+  tuned by hand.
+- **Safari trackpad pinch.** Safari sends a trackpad pinch as
+  `gesturestart`, `gesturechange` and `gestureend`. OpenSeadragon only calls
+  `preventDefault()` on these, so the pinch would zoom neither the page nor
+  the image. A small module, `web/src/safariPinch.ts`, listens for them on
+  the renderer's container: on `gesturestart` it notes the zoom; on each
+  `gesturechange` it asks the renderer to zoom to that zoom times the
+  event's `scale`, clamped, around the event's `clientX` and `clientY`,
+  immediately. It relies on Safari's non-standard events (issue #563).
+  Unit tests dispatch synthetic gesture events in jsdom; Chromium in the
+  e2e journey cannot send them.
+- **Drag.** OpenSeadragon tracks the pointer drag, with pointer capture, and
+  ends it on `pointercancel`; the renderer applies the movement and the
+  pan limits (decision 2). The expanded image is OpenSeadragon's canvas,
+  not an `<img>`, so a mouse drag cannot start the browser's own image
+  drag.
 - **Keys.** A `keydown` handler on the dialog: `+` and `=` zoom by √2 and
   `-` by 1/√2 around the window's centre; `0` fits; `1` sets zoom 1 around
   the centre; the arrow keys pan by one eighth of the window's width or
@@ -274,8 +328,9 @@ The viewer reads `window.innerWidth`, `window.innerHeight` and
 another ratio may not fire `resize`, so the viewer also listens with
 `matchMedia("(resolution: <ratio>dppx)")` and re-arms the query on each
 change; where `matchMedia` is missing, as in jsdom, it skips this. On a
-change, the viewer tells the renderer to resize (OpenSeadragon's
-`forceResize()`), and sets the zoom limits again. A view at fit stays at
+change, the viewer tells the renderer to resize. The renderer first sets
+`OpenSeadragon.pixelDensityRatio` to the new ratio (decision 2), then calls
+OpenSeadragon's `forceResize()`, and sets the zoom limits again. A view at fit stays at
 fit; any other view keeps its zoom `z`, raised to the new fit if needed,
 and is clamped again. Because `z` counts device pixels, 100% keeps its
 meaning.
@@ -300,7 +355,16 @@ the Penpot page `Options: image-viewer` with the `visual-options` skill,
 after the tokens are copied in. Then DESIGN.md gains an `### Image viewer`
 section under `## Components`, its `### Asset page` section gains the
 `Expand` button (D17), and the Layout section's "asset viewer" becomes
-"image viewer" (D12). Only then is the component styled. The task
+"image viewer" (D12). DESIGN.md's rules must also hold for the expanded
+state, as the `asset-page` delta does (D19):
+
+- `### Top bar`: "Every screen starts with one bar" gains an exception: the
+  bar is hidden while the asset page's image is expanded.
+- `### Asset page`: its rules on the top bar, "only the image and the
+  column" and the name and facts hold while the image is collapsed; while
+  it is expanded, the `### Image viewer` section says what shows. "The
+  image is shown whole, uncropped" stays true: zoomed in, parts of the
+  image are only out of view, not cut off. Only then is the component styled. The task
 that does this stops for the user's choice.
 
 **Tokens this change adds:** none planned. Existing tokens cover the likely
@@ -317,7 +381,8 @@ bar surface, it goes into DESIGN.md first, `pnpm tokens` regenerates
 None. Every choice here is client-side and inside one component. The one
 new dependency, OpenSeadragon, is imported by one module behind a small
 interface (decision 2), and the user chose it "for now", accepting a later
-switch to another renderer (D18). Replacing it changes no spec, API or
+switch to another renderer (D18). Its workarounds are tracked as issues
+#561, #562 and #563, not as records. Replacing it changes no spec, API or
 stored data, so it is cheap to reverse. Zooming one full-resolution preview
 with no tile pyramid is epic #356's shared decision, already recorded
 there.
@@ -336,13 +401,31 @@ there.
 - [OpenSeadragon cannot avoid a second fetch, or cannot meet D7 to D10, in
   practice] → Reading OpenSeadragon 6.1.1's source, the plan found the hooks
   decision 2 uses: `downloadTileStart`, `context2d` tile data,
-  `setImageSmoothingEnabled`, `getCurrentPixelDensityRatio` re-read on
-  resize, `canvas-key` and `canvas-double-click` with
-  `preventDefaultAction`, and per-axis `panHorizontal` and `panVertical`.
-  If the build finds that any of them does not work as described, so that
-  the image is fetched again or a rule in D7 to D10 cannot be met, it stops
-  and asks the user, as the user asked (D18). It does not switch renderer
-  on its own.
+  `setImageSmoothingEnabled`, `canvas-key`, `canvas-drag` and
+  `canvas-double-click` with `preventDefaultAction`. If the build finds
+  that any of them does not work as described, so that the image is
+  fetched again or a rule in D7 to D10 cannot be met, it stops and asks the
+  user, as the user asked (D18). It does not switch renderer on its own.
+- [Three workarounds rely on OpenSeadragon's internals, which a later
+  OpenSeadragon release may change without notice] → Each is filed as its
+  own issue, and each has a test that fails when it breaks:
+  - **#561, tile stretching and tile-edge merging:** the canvas drawer
+    subclass that overrides `minimumOverlapRequired()`, and
+    `smoothTileEdgesMinZoom: Infinity` (decision 2). The browser pixel
+    checks sample a region that straddles a tile corner. A further risk:
+    the browser may smooth a tile's edge when it is drawn at a fraction of
+    a device pixel, even with smoothing off; the same checks catch that.
+  - **#562, the stale pixel ratio:** setting
+    `OpenSeadragon.pixelDensityRatio` by hand (decision 2). The browser
+    pixel check at a ratio of 0.75 catches a break.
+  - **#563, Safari trackpad pinch:** `web/src/safariPinch.ts` (decision 4),
+    checked by unit tests with synthetic gesture events, and by hand in
+    Safari when the build has a Mac to hand.
+
+  `openseadragon` is pinned to an exact version in `web/package.json`, so
+  an upgrade is a deliberate change that runs these tests. If a workaround
+  breaks and cannot be mended, the pivot is our own canvas 2D renderer
+  behind the same `createRenderer` interface (D18), after asking the user.
 - [The canvas's CSS size times the ratio is not a whole number, such as a
   window 801 CSS pixels wide at ratio 1.5, so the browser rescales the
   canvas by a fraction of a pixel and blends] → The canvas sits at the
@@ -352,10 +435,9 @@ there.
   window of 800 by 600 and ratio 1.5.
 - [A device pixel ratio below 1, from browser zoom below 100%, makes
   OpenSeadragon draw at CSS resolution by default, and the browser then
-  shrinks the canvas] → The renderer overrides
-  `getCurrentPixelDensityRatio` (decision 2). The e2e journey repeats the
-  100% pixel check at a ratio of 0.75. If it fails, the build stops and asks
-  the user.
+  shrinks the canvas] → The renderer sets `OpenSeadragon.pixelDensityRatio`
+  by hand (decision 2, issue #562). The e2e journey repeats the 100% pixel
+  check at a ratio of 0.75. If it fails, the build stops and asks the user.
 - [A very large preview, such as 6,000 by 4,000 pixels, makes many tiles]
   → Tiles are cut from the decoded image on demand, 1,024 pixels square,
   and OpenSeadragon draws only those in view. The build tries such an

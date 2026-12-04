@@ -64,7 +64,7 @@ preview it needs has landed (#526).
 - **Web (`web/`):** `web/src/AssetPage.tsx` and `AssetPage.css` gain the
   Expand control and the expanded state. A new image viewer component and
   stylesheet hold the controls and keys; a renderer module wraps
-  OpenSeadragon; a geometry module holds the zoom rules. The top bar in
+  OpenSeadragon and its workarounds (issues #561, #562); a small module zooms on Safari's trackpad pinch (issue #563); a geometry module holds the zoom and pan rules. The top bar in
   `web/src/Bar.tsx` must hide while the image is expanded. New unit tests
   sit beside them, and the browser journey gains a zoom step.
 - **Design:** `DESIGN.md` gains an `### Image viewer` section, its
@@ -72,5 +72,5 @@ preview it needs has landed (#526).
   `web/src/styles/tokens.css` is regenerated if that section adds tokens.
   The Penpot file gains a page named `Options: image-viewer`.
 - **Server, API, database:** no change.
-- **Dependencies:** one new runtime dependency, `openseadragon` (6.1), in
+- **Dependencies:** one new runtime dependency, `openseadragon`, pinned at 6.1.1, in
   `web/package.json`, imported only by the renderer module (D18).
