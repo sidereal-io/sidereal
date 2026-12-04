@@ -1,0 +1,123 @@
+/*
+ * The image viewer, as DESIGN.md's Image viewer section describes: the
+ * image fills the window, and a few small, quiet controls float over its
+ * corners in floating bars. The asset page's `Expand` uses the same bar and
+ * button.
+ */
+
+/* Open, the dialog fills the window over the whole page, top bar included. */
+.image-viewer {
+  position: fixed;
+  inset: 0;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: none;
+  overflow: hidden;
+  background-color: var(--sr-obsidian-950);
+  color: var(--sr-color-text-body);
+}
+
+.image-viewer::backdrop {
+  background-color: var(--sr-obsidian-950);
+}
+
+/* The renderer's container, and the placeholder above it until the
+   renderer has drawn: both exactly the window. */
+.image-viewer-stage,
+.image-viewer-placeholder {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* A floating bar holds the controls. */
+.viewer-bar {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: var(--sr-spacing-4);
+  box-sizing: border-box;
+  margin: 0;
+  padding: var(--sr-spacing-4);
+  border: var(--sr-border-width-1) solid var(--sr-obsidian-700);
+  border-radius: var(--sr-radius-8);
+  background-color: var(--sr-obsidian-850);
+}
+
+/* A bar that holds only text has a little room at its sides. */
+.viewer-text {
+  padding: var(--sr-spacing-4) var(--sr-spacing-8);
+}
+
+.viewer-top-right {
+  top: var(--sr-spacing-8);
+  right: var(--sr-spacing-8);
+}
+
+.viewer-bottom-left {
+  bottom: var(--sr-spacing-8);
+  left: var(--sr-spacing-8);
+}
+
+.viewer-bottom-centre {
+  bottom: var(--sr-spacing-8);
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+/* A compact quiet button: body-sm at weight 500, 26px tall. */
+.button-compact {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--sr-spacing-4) var(--sr-spacing-8);
+  border: none;
+  border-radius: var(--sr-radius-4);
+  background: none;
+  color: var(--sr-color-text-secondary);
+  font-family: var(--sr-font-family-sans);
+  font-size: var(--sr-font-size-12);
+  line-height: var(--sr-line-height-18);
+  font-weight: var(--sr-font-weight-500);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.button-compact:hover {
+  background-color: color-mix(
+    in srgb,
+    var(--sr-white) calc(var(--sr-opacity-4) * 100%),
+    transparent
+  );
+  color: var(--sr-color-text-body);
+}
+
+.button-compact:focus-visible {
+  outline: var(--sr-border-width-1) solid var(--sr-color-focus-ring);
+  outline-offset: var(--sr-border-width-1);
+}
+
+/* The zoom level, and the loading note beside it: mono-sm, tabular. */
+.viewer-zoom {
+  color: var(--sr-color-text-secondary);
+  font-family: var(--sr-font-family-mono);
+  font-size: var(--sr-font-size-11);
+  line-height: var(--sr-line-height-16);
+  font-weight: var(--sr-font-weight-400);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* The error, in body-sm, before its Retry button. */
+.viewer-message {
+  padding: 0 var(--sr-spacing-4);
+  color: var(--sr-color-text-body);
+  font-size: var(--sr-font-size-12);
+  line-height: var(--sr-line-height-18);
+}

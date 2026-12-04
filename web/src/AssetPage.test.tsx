@@ -7,10 +7,248 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AssetPage from "./AssetPage.tsx";
 import assetPageCss from "./AssetPage.css?raw";
 import tokensCss from "./styles/tokens.css?raw";
+import type {
+  KeptView,
+  Renderer,
+  RendererEvent,
+} from "./imageViewerRenderer.ts";
+import {
+  clampCentre,
+  clampZoom,
+  cssScale,
+  fitZoom,
+  type Point,
+  type Size,
+} from "./viewerGeometry.ts";
+
+// jsdom has no canvas, so OpenSeadragon cannot run here. A fake renderer
+// stands in for `imageViewerRenderer.ts`: it keeps a view by the rules of
+// `viewerGeometry`, records each call, and reports a frame after each
+// change. The browser journey proves the real renderer.
+interface FakeRenderer extends Renderer {
+  container: HTMLElement;
+  image: HTMLImageElement;
+  // Reports an event, as the real renderer does after a draw.
+  report(event: RendererEvent): void;
+  // Reports a frame of the current view.
+  draw(complete?: boolean): void;
+  // Whether the frames the fake reports after a change are complete.
+  complete: boolean;
+  calls: unknown[][];
+}
+
+const fakes = vi.hoisted(() => ({ made: [] as unknown[] }));
+
+vi.mock("./imageViewerRenderer.ts", () => ({
+  createRenderer: (
+    container: HTMLElement,
+    image: HTMLImageElement,
+    onChange: (event: RendererEvent) => void,
+  ) => {
+    const fake = makeFakeRenderer(container, image, onChange);
+    fakes.made.push(fake);
+    return fake;
+  },
+}));
+
+function makeFakeRenderer(
+  container: HTMLElement,
+  image: HTMLImageElement,
+  onChange: (event: RendererEvent) => void,
+): FakeRenderer {
+  const size: Size = { width: image.naturalWidth, height: image.naturalHeight };
+  const windowNow = (): Size => ({
+    width: window.innerWidth,
+    height: window.innerHeight,
+  });
+  let ratio = window.devicePixelRatio;
+  const fit = () => fitZoom(windowNow(), size, ratio);
+  let zoom = fit();
+  let centre: Point = { x: size.width / 2, y: size.height / 2 };
+  let destroyed = false;
+  const calls: unknown[][] = [];
+
+  function set(next: number, at?: Point) {
+    const z = clampZoom(next, fit());
+    if (at) {
+      // Keep the image point under `at` where it is.
+      const win = windowNow();
+      const before = cssScale(zoom, ratio);
+      const point = {
+        x: centre.x + (at.x - win.width / 2) / before,
+        y: centre.y + (at.y - win.height / 2) / before,
+      };
+      const after = cssScale(z, ratio);
+      centre = {
+        x: point.x - (at.x - win.width / 2) / after,
+        y: point.y - (at.y - win.height / 2) / after,
+      };
+    }
+    zoom = z;
+    centre = clampCentre(centre, zoom, windowNow(), size, ratio);
+  }
+
+  const fake: FakeRenderer = {
+    container,
+    image,
+    complete: true,
+    calls,
+    report(event) {
+      if (!destroyed) onChange(event);
+    },
+    draw(complete = fake.complete) {
+      fake.report({
+        type: "frame",
+        zoom,
+        centre,
+        smoothing: zoom < 1 || !complete,
+        complete,
+      });
+    },
+    zoomTo(next, at) {
+      calls.push(["zoomTo", next, at]);
+      set(next, at);
+      fake.draw();
+    },
+    zoomBy(factor) {
+      calls.push(["zoomBy", factor]);
+      set(zoom * factor);
+      fake.draw();
+    },
+    panBy(x, y) {
+      calls.push(["panBy", x, y]);
+      const scale = cssScale(zoom, ratio);
+      centre = clampCentre(
+        { x: centre.x + x / scale, y: centre.y + y / scale },
+        zoom,
+        windowNow(),
+        size,
+        ratio,
+      );
+      fake.draw();
+    },
+    fit() {
+      calls.push(["fit"]);
+      zoom = fit();
+      centre = { x: size.width / 2, y: size.height / 2 };
+      fake.draw();
+    },
+    resize(keep: KeptView) {
+      calls.push(["resize", keep]);
+      ratio = window.devicePixelRatio;
+      if (keep === "fit") {
+        zoom = fit();
+      } else {
+        zoom = clampZoom(Math.max(keep.zoom, fit()), fit());
+      }
+      centre = clampCentre(centre, zoom, windowNow(), size, ratio);
+      fake.draw();
+    },
+    retry() {
+      calls.push(["retry"]);
+    },
+    view() {
+      return { zoom, centre, fit: fit() };
+    },
+    destroy() {
+      calls.push(["destroy"]);
+      destroyed = true;
+    },
+  };
+  return fake;
+}
+
+const renderers = () => fakes.made as FakeRenderer[];
+const lastRenderer = () => {
+  const made = renderers();
+  if (made.length === 0) throw new Error("no renderer was made");
+  return made[made.length - 1];
+};
+
+// What a test reads from the placeholder canvas's fake 2D context.
+interface Drawn {
+  smoothing: boolean;
+  quality: string;
+  at: number[];
+  source: unknown;
+}
+
+// A fake 2D context for every canvas: jsdom has none.
+function stubCanvas() {
+  const drawn = new WeakMap<HTMLCanvasElement, Drawn[]>();
+  function fakeContext(canvas: HTMLCanvasElement) {
+    const context = {
+      imageSmoothingEnabled: true,
+      imageSmoothingQuality: "low",
+      clearRect: () => undefined,
+      drawImage: (source: unknown, ...at: number[]) => {
+        const list = drawn.get(canvas) ?? [];
+        list.push({
+          smoothing: context.imageSmoothingEnabled,
+          quality: context.imageSmoothingQuality,
+          at,
+          source,
+        });
+        drawn.set(canvas, list);
+      },
+    };
+    return context;
+  }
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(
+    function (this: HTMLCanvasElement) {
+      return fakeContext(this) as unknown as CanvasRenderingContext2D;
+    },
+  );
+  return (canvas: HTMLCanvasElement) => drawn.get(canvas) ?? [];
+}
+
+// jsdom's dialogs cannot open as modal; these act as a browser's do, but
+// raise `close` at once.
+function stubDialog() {
+  const showModal = vi.fn(function (this: HTMLDialogElement) {
+    this.setAttribute("open", "");
+  });
+  const close = vi.fn(function (this: HTMLDialogElement) {
+    if (!this.hasAttribute("open")) return;
+    this.removeAttribute("open");
+    this.dispatchEvent(new Event("close"));
+  });
+  const prototype = HTMLDialogElement.prototype;
+  const saved = {
+    showModal: Object.getOwnPropertyDescriptor(prototype, "showModal"),
+    close: Object.getOwnPropertyDescriptor(prototype, "close"),
+  };
+  Object.defineProperty(prototype, "showModal", {
+    value: showModal,
+    configurable: true,
+    writable: true,
+  });
+  Object.defineProperty(prototype, "close", {
+    value: close,
+    configurable: true,
+    writable: true,
+  });
+  restoreDialog = () => {
+    for (const name of ["showModal", "close"] as const) {
+      const descriptor = saved[name];
+      if (descriptor) Object.defineProperty(prototype, name, descriptor);
+      else Reflect.deleteProperty(prototype, name);
+    }
+  };
+  return { showModal, close };
+}
+
+let restoreDialog: () => void = () => undefined;
+
+function setWindow(width: number, height: number, ratio = 1) {
+  vi.stubGlobal("innerWidth", width);
+  vi.stubGlobal("innerHeight", height);
+  vi.stubGlobal("devicePixelRatio", ratio);
+}
 
 type Answer = [status: number, body?: unknown];
 
@@ -93,6 +331,11 @@ const definitions = () =>
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+  restoreDialog();
+  restoreDialog = () => undefined;
+  fakes.made.length = 0;
 });
 
 describe("AssetPage", () => {
@@ -437,6 +680,198 @@ describe("AssetPage", () => {
       await pending.promise;
     });
     expect(onSessionLost).not.toHaveBeenCalled();
+  });
+});
+
+// Opens the asset page of `nebula.png` and has its image load at the given
+// natural size.
+async function loadedImage(width = 4096, height = 2160) {
+  const fetch = stubServer([200, asset()]);
+  showPage();
+  await loaded();
+  const image = screen.getByRole("img", { name: "nebula.png" });
+  if (!(image instanceof HTMLImageElement)) throw new Error("not an <img>");
+  Object.defineProperty(image, "naturalWidth", { value: width });
+  Object.defineProperty(image, "naturalHeight", { value: height });
+  fireEvent.load(image);
+  return { fetch, image };
+}
+
+const expandButton = () => screen.getByRole("button", { name: "Expand" });
+const viewer = () => screen.getByRole("dialog", { name: "nebula.png" });
+const placeholder = () =>
+  viewer().querySelector<HTMLCanvasElement>(".image-viewer-placeholder");
+const readout = () => viewer().querySelector(".viewer-zoom")?.textContent;
+
+describe("The image viewer", () => {
+  let drawnOn: (canvas: HTMLCanvasElement) => Drawn[];
+  let dialog: ReturnType<typeof stubDialog>;
+
+  beforeEach(() => {
+    setWindow(1440, 900);
+    drawnOn = stubCanvas();
+    dialog = stubDialog();
+  });
+
+  describe("Expand", () => {
+    it("shows Expand only once the image has loaded", async () => {
+      stubServer([200, asset()]);
+      showPage();
+      await loaded();
+      expect(screen.queryByRole("button", { name: "Expand" })).toBeNull();
+      const image = screen.getByRole("img", { name: "nebula.png" });
+      Object.defineProperty(image, "naturalWidth", { value: 4096 });
+      Object.defineProperty(image, "naturalHeight", { value: 2160 });
+      fireEvent.load(image);
+      expect(expandButton()).toBeTruthy();
+    });
+
+    it("shows no Expand for an image that cannot display, and its message does nothing", async () => {
+      stubServer([200, asset()]);
+      showPage();
+      await loaded();
+      fireEvent.error(screen.getByRole("img", { name: "nebula.png" }));
+      const message = await screen.findByText(
+        "This image could not be displayed.",
+      );
+      fireEvent.click(message);
+      expect(screen.queryByRole("button", { name: "Expand" })).toBeNull();
+      expect(dialog.showModal).not.toHaveBeenCalled();
+      expect(renderers()).toEqual([]);
+    });
+
+    it("does not zoom the collapsed image with the wheel", async () => {
+      const { image } = await loadedImage();
+      fireEvent.wheel(image, { deltaY: -100 });
+      expect(dialog.showModal).not.toHaveBeenCalled();
+      expect(renderers()).toEqual([]);
+      expect(screen.queryByText(/%$/)).toBeNull();
+    });
+
+    it("expands with the button at fit, over the whole window, with the same <img>", async () => {
+      const { image } = await loadedImage();
+      const path = window.location.pathname;
+      fireEvent.click(expandButton());
+      expect(dialog.showModal).toHaveBeenCalledTimes(1);
+      expect(viewer().hasAttribute("open")).toBe(true);
+      expect(renderers()).toHaveLength(1);
+      expect(lastRenderer().image).toBe(image);
+      expect(viewer().contains(lastRenderer().container)).toBe(true);
+      // 1,440 ÷ 4,096 is below 900 ÷ 2,160: the image is 1,440 CSS pixels
+      // wide at fit, 35%.
+      expect(readout()).toBe("35%");
+      expect(window.location.pathname).toBe(path);
+    });
+
+    it("expands when the image is clicked", async () => {
+      const { image } = await loadedImage();
+      fireEvent.click(image);
+      expect(dialog.showModal).toHaveBeenCalledTimes(1);
+      expect(lastRenderer().image).toBe(image);
+      expect(readout()).toBe("35%");
+    });
+
+    it("opens a small image at 100%, centred", async () => {
+      await loadedImage(800, 600);
+      fireEvent.click(expandButton());
+      expect(readout()).toBe("100%");
+      const canvas = placeholder();
+      if (!canvas) throw new Error("no placeholder");
+      // Centred in 1,440 by 900, not smoothed at 100%.
+      expect(drawnOn(canvas).at(-1)).toMatchObject({
+        smoothing: false,
+        at: [320, 150, 800, 600],
+      });
+    });
+  });
+
+  describe("The placeholder", () => {
+    it("draws the <img> at fit, in device pixels, before the dialog opens", async () => {
+      setWindow(1440, 900, 2);
+      const { image } = await loadedImage();
+      let drawnBeforeOpen = 0;
+      dialog.showModal.mockImplementation(function (this: HTMLDialogElement) {
+        const canvas = this.querySelector<HTMLCanvasElement>(
+          ".image-viewer-placeholder",
+        );
+        drawnBeforeOpen = canvas ? drawnOn(canvas).length : 0;
+        this.setAttribute("open", "");
+      });
+      fireEvent.click(expandButton());
+      expect(drawnBeforeOpen).toBe(1);
+      const canvas = placeholder();
+      if (!canvas) throw new Error("no placeholder");
+      expect([canvas.width, canvas.height]).toEqual([2880, 1800]);
+      // Fit at ratio 2 is 2,880 ÷ 4,096: 4,096 by 2,160 image pixels on
+      // 2,880 by 1,518.75 device pixels, centred vertically.
+      expect(drawnOn(canvas)).toEqual([
+        {
+          smoothing: true,
+          quality: "high",
+          at: [0, (1800 - 1518.75) / 2, 2880, 1518.75],
+          source: image,
+        },
+      ]);
+    });
+
+    it("stays until the renderer reports ready", async () => {
+      await loadedImage();
+      fireEvent.click(expandButton());
+      act(() => {
+        lastRenderer().draw(false);
+      });
+      expect(placeholder()).not.toBeNull();
+      act(() => {
+        lastRenderer().draw(true);
+        lastRenderer().report({ type: "ready" });
+      });
+      expect(placeholder()).toBeNull();
+    });
+
+    it("is drawn again at the new fit when the window is resized while it shows", async () => {
+      setWindow(800, 600, 1.5);
+      const { image } = await loadedImage(1600, 1200);
+      fireEvent.click(expandButton());
+      setWindow(600, 600, 1.5);
+      fireEvent(window, new Event("resize"));
+      const canvas = placeholder();
+      if (!canvas) throw new Error("no placeholder");
+      expect([canvas.width, canvas.height]).toEqual([900, 900]);
+      // The new fit is 900 ÷ 1,600: 900 by 675 device pixels, centred.
+      expect(drawnOn(canvas).at(-1)).toEqual({
+        smoothing: true,
+        quality: "high",
+        at: [0, (900 - 675) / 2, 900, 675],
+        source: image,
+      });
+    });
+  });
+
+  it("keeps the page's one <img>, its src and its single request through expanding and collapsing", async () => {
+    const { fetch, image } = await loadedImage();
+    const src = image.getAttribute("src");
+    const images = document.querySelectorAll("img").length;
+    fireEvent.click(expandButton());
+    act(() => {
+      lastRenderer().zoomTo(4);
+    });
+    fireEvent.click(within(viewer()).getByRole("button", { name: "Collapse" }));
+    expect(screen.getByRole("img", { name: "nebula.png" })).toBe(image);
+    expect(image.getAttribute("src")).toBe(src);
+    expect(document.querySelectorAll("img")).toHaveLength(images);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(lastRenderer().calls.at(-1)).toEqual(["destroy"]);
+  });
+
+  it("shows the image whole, its name and its facts after collapsing", async () => {
+    await loadedImage();
+    fireEvent.click(expandButton());
+    fireEvent.click(within(viewer()).getByRole("button", { name: "Collapse" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("img", { name: "nebula.png" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "nebula.png" })).toBeTruthy();
+    expect(terms()).toEqual(["Format", "File size"]);
+    expect(definitions()).toEqual(["PNG", "1,234,567 bytes"]);
   });
 });
 

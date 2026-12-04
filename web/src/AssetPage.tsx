@@ -1,6 +1,14 @@
-import { useEffect, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { InBar } from "./Bar.tsx";
 import { imageUrlOf } from "./entry.ts";
+import ImageViewer from "./ImageViewer.tsx";
 import { Link } from "./navigation.tsx";
 import "./AssetPage.css";
 
@@ -118,22 +126,75 @@ function LibraryLink({ className }: { className?: string }) {
 }
 
 // The image, whole and uncropped. When the browser cannot show it, a 3:2
-// frame says so, and the name and facts stay beside it.
+// frame says so, and the name and facts stay beside it. Once it has loaded,
+// `Expand`, or a click on the image, expands it into the image viewer, which
+// draws from this same `<img>` (design decisions 1 and 6).
 function Picture({ asset }: { asset: Asset }) {
-  const [broken, setBroken] = useState(false);
+  const [state, setState] = useState<"loading" | "loaded" | "broken">(
+    "loading",
+  );
+  const [image, setImage] = useState<HTMLImageElement | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  // Each expand renders a new viewer, so it opens at fit.
+  const [session, setSession] = useState(0);
+  const expandRef = useRef<HTMLButtonElement>(null);
+  const wasExpandedRef = useRef(false);
+
+  // On collapse, once the dialog has closed, focus returns to `Expand`, also
+  // when the image was expanded by a click (D14).
+  useLayoutEffect(() => {
+    if (wasExpandedRef.current && !expanded) expandRef.current?.focus();
+    wasExpandedRef.current = expanded;
+  }, [expanded]);
+
+  const loaded = state === "loaded" && image !== null;
+  function expand() {
+    if (!loaded) return;
+    setSession((value) => value + 1);
+    setExpanded(true);
+  }
+  const collapse = useCallback(() => {
+    setExpanded(false);
+  }, []);
+
   return (
     <figure className="asset-frame">
-      {broken ? (
+      {state === "broken" ? (
         <p className="asset-broken">This image could not be displayed.</p>
       ) : (
         <img
-          className="asset-image"
+          className={loaded ? "asset-image asset-image-loaded" : "asset-image"}
+          ref={setImage}
           src={asset.imageUrl}
           alt={asset.name}
-          onError={() => {
-            setBroken(true);
+          onLoad={() => {
+            setState("loaded");
           }}
+          onError={() => {
+            setState("broken");
+          }}
+          onClick={expand}
         />
+      )}
+      {loaded && (
+        <>
+          <div className="viewer-bar asset-expand">
+            <button
+              className="button-compact"
+              type="button"
+              ref={expandRef}
+              onClick={expand}
+            >
+              Expand
+            </button>
+          </div>
+          <ImageViewer
+            key={session}
+            image={image}
+            open={expanded}
+            onCollapse={collapse}
+          />
+        </>
       )}
     </figure>
   );
