@@ -122,12 +122,13 @@ export interface LoggedFrame extends View {
   checks: Check[];
 }
 
-export type Mode = "sharp" | "smoothed" | "covered" | "background";
+export type Mode = "sharp" | "smoothed" | "covered" | "background" | "grey";
 
 // A region of the window, in device pixels, to check on each logged frame,
 // and how: `sharp`, `smoothed`, `covered` (full alpha and not the
 // background), or `background` (the background colour, or transparent so
-// the background shows). `auto` is `sharp` at a zoom of 1 or more with
+// the background shows), or `grey` (mid grey, within a tenth of the range
+// from black to white, with full alpha). `auto` is `sharp` at a zoom of 1 or more with
 // `data-complete` true, and `smoothed` otherwise.
 export interface Probe {
   rect: Rect;
@@ -149,6 +150,8 @@ interface InPage {
   checkScreenshot(png: string, rect: Rect, mode: Mode): Promise<Check>;
   watchOpening(points: OpeningPoints): void;
   stopOpening(): OpeningFrame[];
+  watchSharp(rect: Rect, view: View): void;
+  stopSharp(): string[];
 }
 
 // Device points to read on every animation frame while the viewer opens:
@@ -251,6 +254,24 @@ function installInPage() {
       return pixels.data.subarray(k, k + 4);
     };
     const runs: number[] = [];
+    if (mode === "grey") {
+      for (let j = 0; j < rect.height; j += 1) {
+        for (let i = 0; i < rect.width; i += 1) {
+          const c = at(i, j);
+          if (
+            c[3] !== 255 ||
+            [0, 1, 2].some((k) => Math.abs(c[k] - 127.5) > 25.5)
+          ) {
+            return {
+              ok: false,
+              reason: `not mid grey at ${String(rect.x + i)},${String(rect.y + j)}: ${String([...c])}`,
+              runs,
+            };
+          }
+        }
+      }
+      return { ok: true, reason: "", runs };
+    }
     if (mode === "background") {
       for (let j = 0; j < rect.height; j += 1) {
         for (let i = 0; i < rect.width; i += 1) {
@@ -513,6 +534,36 @@ function installInPage() {
     stopOpening() {
       return [];
     },
+    // Checks, after every rendered frame while the dialog is open, that a
+    // region of the canvas on top is sharp under a given view; returns each
+    // frame's failure, or an empty string.
+    watchSharp(rect, given) {
+      const results: string[] = [];
+      let running = true;
+      const channel = new MessageChannel();
+      const tick = () => {
+        if (!running) return;
+        channel.port2.postMessage(null);
+        requestAnimationFrame(tick);
+      };
+      channel.port1.onmessage = () => {
+        if (!running) return;
+        const canvas = topCanvas();
+        if (!dialog() || !canvas) return;
+        results.push(
+          check(readCanvas(canvas, rect), rect, "sharp", given).reason,
+        );
+      };
+      requestAnimationFrame(tick);
+      library.stopSharp = () => {
+        running = false;
+        channel.port1.close();
+        return results;
+      };
+    },
+    stopSharp() {
+      return [];
+    },
   };
   window.imageViewerChecks = library;
 }
@@ -572,5 +623,96 @@ export async function checkScreenshot(page: Page, rect: Rect, mode: Mode) {
     ([source, region, how]) =>
       window.imageViewerChecks.checkScreenshot(source, region, how),
     [shot.toString("base64"), rect, mode] as const,
+  );
+}
+
+// The tile size the renderer cuts the image into.
+export const tileSize = 1024;
+
+// A square region of `size` device pixels centred on an image point.
+export function regionAround(
+  view: View,
+  x: number,
+  y: number,
+  size = 64,
+): Rect {
+  const point = windowPointOf(view, x, y);
+  return {
+    x: Math.round(point.x * view.ratio - size / 2),
+    y: Math.round(point.y * view.ratio - size / 2),
+    width: size,
+    height: size,
+  };
+}
+
+// The image pixels a region of device pixels covers.
+export function imageSpan(view: View, rect: Rect) {
+  const a = imagePointAt(view, rect.x / view.ratio, rect.y / view.ratio);
+  const b = imagePointAt(
+    view,
+    (rect.x + rect.width) / view.ratio,
+    (rect.y + rect.height) / view.ratio,
+  );
+  return { left: a.x, top: a.y, right: b.x, bottom: b.y };
+}
+
+// Whether a region lies inside the window, at least `margin` device pixels
+// from each edge, clear of the floating bars.
+export function clearOfEdges(view: View, rect: Rect, margin = 100) {
+  return (
+    rect.x >= margin &&
+    rect.y >= margin &&
+    rect.x + rect.width <= view.width * view.ratio - margin &&
+    rect.y + rect.height <= view.height * view.ratio - margin
+  );
+}
+
+// A region away from the window's edges and from every tile edge, over the
+// image.
+export function interiorRegion(view: View, size = 64): Rect {
+  const width = view.width * view.ratio;
+  const height = view.height * view.ratio;
+  for (let y = 100; y + size <= height - 100; y += 16) {
+    for (let x = 100; x + size <= width - 100; x += 16) {
+      const rect = { x, y, width: size, height: size };
+      const span = imageSpan(view, rect);
+      const crosses = (a: number, b: number) =>
+        Math.floor(a / tileSize) !== Math.floor(b / tileSize);
+      if (
+        span.left >= 1 &&
+        span.top >= 1 &&
+        !crosses(span.left - 1, span.right + 1) &&
+        !crosses(span.top - 1, span.bottom + 1)
+      ) {
+        return rect;
+      }
+    }
+  }
+  throw new Error("no interior region in this view");
+}
+
+// Pans with the arrow keys until a region around an image point is clear
+// of the window's edges.
+export async function bringIntoView(page: Page, x: number, y: number) {
+  const tried: string[] = [];
+  for (let press = 0; press < 60; press += 1) {
+    const view = await settled(page);
+    const rect = regionAround(view, x, y);
+    if (clearOfEdges(view, rect)) return view;
+    tried.push(JSON.stringify({ view, rect }));
+    const width = view.width * view.ratio;
+    const height = view.height * view.ratio;
+    const key =
+      rect.x + rect.width > width - 100
+        ? "ArrowRight"
+        : rect.x < 100
+          ? "ArrowLeft"
+          : rect.y + rect.height > height - 100
+            ? "ArrowDown"
+            : "ArrowUp";
+    await page.keyboard.press(key);
+  }
+  throw new Error(
+    `image point ${String(x)},${String(y)} not brought into view: ${tried.slice(-3).join(" ")}`,
   );
 }

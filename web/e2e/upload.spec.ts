@@ -2,15 +2,25 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test, expect, type Page } from "@playwright/test";
+import { clampCentre, fitZoom } from "../src/viewerGeometry.ts";
 import {
+  bringIntoView,
   busy,
+  checkScreenshot,
+  huge,
   imagePointAt,
+  imageSpan,
   installChecks,
+  interiorRegion,
   png,
+  regionAround,
   settled,
+  stripes,
   windowPointOf,
   type LoggedFrame,
+  type Mode,
   type OpeningFrame,
+  type Rect,
   type View,
 } from "./imageViewer.ts";
 
@@ -466,6 +476,10 @@ test.describe("The image viewer, in a window of 800 by 600 at a ratio of 1.5", (
     expect(await focusedName(page)).toBe("Expand");
     await page.keyboard.press("Enter");
     await expect(viewerDialog(page)).toBeVisible();
+    // The renderer acts on keys once it has opened the image.
+    await expect(
+      viewerDialog(page).locator(".image-viewer-placeholder"),
+    ).toHaveCount(0);
     await page.keyboard.press("+");
     const zoomed = await settled(page);
     // 1,600 and 1,200 image pixels at 106%, over a ratio of 1.5, are larger
@@ -702,5 +716,386 @@ test.describe("The image viewer, in a window of 800 by 600 at a ratio of 1", () 
     expect(view.centre.y).toBe(wide.height / 2);
     moved = await drag(page, 0, -100);
     expect(moved.centre.y).toBe(wide.height / 2);
+  });
+});
+
+const hugeImage = { name: "viewer-huge.png", width: 4800, height: 3600 };
+const small = { name: "viewer-small.png", width: 800, height: 600 };
+
+// Shows a zoom from fit with `keys`, brings the tile corner at image pixel
+// (1,024, 1,024) into view, and checks a region straddling it and a region
+// away from every tile edge in a device-scale screenshot. Returns each
+// region's runs of one colour along its rows.
+async function checkPixels(
+  page: Page,
+  keys: string[],
+  mode: Mode,
+  label: string,
+) {
+  for (const key of ["0", ...keys]) await page.keyboard.press(key);
+  const view = await bringIntoView(page, 1024, 1024);
+  const corner = regionAround(view, 1024, 1024);
+  const span = imageSpan(view, corner);
+  expect(span.left < 1024 && span.right > 1024, `${label}: across x`).toBe(
+    true,
+  );
+  expect(span.top < 1024 && span.bottom > 1024, `${label}: across y`).toBe(
+    true,
+  );
+  const runs: number[][] = [];
+  for (const rect of [corner, interiorRegion(view)]) {
+    const result = await checkScreenshot(page, rect, mode);
+    expect(result.reason, `${label} at ${JSON.stringify(rect)}`).toBe("");
+    runs.push(result.runs);
+  }
+  return { view, runs: runs.flat() };
+}
+
+// The 100% and 400% checks.
+async function checkSharpZooms(page: Page, label: string) {
+  const one = await checkPixels(page, ["1"], "sharp", `${label}, 100%`);
+  expect(one.view.zoom).toBeCloseTo(1, 9);
+  expect(new Set(one.runs)).toEqual(new Set([1]));
+  const four = await checkPixels(
+    page,
+    ["1", "+", "+", "+", "+"],
+    "sharp",
+    `${label}, 400%`,
+  );
+  expect(four.view.zoom).toBeCloseTo(4, 9);
+  expect(new Set(four.runs)).toEqual(new Set([4]));
+}
+
+// The view a resize to a window should keep, by viewerGeometry's rules.
+function keptView(saved: View, width: number, height: number): View {
+  const window = { width, height };
+  const image = { width: large.width, height: large.height };
+  const fit = fitZoom(window, image, saved.ratio);
+  const zoom = Math.max(saved.zoom, fit);
+  return {
+    ...saved,
+    width,
+    height,
+    zoom,
+    centre: clampCentre(saved.centre, zoom, window, image, saved.ratio),
+  };
+}
+
+// The frames a frame log holds for a window width.
+function framesAt(frames: LoggedFrame[], width: number) {
+  return frames.filter((frame) => frame.width === width);
+}
+
+test.describe("The image viewer's pixels, in a window of 800 by 600 at a ratio of 1.5", () => {
+  test.use({ viewport: { width: 800, height: 600 }, deviceScaleFactor: 1.5 });
+  test.beforeEach(async ({ page }) => {
+    await installChecks(page);
+  });
+
+  test("Nova sees each image pixel as the browser decoded it, at each zoom and window size", async ({
+    page,
+    browser,
+  }) => {
+    test.setTimeout(300_000);
+    await openImage(page, large.name, () =>
+      png(large.width, large.height, busy),
+    );
+    await expand(page);
+
+    await checkSharpZooms(page, "800 by 600");
+    const between = await checkPixels(page, ["1", "+"], "sharp", "141%");
+    await expect(readout(page)).toHaveText("141%");
+    expect(between.runs.every((run) => run === 1 || run === 2)).toBe(true);
+    expect(between.runs).toContain(2);
+    await checkPixels(page, [], "smoothed", "fit");
+
+    // An odd window size at the same ratio.
+    await page.setViewportSize({ width: 801, height: 601 });
+    await checkSharpZooms(page, "801 by 601");
+    await page.setViewportSize({ width: 800, height: 600 });
+
+    // A ratio of 0.75.
+    const low = await browser.newContext({
+      viewport: { width: 800, height: 600 },
+      deviceScaleFactor: 0.75,
+    });
+    try {
+      const lowPage = await low.newPage();
+      await installChecks(lowPage);
+      await openImage(lowPage, large.name, () => Buffer.alloc(0));
+      await expand(lowPage);
+      const one = await checkPixels(
+        lowPage,
+        ["1"],
+        "sharp",
+        "ratio 0.75, 100%",
+      );
+      expect(one.view.ratio).toBe(0.75);
+    } finally {
+      await low.close();
+    }
+
+    // At 400%, narrowing the window keeps 400% and the image point at the
+    // centre, from the first frame drawn after the resize.
+    for (const key of ["0", "1", "+", "+", "+", "+"]) {
+      await page.keyboard.press(key);
+    }
+    const saved = await bringIntoView(page, 1024, 1024);
+    const kept = keptView(saved, 600, 600);
+    const probe = interiorRegion(kept);
+    await page.evaluate((rect: Rect) => {
+      window.imageViewerChecks.startLog([{ rect, mode: "sharp" }]);
+    }, probe);
+    await page.setViewportSize({ width: 600, height: 600 });
+    await settled(page);
+    const narrowed = framesAt(
+      await page.evaluate(() => window.imageViewerChecks.stopLog()),
+      600,
+    );
+    expect(narrowed.length).toBeGreaterThan(0);
+    for (const frame of [narrowed[0], narrowed[narrowed.length - 1]]) {
+      expect(frame.zoom).toBeCloseTo(4, 9);
+      expect(
+        Math.abs(frame.centre.x - kept.centre.x) * frame.zoom,
+      ).toBeLessThanOrEqual(1);
+      expect(
+        Math.abs(frame.centre.y - kept.centre.y) * frame.zoom,
+      ).toBeLessThanOrEqual(1);
+    }
+    expect(narrowed[0].checks[0].reason).toBe("");
+
+    // At fit, narrowing the window shows the whole image at the new fit,
+    // centred: 900 by 675 device pixels, from 112.5 to 787.5 down.
+    await page.setViewportSize({ width: 800, height: 600 });
+    await page.keyboard.press("0");
+    await settled(page);
+    await page.setViewportSize({ width: 600, height: 600 });
+    const fitted = await settled(page);
+    expect(fitted.zoom).toBeCloseTo(900 / 1600, 9);
+    expect(fitted.centre).toEqual({ x: 800, y: 600 });
+    const rows: [number, Mode][] = [
+      [108, "background"],
+      [115, "covered"],
+      [784, "covered"],
+      [790, "background"],
+    ];
+    for (const [y, mode] of rows) {
+      const result = await checkScreenshot(
+        page,
+        { x: 100, y, width: 700, height: 2 },
+        mode,
+      );
+      expect(result.reason, `row ${String(y)}`).toBe("");
+    }
+    await page.setViewportSize({ width: 800, height: 600 });
+
+    // A wheel zoom from fit across 100%: sharp on every frame at 100% or
+    // above, smoothed below. A region within 5% of 100% cannot show
+    // smoothing, so there only full coverage is checked.
+    await page.keyboard.press("0");
+    const start = await settled(page);
+    const centre = regionAround(start, 800, 600);
+    await page.evaluate((rect: Rect) => {
+      window.imageViewerChecks.startLog([
+        { rect, mode: "sharp" },
+        { rect, mode: "smoothed" },
+      ]);
+    }, centre);
+    await page.mouse.move(400, 300);
+    for (let detent = 0; detent < 6; detent += 1) {
+      await page.mouse.wheel(0, -100);
+      await page.waitForTimeout(150);
+      const now = await page.evaluate(() => window.imageViewerChecks.view());
+      if (now && now.zoom > 1) break;
+    }
+    const crossed = await settled(page);
+    const wheel = await page.evaluate(() => window.imageViewerChecks.stopLog());
+    expect(crossed.zoom).toBeGreaterThan(1);
+    expect(wheel.some((frame) => frame.zoom < 1)).toBe(true);
+    expect(wheel.some((frame) => frame.zoom >= 1)).toBe(true);
+    for (const frame of wheel) {
+      const label = `frame at ${String(frame.zoom)}`;
+      if (frame.zoom >= 1) {
+        expect(frame.complete, label).toBe(true);
+        expect(frame.smoothing, label).toBe(false);
+        expect(frame.checks[0].reason, label).toBe("");
+      } else {
+        expect(frame.smoothing, label).toBe(true);
+        if (frame.zoom <= 0.95) {
+          expect(frame.checks[1].reason, label).toBe("");
+        } else {
+          expect(frame.checks[1].reason, label).toMatch(
+            /^$|^no smoothed pixel$/,
+          );
+        }
+      }
+    }
+
+    // A live change of the ratio from 1.5 to 1 at 100%.
+    for (const key of ["0", "1"]) await page.keyboard.press(key);
+    await bringIntoView(page, 1024, 1024);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setDeviceMetricsOverride", {
+      width: 800,
+      height: 600,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    // Headless Chromium changes the ratio under this override but raises
+    // neither `resize` nor the ratio query's `change`, which a real screen
+    // change does; the unit tests prove the viewer hears both. Raise the
+    // `resize` here, so the real renderer redraws at the new ratio.
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    await expect.poll(async () => (await settled(page)).ratio).toBe(1);
+    await expect(readout(page)).toHaveText("100%");
+    const view = await bringIntoView(page, 1024, 1024);
+    expect(view.zoom).toBeCloseTo(1, 9);
+    // Playwright's screenshot sets its own ratio of 1.5 again, so this
+    // check reads the renderer's canvas, which is what the screen shows.
+    for (const rect of [regionAround(view, 1024, 1024), interiorRegion(view)]) {
+      const result = await page.evaluate(
+        (region: Rect) => window.imageViewerChecks.checkCanvas(region, "sharp"),
+        rect,
+      );
+      expect(result.reason, `ratio 1 at ${JSON.stringify(rect)}`).toBe("");
+      expect(new Set(result.runs)).toEqual(new Set([1]));
+    }
+  });
+
+  test("Nova sees fine detail averaged at fit and full resolution load under an indicator", async ({
+    page,
+  }) => {
+    test.setTimeout(300_000);
+    await openImage(page, hugeImage.name, () =>
+      png(hugeImage.width, hugeImage.height, huge),
+    );
+    await expand(page);
+    let view = await settled(page);
+    expect(view.zoom).toBeCloseTo(0.25, 9);
+
+    // Every device pixel over the stripes, 8 device pixels in from their
+    // edges, is mid grey: at fit, then at the new fit after a resize.
+    const stripesAt = (at: View): Rect => {
+      const a = windowPointOf(at, stripes.x, stripes.y);
+      const b = windowPointOf(
+        at,
+        stripes.x + stripes.width,
+        stripes.y + stripes.height,
+      );
+      const left = Math.ceil(a.x * at.ratio) + 8;
+      const top = Math.ceil(a.y * at.ratio) + 8;
+      return {
+        x: left,
+        y: top,
+        width: Math.floor(b.x * at.ratio) - 8 - left,
+        height: Math.floor(b.y * at.ratio) - 8 - top,
+      };
+    };
+    let result = await checkScreenshot(page, stripesAt(view), "grey");
+    expect(result.reason, "stripes at fit").toBe("");
+    await page.setViewportSize({ width: 600, height: 600 });
+    view = await settled(page);
+    expect(view.zoom).toBeCloseTo(900 / 4800, 9);
+    result = await checkScreenshot(page, stripesAt(view), "grey");
+    expect(result.reason, "stripes at the new fit").toBe("");
+    await page.setViewportSize({ width: 800, height: 600 });
+    view = await settled(page);
+    expect(view.zoom).toBeCloseTo(0.25, 9);
+
+    // A cold zoom to 100%: each frame is either incomplete, smoothed and
+    // under the indicator, or complete, sharp and without it; a complete
+    // frame comes within 5 seconds.
+    const centre: Rect = { x: 568, y: 418, width: 64, height: 64 };
+    await page.evaluate((rect: Rect) => {
+      window.imageViewerChecks.startLog([{ rect, mode: "auto" }]);
+    }, centre);
+    const pressed = await page.evaluate(() => performance.now());
+    await page.keyboard.press("1");
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() =>
+            window.imageViewerChecks.log.some(
+              (frame) => frame.zoom >= 1 && frame.complete,
+            ),
+          ),
+        { timeout: 5_000, intervals: [50] },
+      )
+      .toBe(true);
+    await settled(page);
+    const frames = await page.evaluate(() =>
+      window.imageViewerChecks.stopLog(),
+    );
+    const firstComplete = frames.find(
+      (frame) => frame.zoom >= 1 && frame.complete,
+    );
+    expect(firstComplete).toBeDefined();
+    expect((firstComplete?.time ?? Infinity) - pressed).toBeLessThanOrEqual(
+      5_000,
+    );
+    for (const frame of frames.filter((each) => each.zoom >= 1)) {
+      const label = `frame at ${String(frame.zoom)}, complete ${String(frame.complete)}`;
+      if (frame.complete) {
+        expect(frame.smoothing, label).toBe(false);
+        expect(frame.loading, label).toBe(false);
+        expect(frame.checks[0].reason, label).toBe("");
+        expect(
+          frame.checks[0].runs.every((run) => run === 1),
+          label,
+        ).toBe(true);
+      } else {
+        expect(frame.smoothing, label).toBe(true);
+        expect(frame.loading, label).toBe(true);
+        expect(frame.checks[0].reason, label).toMatch(/^$|^no smoothed pixel$/);
+      }
+    }
+    await expect(readout(page)).toHaveText("100%");
+    await expect(viewerDialog(page).getByRole("alert")).toHaveCount(0);
+  });
+
+  test("Nova opens a small image sharp at 100% from the press", async ({
+    browser,
+  }) => {
+    test.setTimeout(120_000);
+    const context = await browser.newContext({
+      viewport: { width: 801, height: 601 },
+      deviceScaleFactor: 1,
+    });
+    try {
+      const page = await context.newPage();
+      await installChecks(page);
+      await openImage(page, small.name, () =>
+        png(small.width, small.height, busy),
+      );
+      // At 100% the image lies from 0.5 to 800.5 across and 0.5 to 600.5
+      // down: every device pixel wholly over it.
+      const fitView: View = {
+        zoom: 1,
+        centre: { x: 400, y: 300 },
+        smoothing: false,
+        complete: true,
+        width: 801,
+        height: 601,
+        ratio: 1,
+      };
+      await page.evaluate(
+        ([rect, given]) => {
+          window.imageViewerChecks.watchSharp(rect, given);
+        },
+        [{ x: 1, y: 1, width: 799, height: 599 }, fitView] as const,
+      );
+      await expand(page);
+      await page.waitForTimeout(100);
+      const results = await page.evaluate(() =>
+        window.imageViewerChecks.stopSharp(),
+      );
+      expect(results.length).toBeGreaterThan(0);
+      expect(results.filter((reason) => reason !== "")).toEqual([]);
+      await expect(readout(page)).toHaveText("100%");
+    } finally {
+      await context.close();
+    }
   });
 });
