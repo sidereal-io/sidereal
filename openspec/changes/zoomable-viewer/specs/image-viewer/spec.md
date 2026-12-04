@@ -1,0 +1,291 @@
+<!-- Plain language: Name the actor, condition and observable result. Explain necessary domain terms using the agreed glossary. Keep requirement and scenario headings and WHEN/THEN syntax exactly as required. -->
+
+## Purpose
+
+Let Nova expand the image on the asset page in place to fill the browser
+window, then zoom and pan it at full resolution to check detail such as focus
+and star shape; the expanded state, called the image viewer, has no address of
+its own.
+
+## ADDED Requirements
+
+### Requirement: The asset page offers an Expand control
+
+When the asset page's image has loaded and displays, the asset page SHALL
+show a button named `Expand` with the image. While the image is still
+loading, or when it cannot display, the page SHALL show no `Expand` button.
+On the asset page, the image SHALL show whole at the page's size: the wheel,
+a drag or a pinch over it SHALL NOT zoom or pan it.
+
+#### Scenario: A loaded image offers Expand
+- **WHEN** Nova opens the asset page of `nebula.png` and its image loads
+- **THEN** the page shows a button named `Expand`
+
+#### Scenario: An image that cannot display offers no Expand
+- **WHEN** the asset page's image fails to load in the browser
+- **THEN** the page shows `This image could not be displayed.` and no `Expand` button
+- **AND** clicking that message changes nothing on the page
+
+#### Scenario: The collapsed image does not zoom
+- **WHEN** Nova turns the mouse wheel over the image on the asset page
+- **THEN** the image keeps its size and position, and no zoom percentage shows
+
+### Requirement: Expanding fills the window with the image
+
+Pressing `Expand`, or clicking the image on the asset page, SHALL expand the
+image in place to fill the browser window. While expanded, the top bar and
+the asset page's name and facts SHALL be hidden. The address SHALL stay
+`/assets/<id>`, and the document SHALL NOT reload. The image SHALL open at
+fit, centred in the window.
+
+#### Scenario: Nova expands with the button
+- **WHEN** Nova presses `Expand` on the asset page of `nebula.png`, an image of 4,096 by 2,160 pixels, in a window of 1,440 by 900 CSS pixels with a device pixel ratio of 1
+- **THEN** the image fills the window at fit: 1,440 CSS pixels wide and centred vertically
+- **AND** the top bar, the name `nebula.png` and the facts are not visible
+- **AND** the address is still `/assets/<id>` and the document was not reloaded
+
+#### Scenario: Nova expands by clicking the image
+- **WHEN** Nova clicks the image on the asset page
+- **THEN** the image expands to fill the window, at fit
+
+#### Scenario: A small image opens at 100%
+- **WHEN** Nova expands an image of 800 by 600 pixels in a window of 1,440 by 900 CSS pixels with a device pixel ratio of 1
+- **THEN** the zoom is 100%, the image is 800 by 600 CSS pixels, and it is centred in the window
+
+### Requirement: Collapsing returns to the asset page
+
+While the image is expanded, pressing `Collapse` or the Escape key SHALL
+return the asset page to how it was before it expanded: top bar, image,
+name and facts. Focus SHALL return to the `Expand` button. The next expand
+SHALL open at fit again. The browser's Back action while expanded SHALL
+leave the asset page, as it would from the collapsed page.
+
+#### Scenario: Nova collapses with the button
+- **GIVEN** Nova has expanded the image and zoomed to 400%
+- **WHEN** Nova presses `Collapse`
+- **THEN** the asset page shows the top bar, the image whole, its name and its facts
+- **AND** keyboard focus is on the `Expand` button
+
+#### Scenario: Nova collapses with Escape
+- **WHEN** Nova presses Escape while the image is expanded
+- **THEN** the asset page shows its top bar, name and facts again
+
+#### Scenario: The next expand starts at fit
+- **GIVEN** Nova zoomed to 400% and then collapsed
+- **WHEN** Nova presses `Expand` again
+- **THEN** the image shows at fit, centred
+
+#### Scenario: Back leaves the asset page
+- **GIVEN** Nova opened the asset page from the Library and expanded its image
+- **WHEN** Nova uses the browser's Back action
+- **THEN** the address is `/` and the Library shows
+
+### Requirement: Zoom and pan are not kept
+
+The expanded state, the zoom and the pan SHALL NOT be stored in the address
+or anywhere else. Reloading the page SHALL show the asset page collapsed.
+
+#### Scenario: Nova reloads while expanded
+- **GIVEN** Nova has expanded the image and zoomed to 200%
+- **WHEN** Nova reloads the page
+- **THEN** the address is `/assets/<id>` and the asset page shows collapsed, with its top bar, image, name and facts
+
+### Requirement: 100% is one image pixel per physical screen pixel
+
+At a zoom of 100%, one image pixel SHALL cover exactly one physical screen
+pixel, whatever the display's scaling or the browser's zoom. The image's
+size in CSS pixels at a zoom `z` SHALL be its size in image pixels times
+`z`, divided by the window's device pixel ratio. When the device pixel
+ratio changes while the image is expanded, the zoom percentage SHALL keep
+this meaning.
+
+#### Scenario: A high-density display
+- **WHEN** Nova expands an image 4,000 pixels wide in a window whose device pixel ratio is 2, and presses `1`
+- **THEN** the zoom shows `100%` and the image is 2,000 CSS pixels wide
+
+#### Scenario: Browser zoom at 150%
+- **WHEN** the window's device pixel ratio is 1.5, and Nova expands an image 3,000 pixels wide and presses `1`
+- **THEN** the zoom shows `100%` and the image is 2,000 CSS pixels wide
+
+### Requirement: The zoom stays between fit and 800%
+
+The zoom is the number of physical screen pixels that one image pixel
+covers, as a percentage. Fit is the largest zoom, up to 100%, at which the
+whole image is visible in the window. While expanded, the zoom SHALL NOT go
+below fit or above 800%. A zoom
+action that would pass either limit SHALL stop at that limit. Fit SHALL
+never be above 100%, so an image smaller than the window is never enlarged
+at fit.
+
+#### Scenario: Zooming out stops at fit
+- **WHEN** the image is at fit and Nova presses `-`
+- **THEN** the zoom does not change
+
+#### Scenario: Zooming in stops at 800%
+- **WHEN** the zoom is 800% and Nova presses `+` or turns the wheel to zoom in
+- **THEN** the zoom stays 800%
+
+### Requirement: Panning keeps the image on screen
+
+While expanded, Nova SHALL pan by dragging the image or with the arrow keys.
+Along each axis where the zoomed image is larger than the window, panning
+SHALL stop when the image's edge reaches the window's edge, so no empty
+space shows on that axis. Along each axis where the zoomed image is not
+larger than the window, the image SHALL stay centred and SHALL NOT pan.
+
+#### Scenario: Nova drags the image
+- **GIVEN** the zoom is 200% and the image is larger than the window on both axes
+- **WHEN** Nova drags the image 100 CSS pixels to the left
+- **THEN** the image moves 100 CSS pixels to the left
+
+#### Scenario: Panning stops at the edge
+- **GIVEN** the zoom is 200% and the image's left edge is at the window's left edge
+- **WHEN** Nova drags the image to the right, or presses the left arrow key
+- **THEN** the image's left edge stays at the window's left edge
+
+#### Scenario: An axis that fits stays centred
+- **GIVEN** a wide image whose zoomed height is less than the window's height
+- **WHEN** Nova drags the image upward
+- **THEN** the image stays centred vertically
+
+#### Scenario: The arrow keys pan
+- **GIVEN** the zoom is 200% and the image's right edge is beyond the window's right edge
+- **WHEN** Nova presses the right arrow key
+- **THEN** the image moves to the left, showing more of its right side
+
+### Requirement: The wheel and pinch zoom around the pointer
+
+While expanded, turning the mouse wheel or a trackpad pinch over the image
+SHALL zoom in or out around the pointer: the image point under the pointer
+SHALL stay under the pointer, unless the pan limits move it. A two-finger
+pinch on a touch screen SHALL zoom the same way around the point between
+the fingers. The wheel SHALL NOT scroll the page while expanded.
+
+#### Scenario: Nova zooms into a star
+- **GIVEN** the image is expanded at fit, and the pointer is over a star away from the image's centre
+- **WHEN** Nova turns the wheel to zoom in
+- **THEN** the zoom percentage rises, and the same star is still under the pointer
+
+#### Scenario: Nova zooms out with the wheel
+- **GIVEN** the zoom is 400%
+- **WHEN** Nova turns the wheel to zoom out
+- **THEN** the zoom percentage falls, and stays at or above fit
+
+### Requirement: Keys zoom, fit and show 100%
+
+While expanded, these keys SHALL act on the image:
+
+- `+` or `=` zooms in by a factor of √2, so two presses double the zoom.
+- `-` zooms out by a factor of √2.
+- `0` sets the zoom to fit, centred.
+- `1` sets the zoom to 100%.
+- The arrow keys pan.
+- Escape collapses.
+
+`+`, `-` and `1` SHALL zoom around the centre of the window, subject to the
+pan limits. The keys SHALL do nothing to the image while it is collapsed.
+
+#### Scenario: Plus doubles in two presses
+- **GIVEN** the zoom is 100%
+- **WHEN** Nova presses `+` twice
+- **THEN** the zoom shows `200%`
+
+#### Scenario: Zero fits
+- **GIVEN** the zoom is 400%
+- **WHEN** Nova presses `0`
+- **THEN** the image shows at fit, centred
+
+#### Scenario: One shows 100% around the centre
+- **GIVEN** the image is at fit, and the image point at the window's centre is a given star
+- **WHEN** Nova presses `1`
+- **THEN** the zoom shows `100%` and that star is still at the window's centre, unless the pan limits moved it
+
+#### Scenario: Keys do nothing while collapsed
+- **WHEN** Nova presses `+` on the asset page with the image collapsed
+- **THEN** the image keeps its size and position
+
+### Requirement: Double-click switches between fit and 100%
+
+While expanded, a double-click on the image SHALL set the zoom to 100% when
+the zoom is fit, keeping the clicked image point under the pointer, subject
+to the pan limits. At any other zoom, a double-click SHALL set the zoom to
+fit, centred.
+
+#### Scenario: From fit to 100%
+- **GIVEN** a large image at fit
+- **WHEN** Nova double-clicks a star on it
+- **THEN** the zoom shows `100%` and the star is still under the pointer, unless the pan limits moved it
+
+#### Scenario: Back to fit
+- **GIVEN** the zoom is 250%
+- **WHEN** Nova double-clicks the image
+- **THEN** the image shows at fit, centred
+
+### Requirement: Only Collapse, Fit and the zoom float over the image
+
+While expanded, the image viewer SHALL show exactly these over the image: a
+`Collapse` button, a `Fit` button, and the current zoom as a whole-number
+percentage, such as `37%` or `100%`, in the mono face. It SHALL show no
+zoom-in, zoom-out or 100% button. Pressing `Fit` SHALL set the zoom to fit,
+centred. The percentage SHALL change as the zoom changes.
+
+#### Scenario: The controls while expanded
+- **WHEN** Nova expands an image
+- **THEN** the image viewer shows the buttons `Collapse` and `Fit` and the zoom percentage, and no other button
+
+#### Scenario: Fit after zooming
+- **GIVEN** the zoom is 300%
+- **WHEN** Nova presses `Fit`
+- **THEN** the image shows at fit, centred, and the percentage shows the fit zoom
+
+### Requirement: Pixels show as sharp squares above 100%
+
+Above a zoom of 100%, each image pixel SHALL show as a sharp square, with no
+smoothing between pixels. At or below 100%, the browser SHALL smooth the
+image.
+
+#### Scenario: Zoomed past 100%
+- **WHEN** the zoom is 400%
+- **THEN** the image is drawn with sharp pixels, so each image pixel is a square of 4 by 4 physical screen pixels
+
+#### Scenario: At fit
+- **WHEN** a large image shows at fit, below 100%
+- **THEN** the image is drawn smoothed
+
+### Requirement: The window size sets fit
+
+When the window changes size while expanded, fit SHALL be computed again for
+the new size. An image at fit SHALL stay at fit, centred. At any other zoom,
+the zoom SHALL stay the same, raised to the new fit if it is now below fit,
+and the pan limits SHALL apply again.
+
+#### Scenario: Resizing at fit
+- **GIVEN** a large image shows at fit
+- **WHEN** the window becomes narrower
+- **THEN** the image still shows whole, at the new fit, centred
+
+### Requirement: Every image viewer action works from the keyboard
+
+`Expand`, `Collapse` and `Fit` SHALL be buttons that a keyboard can reach
+and press. On expand, keyboard focus SHALL move into the image viewer, and
+while expanded the Tab key SHALL reach only the image viewer's controls. The
+keys in "Keys zoom, fit and show 100%" SHALL work while focus is anywhere in
+the image viewer.
+
+#### Scenario: Nova uses only the keyboard
+- **WHEN** Nova tabs to `Expand`, presses Enter, presses `+`, presses an arrow key, and then presses Escape
+- **THEN** the image expanded, zoomed in, panned, and collapsed, and focus is on `Expand`
+
+#### Scenario: Tab stays in the image viewer
+- **WHEN** Nova presses Tab repeatedly while the image is expanded
+- **THEN** focus moves only between `Collapse` and `Fit`
+
+### Requirement: The image viewer follows DESIGN.md
+
+The image viewer SHALL follow the image viewer section of DESIGN.md and use
+only tokens that DESIGN.md defines. The image SHALL have square corners and
+SHALL NOT be cropped at fit.
+
+#### Scenario: The stylesheet uses tokens
+- **WHEN** the web unit tests read the image viewer's stylesheet
+- **THEN** every color, size, spacing and font value it uses is a token that DESIGN.md defines
