@@ -67,6 +67,9 @@ preview it needs has landed (#526).
   OpenSeadragon and its workarounds (issues #561, #562); a small module zooms on Safari's trackpad pinch (issue #563); a geometry module holds the zoom and pan rules. The top bar in
   `web/src/Bar.tsx` must hide while the image is expanded. New unit tests
   sit beside them, and the browser journey gains a zoom step.
+- **Browser journey:** Playwright's WebKit browser joins Chromium, for the
+  Safari pinch check only (D22): `web/playwright.config.ts`,
+  `scripts/e2e.sh` and the `e2e` job in `.github/workflows/ci.yml`.
 - **Design:** `DESIGN.md` gains an `### Image viewer` section, its
   `### Asset page` section gains the `Expand` button, and
   `web/src/styles/tokens.css` is regenerated if that section adds tokens.

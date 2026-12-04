@@ -57,7 +57,9 @@ fit, centred in the window.
 The image viewer SHALL show the image that the asset page has already
 loaded. Expanding, zooming, panning and collapsing SHALL NOT send another
 request for the image. The image routes' `Cache-Control: no-store` stays
-as the asset-library spec sets it.
+as the asset-library spec sets it. From the press of `Expand` until the
+image viewer has drawn the image, the image SHALL stay in view, with no
+frame where the window shows no image.
 
 #### Scenario: The server refuses the image after the page loaded it
 - **GIVEN** the asset page of `nebula.png` has loaded its image, and every later request for that image would fail
@@ -118,6 +120,11 @@ the pointer or at the centre, it holds to within one device pixel.
 #### Scenario: Browser zoom at 150%
 - **WHEN** the window's device pixel ratio is 1.5, and Nova expands an image 3,000 pixels wide and presses `1`
 - **THEN** the zoom shows `100%` and the image is 2,000 CSS pixels wide
+
+#### Scenario: The ratio changes while expanded
+- **GIVEN** the device pixel ratio is 1.5 and the zoom is 100%
+- **WHEN** the device pixel ratio changes to 1 while the image is expanded
+- **THEN** the zoom still shows `100%`, and each device pixel over the image has the colour of exactly one image pixel
 
 ### Requirement: The zoom stays between fit and 800%
 
@@ -192,6 +199,16 @@ the fingers. The wheel SHALL NOT scroll the page while expanded.
 - **GIVEN** the zoom is 400%
 - **WHEN** Nova turns the wheel to zoom out
 - **THEN** the zoom percentage falls, and stays at or above fit
+
+#### Scenario: The wheel zooms out from an edge
+- **GIVEN** the zoom is 400% and the image's left edge is at the window's left edge
+- **WHEN** Nova turns the wheel to zoom out with the pointer over the right half of the window
+- **THEN** on every frame drawn while the zoom changes, the image's left edge stays at the window's left edge, with no empty space beside it
+
+#### Scenario: Nova pinches on a touch screen
+- **GIVEN** the zoom is 100% on a touch screen
+- **WHEN** Nova spreads two fingers on the image
+- **THEN** the zoom percentage rises, and the image point between the fingers stays between them, unless the pan limits moved it
 
 #### Scenario: Nova pinches on a Safari trackpad
 - **GIVEN** the browser is Safari, the zoom is 100%, and the pointer is over a star
@@ -272,7 +289,10 @@ one image pixel. Above 100%, each image pixel SHALL show as a block of
 whole device pixels in its own colour, with no blending. At a whole
 multiple `n` of 100%, each block SHALL be `n` by `n` device pixels. Between
 whole multiples, blocks MAY differ in size by one device pixel, and the
-zoom SHALL NOT snap. Below 100%, the image SHALL be smoothed.
+zoom SHALL NOT snap. Below 100%, the image SHALL be smoothed. This holds on
+every frame drawn, including each frame of a wheel or pinch zoom, and at
+any window size, including one whose CSS size times the device pixel ratio
+is not a whole number.
 
 #### Scenario: At 100%
 - **WHEN** the device pixel ratio is 1.5 and the zoom is 100%
@@ -291,6 +311,16 @@ zoom SHALL NOT snap. Below 100%, the image SHALL be smoothed.
 - **WHEN** the device pixel ratio is 1.5 and a large image shows at fit, below 100%
 - **THEN** some device pixels over the image have colours blended from neighbouring pixels of the image as the browser decoded it
 
+#### Scenario: A window of odd width
+- **GIVEN** the window is 801 by 601 CSS pixels and the device pixel ratio is 1.5
+- **WHEN** the zoom is 100%, and then 400%
+- **THEN** at 100% each device pixel over the image has the colour of the image pixel at that position, and at 400% each image pixel shows as a block of 4 by 4 device pixels in its colour
+
+#### Scenario: A wheel step across 100%
+- **GIVEN** the zoom is below 100%
+- **WHEN** Nova turns the wheel to zoom in past 100%
+- **THEN** every frame drawn at 100% or above shows sharp pixels, and every frame drawn below 100% shows the image smoothed
+
 ### Requirement: The window size sets fit
 
 When the window changes size while expanded, fit SHALL be computed again for
@@ -302,6 +332,11 @@ and the pan limits SHALL apply again.
 - **GIVEN** a large image shows at fit
 - **WHEN** the window becomes narrower
 - **THEN** the image still shows whole, at the new fit, centred
+
+#### Scenario: Resizing at 400%
+- **GIVEN** the zoom is 400% and the image is larger than the window on both axes
+- **WHEN** the window becomes narrower
+- **THEN** the zoom still shows `400%`, the image point at the window's centre is the same, unless the pan limits moved it, and the first frame drawn after the resize already shows this
 
 ### Requirement: Every image viewer action works from the keyboard
 
@@ -320,6 +355,11 @@ the image viewer.
 #### Scenario: Tab stays in the image viewer
 - **WHEN** Nova presses Tab, or Shift+Tab, three times while the image is expanded
 - **THEN** after each press, focus is on `Collapse` or `Fit`
+
+#### Scenario: Tab after clicking the image
+- **GIVEN** the image is expanded and Nova has just clicked the image
+- **WHEN** Nova presses Shift+Tab, or Tab
+- **THEN** focus is on `Collapse` or `Fit`
 
 ### Requirement: The image viewer follows DESIGN.md
 
