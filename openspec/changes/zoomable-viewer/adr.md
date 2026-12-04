@@ -9,8 +9,9 @@
 
 ADR review completed for this change. Each decision in `design.md` is
 client-side, inside one web component, and cheap to change later: it adds no
-contract, stored data, API or dependency. No decision qualifies for a new
-record.
+contract, stored data or API. Its one new dependency, OpenSeadragon, sits
+behind one renderer module, and the user chose it for now, accepting a later
+switch of renderer (brainstorm D18). No decision qualifies for a new record.
 
 ## In-Force ADRs Reviewed
 
@@ -45,6 +46,6 @@ These in-force records were read and do not bear on a web-only change:
 ## New Durable ADRs Created
 
 - None - no major durable architectural decisions were introduced. The
-  modal dialog, the sized `<img>`, the geometry module and the input
-  handling can each be replaced inside the web app without a change to any
-  spec, API or stored data.
+  modal dialog, the OpenSeadragon renderer, the geometry module and the
+  input handling can each be replaced inside the web app without a change
+  to any spec, API or stored data.

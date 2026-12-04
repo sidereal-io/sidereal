@@ -22,10 +22,12 @@ https://github.com/sidereal-io/sidereal/issues/528
 | D11 | How is the image viewer's look chosen? | HTML drafts first; the user picks one; then it goes into Penpot and a new section in DESIGN.md before the build, as the asset page did. | User |
 | D12 | What is the screen called, given the glossary's `viewer` role? | "Image viewer" everywhere in specs and code, with no glossary entry; screen names live in DESIGN.md. | User |
 | D13 | What happens when the image cannot display? | The asset page keeps its current message and offers no Expand control; clicking the message does nothing. | Assumption |
-| D14 | Can Nova reach every action without a pointer? | Yes. Expand and the floating controls are keyboard-focusable buttons; keys work while expanded; after collapse, focus returns to the Expand control. | Assumption |
+| D14 | Can Nova reach every action without a pointer? | Yes. Expand, Collapse and Fit are keyboard-focusable buttons; the zoom percentage is text, not a tab stop. Keys work while expanded; after collapse, focus returns to the Expand control. | Assumption |
 | D15 | How are image pixels drawn at a zoom between whole multiples of 100%, such as about 141% after one `+` from 100%? | Sharp, with no smoothing, even though image pixels then cover blocks of uneven size (1 or 2 screen pixels at 141%), as in PixInsight and Photoshop. The wheel and `+` keep their smooth steps; zoom does not snap to whole multiples. The tests compare the screen with the decoded image at 100%, 400% and one in-between zoom, at a device pixel ratio of 1.5. | User |
 | D16 | How does the expanded viewer get its image, given that the image routes send `Cache-Control: no-store`? | The image is never fetched twice. The viewer shows the one `<img>` the asset page already loaded; the suggested means is to put that image inside a `<dialog>` that CSS shows in the page while closed, and call `showModal()` to expand. A browser test blocks the image route after the first load. `Cache-Control: no-store` stays: it is a deliberate privacy rule of the asset-library spec. | User |
 | D17 | Does this change also change the asset page's own rules and its DESIGN.md section? | Yes. An `asset-page` delta limits what the page shows to the collapsed state, and DESIGN.md's Asset page section gains the `Expand` button. | User |
+| D18 | How does the plan make sure pixels stay sharp at every zoom, given that CSS `image-rendering: pixelated` may still blend at an in-between zoom such as 141%? | OpenSeadragon renders the expanded image for now, with image smoothing turned off above 100% (its `imageSmoothingEnabled`, on the canvas drawer), so pixels stay sharp at every zoom. Every zoom level stays; nothing snaps to fixed steps. OpenSeadragon gets the image the asset page already loaded, for example through a custom tile source, and never fetches the preview again (D16). A later switch to another renderer, such as our own canvas 2D drawing, is acceptable if OpenSeadragon proves wrong. If OpenSeadragon cannot avoid a second fetch or cannot meet D7 to D10, the build stops and asks the user. The browser comparison with the decoded image stays the proof of sharpness. | User |
+| D19 | Does zooming in crop the image, against the asset page's rule that the image is not cropped? | No. Parts of a zoomed image outside the window are only out of view, not cut off; panning brings them into view. The asset page's rules say this for the expanded state, and the facts are hidden only while expanded. | User |
 
 ## Changes from the story
 
@@ -36,6 +38,8 @@ https://github.com/sidereal-io/sidereal/issues/528
   Collapse and Fit are buttons, and the zoom readout beside them is text (D7). Wheel, pinch, keys and
   double-click cover the rest (D8).
 - **Added: device-pixel 1:1 and sharp pixels above 1:1** (D9, D10, D15).
+- **Added: OpenSeadragon as the expanded image's renderer** (D18), the
+  change's one new dependency.
 - **Added: the asset page's own rules and DESIGN.md section change for the
   `Expand` button** (D17).
 - **Added: HTML drafts, Penpot and a DESIGN.md section before the build** (D11).

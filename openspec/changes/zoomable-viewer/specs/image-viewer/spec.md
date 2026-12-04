@@ -104,17 +104,12 @@ or anywhere else. Reloading the page SHALL show the asset page collapsed.
 
 ### Requirement: 100% is one image pixel per physical screen pixel
 
-At a zoom of 100%, one image pixel SHALL cover exactly one physical screen
-pixel, whatever the display's scaling or the browser's zoom. The image's
-size in CSS pixels at a zoom `z` SHALL be its size in image pixels times
-`z`, divided by the window's device pixel ratio. When the device pixel
-ratio changes while the image is expanded, the zoom percentage SHALL keep
-this meaning.
-
-The image's left and top edges SHALL sit on whole device pixels. So
-wherever this spec says that the image is centred, or that an image point
-stays under the pointer or at the window's centre, it holds to within one
-device pixel.
+At 100%, one image pixel SHALL cover exactly one physical screen pixel,
+whatever the display's scaling or the browser's zoom. At a zoom `z`, the
+image's CSS size SHALL be its size in image pixels times `z`, divided by
+the device pixel ratio, also after the ratio changes while expanded.
+Where this spec says the image is centred, or an image point stays under
+the pointer or at the centre, it holds to within one device pixel.
 
 #### Scenario: A high-density display
 - **WHEN** Nova expands an image 4,000 pixels wide in a window whose device pixel ratio is 2, and presses `1`
@@ -151,9 +146,9 @@ space shows on that axis. Along each axis where the zoomed image is not
 larger than the window, the image SHALL stay centred and SHALL NOT pan.
 
 #### Scenario: Nova drags the image
-- **GIVEN** the zoom is 200% and the image is larger than the window on both axes
-- **WHEN** Nova drags the image 100 CSS pixels to the left
-- **THEN** the image moves 100 CSS pixels to the left
+- **GIVEN** the device pixel ratio is 1, the zoom is 200%, and the image's right edge is at least 100 CSS pixels beyond the window's right edge
+- **WHEN** Nova drags the image 100 CSS pixels to the left with the mouse
+- **THEN** the image moves 100 CSS pixels to the left, to within one device pixel
 
 #### Scenario: Panning stops at the edge
 - **GIVEN** the zoom is 200% and the image's left edge is at the window's left edge
@@ -258,33 +253,28 @@ centred. The percentage SHALL change as the zoom changes.
 ### Requirement: Pixels show as sharp squares above 100%
 
 At 100%, each device pixel over the image SHALL show the colour of exactly
-one image pixel, with no resampling. Above 100%, each image pixel SHALL
-show as a block of whole device pixels in its own colour, with no smoothing
-or blending between pixels. At a zoom that is a whole multiple `n` of 100%,
-each block SHALL be `n` by `n` device pixels. At a zoom between whole
-multiples, such as about 141% after one `+` from 100%, blocks MAY differ in
-size by one device pixel, as in PixInsight and Photoshop; the zoom SHALL NOT
-snap to a whole multiple. Below 100%, the browser SHALL smooth the image.
-
-In these scenarios, the decoded image is the image's pixels as the browser
-decoded them, and the device pixel ratio is 1.5.
+one image pixel. Above 100%, each image pixel SHALL show as a block of
+whole device pixels in its own colour, with no blending. At a whole
+multiple `n` of 100%, each block SHALL be `n` by `n` device pixels. Between
+whole multiples, blocks MAY differ in size by one device pixel, and the
+zoom SHALL NOT snap. Below 100%, the image SHALL be smoothed.
 
 #### Scenario: At 100%
-- **WHEN** the zoom is 100%
-- **THEN** each device pixel over the image has the colour of the decoded image's pixel at that position
+- **WHEN** the device pixel ratio is 1.5 and the zoom is 100%
+- **THEN** each device pixel over the image has the colour of the image pixel at that position, as the browser decoded the image
 
 #### Scenario: Zoomed past 100%
-- **WHEN** the zoom is 400%
-- **THEN** each image pixel shows as a block of 4 by 4 device pixels, each in that pixel's colour in the decoded image
+- **WHEN** the device pixel ratio is 1.5 and the zoom is 400%
+- **THEN** each image pixel shows as a block of 4 by 4 device pixels, each in that pixel's colour in the image as the browser decoded it
 
 #### Scenario: Between whole multiples
-- **GIVEN** the zoom is 100%
+- **GIVEN** the device pixel ratio is 1.5 and the zoom is 100%
 - **WHEN** Nova presses `+` once, so the zoom shows `141%`
-- **THEN** each device pixel over the image has the colour of the decoded image's pixel under it or of a pixel next to that one, and no colour blended from two pixels
+- **THEN** each device pixel over the image has the colour of the image pixel under that device pixel's centre, as the browser decoded the image, and no colour blended from two pixels
 
 #### Scenario: At fit
-- **WHEN** a large image shows at fit, below 100%
-- **THEN** the image is drawn smoothed
+- **WHEN** the device pixel ratio is 1.5 and a large image shows at fit, below 100%
+- **THEN** some device pixels over the image have colours blended from neighbouring pixels of the image as the browser decoded it
 
 ### Requirement: The window size sets fit
 
@@ -319,7 +309,9 @@ the image viewer.
 
 The image viewer SHALL follow the image viewer section of DESIGN.md and use
 only tokens that DESIGN.md defines. The image SHALL have square corners and
-SHALL NOT be cropped at fit.
+SHALL NOT be cropped. At fit the whole image shows. Zoomed in, parts of the
+image lie outside the window; they are only out of view, not cut off, and
+panning brings them into view.
 
 #### Scenario: The stylesheet uses tokens
 - **WHEN** the web unit tests read the image viewer's stylesheet

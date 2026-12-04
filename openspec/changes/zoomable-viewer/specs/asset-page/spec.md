@@ -10,8 +10,7 @@ for each facet the server returns, in the server's order. Each facet line
 SHALL show the facet's label, then its value with digits grouped in threes
 by commas, then its unit. A line with an empty unit SHALL show no unit.
 Every value and unit SHALL be in the mono face. The page SHALL show no
-provenance. While the image is expanded, the `image-viewer` capability says
-what shows.
+provenance.
 
 #### Scenario: A new upload's page
 - **WHEN** Nova opens the asset page of `nebula.png`, uploaded after this change, a PNG of 1,234,567 bytes and 4,096 by 2,160 pixels
@@ -34,3 +33,33 @@ what shows.
 - **GIVEN** Nova expanded the image of `nebula.png`
 - **WHEN** Nova collapses it
 - **THEN** the page shows the image whole, the name `nebula.png` and its facts, as before it expanded
+
+### Requirement: The asset page follows DESIGN.md
+
+The asset page SHALL follow the asset page section of DESIGN.md and use only
+its tokens. Its image SHALL have square corners and SHALL NOT be cropped.
+While the image is expanded and zoomed in, parts of it lie outside the
+window; they are only out of view, not cut off, and panning brings them
+into view.
+
+#### Scenario: The page uses tokens
+- **WHEN** the web unit tests read the asset page's stylesheet
+- **THEN** every color, size, spacing and font value it uses is a token that DESIGN.md defines
+
+### Requirement: The asset page shows no processing failure
+
+When a processing run for the Asset failed, the asset page SHALL show the
+`Format` line and the facts the server returns while its image is
+collapsed, and SHALL show no message about that run. While the image is
+expanded, the facts are hidden, as `image-viewer` says, and show again on
+collapse. When the image's bytes cannot be displayed, the image area SHALL
+still show `This image could not be displayed.`, as for any image.
+
+#### Scenario: The header run failed
+- **WHEN** Nova opens the asset page of a PNG uploaded after this change whose file-size run succeeded with 1,000 bytes and whose header run failed
+- **THEN** the page shows its name, the line `Format` with `PNG`, and then only the line `File size` with `1,000 bytes`
+- **AND** the page shows no message about the failed run
+
+#### Scenario: Every run failed
+- **WHEN** Nova opens the asset page of a PNG whose file-size run and header run both failed, so the server returns no facets
+- **THEN** the page shows its image, its name and only the line `Format` with `PNG`
