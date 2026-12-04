@@ -68,6 +68,8 @@ function ImageViewer({ image, open, onCollapse }: ImageViewerProps) {
   const stageRef = useRef<HTMLDivElement>(null);
   const placeholderRef = useRef<HTMLCanvasElement>(null);
   const collapseRef = useRef<HTMLButtonElement>(null);
+  const fitRef = useRef<HTMLButtonElement>(null);
+  const retryRef = useRef<HTMLButtonElement>(null);
   const rendererRef = useRef<Renderer | null>(null);
   // The last frame the renderer drew, or null before its first.
   const [frame, setFrame] = useState<{ zoom: number } | null>(null);
@@ -103,13 +105,66 @@ function ImageViewer({ image, open, onCollapse }: ImageViewerProps) {
     rendererRef.current = renderer;
     window.addEventListener("resize", onResize);
 
+    // Escape raises `cancel`: collapse through the same path as `Collapse`.
+    // Some browsers close a modal dialog on a repeated Escape without a
+    // cancelable `cancel`, so a `close` collapses too.
+    function onCancel(event: Event) {
+      event.preventDefault();
+      onCollapse();
+    }
+    function onClose() {
+      if (dialog && !dialog.open) onCollapse();
+    }
+    dialog.addEventListener("cancel", onCancel);
+    dialog.addEventListener("close", onClose);
+
+    // The viewer's buttons, in Tab order: `Collapse`, `Fit`, and `Retry`
+    // while it shows.
+    function stops(): HTMLButtonElement[] {
+      return [collapseRef.current, fitRef.current, retryRef.current].filter(
+        (button) => button !== null,
+      );
+    }
+    // A modal dialog makes the page inert, but Tab from its last button can
+    // still reach the browser's own controls, so the viewer moves focus
+    // itself. On `document`, in the capture phase, it sees every key, even
+    // when a click has left focus on the body.
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Tab") return;
+      event.preventDefault();
+      const list = stops();
+      if (list.length === 0) return;
+      const at = list.indexOf(document.activeElement as HTMLButtonElement);
+      const step = event.shiftKey ? -1 : 1;
+      const next =
+        at < 0
+          ? event.shiftKey
+            ? list[list.length - 1]
+            : list[0]
+          : list[(at + step + list.length) % list.length];
+      next.focus();
+    }
+    // Focus never rests on anything else in the dialog, such as the
+    // renderer's container.
+    function onFocusIn(event: FocusEvent) {
+      if (!stops().includes(event.target as HTMLButtonElement)) {
+        collapseRef.current?.focus();
+      }
+    }
+    document.addEventListener("keydown", onKeyDown, true);
+    dialog.addEventListener("focusin", onFocusIn);
+
     return () => {
+      document.removeEventListener("keydown", onKeyDown, true);
+      dialog.removeEventListener("focusin", onFocusIn);
+      dialog.removeEventListener("cancel", onCancel);
+      dialog.removeEventListener("close", onClose);
       window.removeEventListener("resize", onResize);
       rendererRef.current = null;
       renderer.destroy();
       if (dialog.open) dialog.close();
     };
-  }, [open, image]);
+  }, [open, image, onCollapse]);
 
   const zoom =
     frame?.zoom ?? fitZoom(windowSize(), naturalSize(image), deviceRatio());
@@ -128,6 +183,7 @@ function ImageViewer({ image, open, onCollapse }: ImageViewerProps) {
         <button
           className="button-compact"
           type="button"
+          ref={fitRef}
           onClick={() => rendererRef.current?.fit()}
         >
           Fit

@@ -847,6 +847,161 @@ describe("The image viewer", () => {
     });
   });
 
+  describe("Collapsing and focus", () => {
+    const collapseButton = () =>
+      within(viewer()).getByRole("button", { name: "Collapse" });
+    const fitButton = () =>
+      within(viewer()).getByRole("button", { name: "Fit" });
+    const tab = (shiftKey = false) =>
+      fireEvent.keyDown(document.activeElement ?? document.body, {
+        key: "Tab",
+        shiftKey,
+      });
+
+    function expectCollapsed() {
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(lastRenderer().calls.at(-1)).toEqual(["destroy"]);
+      expect(screen.getByRole("heading", { name: "nebula.png" })).toBeTruthy();
+      expect(terms()).toEqual(["Format", "File size"]);
+      expect(document.activeElement).toBe(expandButton());
+    }
+
+    it("moves focus to Collapse on expand", async () => {
+      await loadedImage();
+      fireEvent.click(expandButton());
+      expect(document.activeElement).toBe(collapseButton());
+    });
+
+    it("collapses with Collapse, with focus on Expand", async () => {
+      await loadedImage();
+      fireEvent.click(expandButton());
+      fireEvent.click(collapseButton());
+      expect(dialog.close).toHaveBeenCalled();
+      expectCollapsed();
+    });
+
+    it("collapses with Escape, the dialog's cancel, with focus on Expand", async () => {
+      await loadedImage();
+      fireEvent.click(expandButton());
+      const cancel = new Event("cancel", { cancelable: true });
+      act(() => {
+        viewer().dispatchEvent(cancel);
+      });
+      expect(cancel.defaultPrevented).toBe(true);
+      expectCollapsed();
+    });
+
+    it("collapses when the browser closes the dialog itself", async () => {
+      await loadedImage();
+      fireEvent.click(expandButton());
+      const open = viewer();
+      if (!(open instanceof HTMLDialogElement)) throw new Error("no dialog");
+      act(() => {
+        open.close();
+      });
+      expectCollapsed();
+    });
+
+    it("returns focus to Expand after expanding by clicking the image", async () => {
+      const { image } = await loadedImage();
+      fireEvent.click(image);
+      fireEvent.click(collapseButton());
+      expectCollapsed();
+    });
+
+    it("opens at fit again after zooming in and collapsing", async () => {
+      await loadedImage();
+      fireEvent.click(expandButton());
+      act(() => {
+        lastRenderer().zoomTo(4);
+      });
+      expect(readout()).toBe("400%");
+      fireEvent.click(collapseButton());
+      fireEvent.click(expandButton());
+      expect(renderers()).toHaveLength(2);
+      expect(readout()).toBe("35%");
+      expect(lastRenderer().view().zoom).toBe(lastRenderer().view().fit);
+    });
+
+    it("writes nothing about the view to the address, history or storage", async () => {
+      await loadedImage();
+      const before = {
+        href: window.location.href,
+        length: window.history.length,
+        state: window.history.state as unknown,
+        local: window.localStorage.length,
+        session: window.sessionStorage.length,
+      };
+      fireEvent.click(expandButton());
+      act(() => {
+        lastRenderer().zoomTo(2, { x: 100, y: 100 });
+      });
+      fireEvent.click(collapseButton());
+      expect({
+        href: window.location.href,
+        length: window.history.length,
+        state: window.history.state as unknown,
+        local: window.localStorage.length,
+        session: window.sessionStorage.length,
+      }).toEqual(before);
+    });
+
+    it("keeps Tab and Shift+Tab on Collapse and Fit, wrapping", async () => {
+      await loadedImage();
+      fireEvent.click(expandButton());
+      tab();
+      expect(document.activeElement).toBe(fitButton());
+      tab();
+      expect(document.activeElement).toBe(collapseButton());
+      tab(true);
+      expect(document.activeElement).toBe(fitButton());
+      tab(true);
+      expect(document.activeElement).toBe(collapseButton());
+    });
+
+    it("takes every Tab: the key does not reach the browser", async () => {
+      await loadedImage();
+      fireEvent.click(expandButton());
+      expect(
+        fireEvent.keyDown(collapseButton(), { key: "Tab", shiftKey: true }),
+      ).toBe(false);
+      expect(fireEvent.keyDown(fitButton(), { key: "Tab" })).toBe(false);
+    });
+
+    it("moves Tab to the first button and Shift+Tab to the last from the body", async () => {
+      await loadedImage();
+      fireEvent.click(expandButton());
+      collapseButton().blur();
+      expect(document.activeElement).toBe(document.body);
+      fireEvent.keyDown(document.body, { key: "Tab" });
+      expect(document.activeElement).toBe(collapseButton());
+      collapseButton().blur();
+      fireEvent.keyDown(document.body, { key: "Tab", shiftKey: true });
+      expect(document.activeElement).toBe(fitButton());
+    });
+
+    it("moves focus to Collapse when it lands on the renderer's container, and Tab goes on from there", async () => {
+      await loadedImage();
+      fireEvent.click(expandButton());
+      const container = lastRenderer().container;
+      container.tabIndex = -1;
+      act(() => {
+        container.focus();
+      });
+      expect(document.activeElement).toBe(collapseButton());
+      tab();
+      expect(document.activeElement).toBe(fitButton());
+    });
+
+    it("leaves Tab alone once collapsed", async () => {
+      await loadedImage();
+      fireEvent.click(expandButton());
+      fireEvent.click(collapseButton());
+      expect(fireEvent.keyDown(expandButton(), { key: "Tab" })).toBe(true);
+      expect(document.activeElement).toBe(expandButton());
+    });
+  });
+
   it("keeps the page's one <img>, its src and its single request through expanding and collapsing", async () => {
     const { fetch, image } = await loadedImage();
     const src = image.getAttribute("src");
