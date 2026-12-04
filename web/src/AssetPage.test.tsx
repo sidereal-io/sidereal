@@ -61,10 +61,14 @@ function makeFakeRenderer(
   onChange: (event: RendererEvent) => void,
 ): FakeRenderer {
   const size: Size = { width: image.naturalWidth, height: image.naturalHeight };
-  const windowNow = (): Size => ({
+  // Like the real renderer, the fake keeps the window size and ratio it
+  // shows until `resize` reads them again.
+  const readWindow = (): Size => ({
     width: window.innerWidth,
     height: window.innerHeight,
   });
+  let shown = readWindow();
+  const windowNow = () => shown;
   let ratio = window.devicePixelRatio;
   const fit = () => fitZoom(windowNow(), size, ratio);
   let zoom = fit();
@@ -139,6 +143,7 @@ function makeFakeRenderer(
     },
     resize(keep: KeptView) {
       calls.push(["resize", keep]);
+      shown = readWindow();
       ratio = window.devicePixelRatio;
       if (keep === "fit") {
         zoom = fit();
@@ -844,6 +849,7 @@ describe("The image viewer", () => {
         at: [0, (900 - 675) / 2, 900, 675],
         source: image,
       });
+      expect(lastRenderer().calls.at(-1)).toEqual(["resize", "fit"]);
     });
   });
 
@@ -1313,6 +1319,111 @@ describe("The image viewer", () => {
       expect(order).toEqual([fit, retryButton(), collapse]);
       fireEvent.keyDown(collapse, { key: "Tab", shiftKey: true });
       expect(document.activeElement).toBe(retryButton());
+    });
+  });
+
+  describe("The window and the device pixel ratio", () => {
+    // A `matchMedia` that records each query and lets the test raise its
+    // `change`.
+    function stubMatchMedia() {
+      const queries: { media: string; listeners: Set<() => void> }[] = [];
+      vi.stubGlobal("matchMedia", (media: string) => {
+        const query = { media, listeners: new Set<() => void>() };
+        queries.push(query);
+        return {
+          media,
+          matches: true,
+          addEventListener: (_: string, listener: () => void) =>
+            query.listeners.add(listener),
+          removeEventListener: (_: string, listener: () => void) =>
+            query.listeners.delete(listener),
+        };
+      });
+      return queries;
+    }
+
+    async function expandedAt(width: number, height: number, ratio: number) {
+      setWindow(width, height, ratio);
+      await loadedImage(1600, 1200);
+      fireEvent.click(expandButton());
+      const renderer = lastRenderer();
+      act(() => {
+        renderer.draw(true);
+        renderer.report({ type: "ready" });
+      });
+      return renderer;
+    }
+
+    it("keeps fit when a window at fit becomes narrower", async () => {
+      const renderer = await expandedAt(800, 600, 1.5);
+      expect(readout()).toBe("75%");
+      setWindow(600, 600, 1.5);
+      fireEvent(window, new Event("resize"));
+      expect(renderer.calls.at(-1)).toEqual(["resize", "fit"]);
+      // 900 device pixels across for 1,600 image pixels.
+      expect(readout()).toBe("56%");
+    });
+
+    it("keeps 400% when the window becomes narrower", async () => {
+      const renderer = await expandedAt(800, 600, 1.5);
+      act(() => {
+        renderer.zoomTo(4);
+      });
+      setWindow(600, 600, 1.5);
+      fireEvent(window, new Event("resize"));
+      expect(renderer.calls.at(-1)).toEqual(["resize", { zoom: 4 }]);
+      expect(readout()).toBe("400%");
+    });
+
+    it("keeps 100% when the device pixel ratio changes with no resize, and watches the new ratio", async () => {
+      const queries = stubMatchMedia();
+      const renderer = await expandedAt(800, 600, 1.5);
+      expect(queries.map((query) => query.media)).toEqual([
+        "(resolution: 1.5dppx)",
+      ]);
+      act(() => {
+        renderer.zoomTo(1);
+      });
+      vi.stubGlobal("devicePixelRatio", 1);
+      act(() => {
+        for (const listener of queries[0].listeners) listener();
+      });
+      expect(renderer.calls.at(-1)).toEqual(["resize", { zoom: 1 }]);
+      expect(readout()).toBe("100%");
+      expect(queries.map((query) => query.media)).toEqual([
+        "(resolution: 1.5dppx)",
+        "(resolution: 1dppx)",
+      ]);
+      expect(queries[0].listeners.size).toBe(0);
+      expect(queries[1].listeners.size).toBe(1);
+    });
+
+    it("shows the zoom the renderer reports after a resize", async () => {
+      const renderer = await expandedAt(800, 600, 1.5);
+      setWindow(600, 600, 1.5);
+      fireEvent(window, new Event("resize"));
+      act(() => {
+        renderer.report({
+          type: "frame",
+          zoom: 0.6,
+          centre: { x: 800, y: 600 },
+          smoothing: true,
+          complete: true,
+        });
+      });
+      expect(readout()).toBe("60%");
+    });
+
+    it("stops listening once collapsed", async () => {
+      const queries = stubMatchMedia();
+      const renderer = await expandedAt(800, 600, 1.5);
+      fireEvent.click(
+        within(viewer()).getByRole("button", { name: "Collapse" }),
+      );
+      const calls = renderer.calls.length;
+      fireEvent(window, new Event("resize"));
+      expect(renderer.calls).toHaveLength(calls);
+      expect(queries.every((query) => query.listeners.size === 0)).toBe(true);
     });
   });
 

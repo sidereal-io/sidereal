@@ -98,10 +98,6 @@ function ImageViewer({ image, open, onCollapse }: ImageViewerProps) {
     const placeholder = placeholderRef.current;
     if (!open || !dialog || !stage || !placeholder) return;
 
-    function onResize() {
-      if (placeholder) drawPlaceholder(placeholder, image);
-    }
-
     // The placeholder shows the image from the first frame the dialog is
     // painted, before the renderer has drawn (D21).
     drawPlaceholder(placeholder, image);
@@ -154,7 +150,6 @@ function ImageViewer({ image, open, onCollapse }: ImageViewerProps) {
       } else if (event.type === "ready") {
         isReady = true;
         window.clearTimeout(openingTimer);
-        window.removeEventListener("resize", onResize);
         setReady(true);
       } else {
         // A double-click: from fit to 100% at its point, else back to fit.
@@ -168,8 +163,42 @@ function ImageViewer({ image, open, onCollapse }: ImageViewerProps) {
     }
     const renderer = createRenderer(stage, image, onChange);
     rendererRef.current = renderer;
-    window.addEventListener("resize", onResize);
     const stopPinch = zoomOnSafariPinch(stage, renderer);
+
+    // A new window size or device pixel ratio sets a new fit (design
+    // decision 5). A view at fit stays at fit; any other keeps its zoom,
+    // which the renderer raises to the new fit if needed. While the
+    // placeholder shows, it is drawn again at the new fit in the same task,
+    // before the next frame is painted (D24).
+    function onResize() {
+      if (!isReady && placeholder) drawPlaceholder(placeholder, image);
+      const view = renderer.view();
+      renderer.resize(
+        Math.abs(view.zoom - view.fit) <= tolerance
+          ? "fit"
+          : { zoom: view.zoom },
+      );
+    }
+    window.addEventListener("resize", onResize);
+
+    // Moving the window to a display with another ratio may fire no
+    // `resize`, so the viewer also watches the ratio itself, and watches
+    // again for the new ratio after each change. jsdom has no `matchMedia`.
+    let ratioQuery: MediaQueryList | null = null;
+    function watchRatio() {
+      ratioQuery?.removeEventListener("change", onRatioChange);
+      ratioQuery = null;
+      if (typeof window.matchMedia !== "function") return;
+      ratioQuery = window.matchMedia(
+        `(resolution: ${String(deviceRatio())}dppx)`,
+      );
+      ratioQuery.addEventListener("change", onRatioChange);
+    }
+    function onRatioChange() {
+      watchRatio();
+      onResize();
+    }
+    watchRatio();
 
     retryActionRef.current = () => {
       setFailed(false);
@@ -273,6 +302,7 @@ function ImageViewer({ image, open, onCollapse }: ImageViewerProps) {
       window.clearTimeout(fullTimer);
       retryActionRef.current = null;
       stopPinch();
+      ratioQuery?.removeEventListener("change", onRatioChange);
       document.removeEventListener("keydown", onKeyDown, true);
       dialog.removeEventListener("focusin", onFocusIn);
       dialog.removeEventListener("cancel", onCancel);
