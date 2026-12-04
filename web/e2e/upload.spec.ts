@@ -1053,6 +1053,47 @@ test.describe("The image viewer's pixels, in a window of 800 by 600 at a ratio o
     }
     await expect(readout(page)).toHaveText("100%");
     await expect(viewerDialog(page).getByRole("alert")).toHaveCount(0);
+
+    // Tiles that fail for a while, as when the browser runs short of
+    // canvas memory: each tile's canvas, which is not in the page, gets no
+    // 2D context. A pan to the image's right edge needs tiles not yet cut.
+    await page.evaluate(() => {
+      const original = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (
+        this: HTMLCanvasElement,
+        ...args: Parameters<typeof original>
+      ) {
+        if (
+          document.documentElement.dataset.failTiles === "yes" &&
+          !this.isConnected &&
+          this.width <= 1024 &&
+          this.height <= 1024
+        ) {
+          return null;
+        }
+        return original.apply(this, args);
+      } as typeof original;
+      document.documentElement.dataset.failTiles = "yes";
+    });
+    for (let press = 0; press < 20; press += 1) {
+      await page.keyboard.press("ArrowRight");
+    }
+    const alert = viewerDialog(page).getByRole("alert");
+    await expect(alert).toContainText(
+      "This image could not be shown at full resolution.",
+      { timeout: 10_000 },
+    );
+    await expect(readout(page)).toHaveText("100% · loading…");
+
+    // Canvas memory is back: Retry asks again for the tiles that failed.
+    await page.evaluate(() => {
+      delete document.documentElement.dataset.failTiles;
+    });
+    await alert.getByRole("button", { name: "Retry" }).click();
+    await expect(alert).toHaveCount(0);
+    await expect(readout(page)).toHaveText("100%", { timeout: 5_000 });
+    const retried = await settled(page);
+    expect(retried.complete).toBe(true);
   });
 
   test("Nova opens a small image sharp at 100% from the press", async ({

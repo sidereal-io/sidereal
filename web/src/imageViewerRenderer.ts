@@ -578,6 +578,12 @@ export function createRenderer(
     });
   });
 
+  // The tiles that failed to load, for `Retry` to ask for again.
+  const failedTiles = new Set<OpenSeadragon.Tile>();
+  viewer.addHandler("tile-load-failed", (event) => {
+    failedTiles.add(event.tile);
+  });
+
   viewer.addHandler("canvas-double-click", (event) => {
     event.preventDefaultAction = true;
     const box = container.getBoundingClientRect();
@@ -659,6 +665,10 @@ export function createRenderer(
     },
     retry() {
       if (!opened()) return;
+      // OpenSeadragon marks a tile that failed as missing, and `reset()`
+      // leaves that mark, so the tile would never be asked for again.
+      for (const tile of failedTiles) tile.exists = true;
+      failedTiles.clear();
       viewer.world.getItemAt(0).reset();
       viewer.forceRedraw();
     },
