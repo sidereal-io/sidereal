@@ -944,8 +944,11 @@ test.describe("The image viewer's pixels, in a window of 800 by 600 at a ratio o
     // Headless Chromium changes the ratio under this override but raises
     // neither `resize` nor the ratio query's `change`, which a real screen
     // change does; the unit tests prove the viewer hears both. Raise the
-    // `resize` here, so the real renderer redraws at the new ratio.
+    // `resize` here, so the real renderer redraws at the new ratio. A real
+    // change raises both, one after the other, before the renderer applies
+    // the first, so this raises it twice in one task.
     await page.evaluate(() => {
+      window.dispatchEvent(new Event("resize"));
       window.dispatchEvent(new Event("resize"));
     });
     await expect.poll(async () => (await settled(page)).ratio).toBe(1);

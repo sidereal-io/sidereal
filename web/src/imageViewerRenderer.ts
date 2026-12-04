@@ -658,7 +658,10 @@ export function createRenderer(
     },
     resize(keep) {
       if (destroyed) return;
-      pendingResize = { keep, centre: currentCentre() };
+      // A second call before OpenSeadragon applies the first, as when both
+      // `resize` and the ratio query's `change` fire, reads the old view
+      // with the new ratio. The first call's view is the one to keep.
+      pendingResize ??= { keep, centre: currentCentre() };
       ratio = window.devicePixelRatio || 1;
       setPixelDensityRatio(ratio);
       viewer.forceResize();
