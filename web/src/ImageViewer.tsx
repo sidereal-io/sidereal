@@ -5,6 +5,7 @@
  * the page behind the dialog, with its node and `src` unchanged.
  */
 import { useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import {
   createRenderer,
   type Renderer,
@@ -138,15 +139,20 @@ function ImageViewer({ image, open, onCollapse }: ImageViewerProps) {
           dialog.dataset.smoothing = String(event.smoothing);
           dialog.dataset.complete = String(event.complete);
         }
-        setFrame({ zoom: event.zoom, complete: event.complete });
+        // The zoom level and the loading indicator change in the frame the
+        // renderer has just drawn, before it is painted, not a task later.
+        // eslint-disable-next-line @eslint-react/dom-no-flush-sync -- each drawn frame must show its own indicator (spec "Full resolution loads under an indicator")
+        flushSync(() => {
+          setFrame({ zoom: event.zoom, complete: event.complete });
+          // Full resolution, or the level that fits, covers the view: there
+          // is nothing left to report.
+          if (event.complete) setFailed(false);
+        });
         if (event.zoom >= 1 && !event.complete) {
           if (fullTimer === undefined) startFullTimer();
         } else {
           stopFullTimer();
         }
-        // Full resolution, or the level that fits, covers the view: there
-        // is nothing left to report.
-        if (event.complete) setFailed(false);
       } else if (event.type === "ready") {
         isReady = true;
         window.clearTimeout(openingTimer);
