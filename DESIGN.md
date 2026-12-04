@@ -206,7 +206,7 @@ Every screen uses one of two layout families. Choose by the screen's main
 content:
 
 - **Gallery family:** use it when images are the main content, as on Home,
-  Albums, the asset viewer, and the sky map. First-run setup also uses it. Images
+  Albums, the image viewer, and the sky map. First-run setup also uses it. Images
   run edge to edge, panels are kept to a minimum, and controls float over the
   images.
 - **Admin family:** use it when text, tables, or forms are the main content, as on
@@ -283,6 +283,9 @@ Every screen starts with one bar across the top of the page.
   `size-32` tall with `radius-4`.
 - **Quiet buttons** have no fill: `color-text-secondary` text, and on hover the
   ghost tint with `color-text-body` text.
+- **The bar is hidden while the asset page's image is expanded.** The image
+  viewer covers the whole window, top bar included; see
+  [Image viewer](#image-viewer).
 
 ### Library
 
@@ -325,10 +328,23 @@ it holds the name and the facts.
   `color-text-body` and is underlined. The right side shows the health, the
   username and Sign out. The asset page has no Upload button and shows no
   upload status.
+- **These rules hold while the image is collapsed,** the page's usual state:
+  the top bar, the column, the name and the facts. While the image is
+  expanded, the page shows only the image viewer; [Image viewer](#image-viewer)
+  says what shows then.
 - **Below the top bar there are only the image and the column,** with a
-  `spacing-32` page margin and `spacing-24` between them.
+  `spacing-32` page margin and `spacing-24` between them. The image's one
+  control, `Expand`, floats over it.
 - **The image is shown whole,** uncropped, at its own aspect ratio, with square
-  corners. It takes all the width the column leaves.
+  corners. It takes all the width the column leaves. Expanded and zoomed in,
+  parts of the image lie outside the window: they are only out of view, never
+  cut off.
+- **`Expand` floats over the image's top-right corner,** `spacing-8` in from
+  its top and right edges, once the image has loaded. It is a compact button
+  in a floating bar, as in [Image viewer](#image-viewer). While the image
+  loads, or when it cannot display, there is no `Expand`. Pressing `Expand`,
+  or clicking the image, expands it, so the collapsed image shows the
+  `zoom-in` pointer.
 - **The column is `size-300` wide** and is plain text on the page: no panel
   fill, card or border around it. When the window cannot fit the column beside
   an image at least twice `size-300` wide, the column moves under the image,
@@ -358,6 +374,42 @@ it holds the name and the facts.
   in the library, which adds the `Library` link, and a page that failed to
   load, which adds a quiet Retry button.
 - **The page shows no provenance:** no producer, run or time.
+
+### Image viewer
+
+The image viewer is the asset page's image, expanded to fill the window, so
+a person can zoom in to single pixels and pan. It belongs to the gallery
+family: the image is the screen, and a few small, quiet controls float over
+its corners.
+
+- **The image fills the window.** The top bar, the column and the page margin
+  are gone. Around the image, where it does not reach the window's edges, is
+  `obsidian-950`. The image has square corners. At fit it shows whole and
+  centred; zoomed in, parts of it are only out of view, never cut off.
+- **Controls are small and quiet,** so they cover little of the photo. Each
+  button is a compact quiet button: body-sm at `font-weight-500` in
+  `color-text-secondary`, with `spacing-4` above and below and `spacing-8` at
+  the sides, so 26px tall, and `radius-4`. On hover it takes the ghost tint
+  and `color-text-body`. Its focus ring is a `border-width-1` outline in
+  `color-focus-ring`, `border-width-1` outside the button.
+- **A floating bar holds the controls:** `obsidian-850`, edged with
+  `border-width-1` `obsidian-700`, with `radius-8`, `spacing-4` padding and
+  `spacing-4` between its items. A bar that holds only text has `spacing-8` at
+  its sides. Each bar sits `spacing-8` in from the window's edges.
+- **Top right: `Fit` then `Collapse`,** in one bar. `Fit` shows the whole
+  image, centred. `Collapse` returns to the asset page. These are the only
+  buttons, except `Retry`; there is no zoom-in, zoom-out or 100% button.
+- **Bottom left: the zoom level,** alone in a text bar, such as `37%` or
+  `400%`: a whole-number percentage in mono-sm, `color-text-secondary`, with
+  tabular figures. It cannot take focus.
+- **Loading shows in the zoom level's bar.** While full resolution loads, the
+  bar reads the zoom, then ` · loading…`, as in `100% · loading…`, in the same
+  style. It goes once full resolution covers the view.
+- **An error sits at the bottom centre,** `spacing-8` above the window's edge,
+  when full resolution does not load: `This image could not be shown at full
+  resolution.` in body-sm and `color-text-body`, with `spacing-4` at its
+  sides, then a compact `Retry` button, in one floating bar. The image, `Fit`
+  and `Collapse` keep working while it shows.
 
 ## Do's and Don'ts
 
