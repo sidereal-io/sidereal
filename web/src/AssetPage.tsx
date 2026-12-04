@@ -180,7 +180,7 @@ function Picture({ asset }: { asset: Asset }) {
         <>
           <div className="viewer-bar asset-expand">
             <button
-              className="button-compact"
+              className="button-quiet button-compact"
               type="button"
               ref={expandRef}
               onClick={expand}

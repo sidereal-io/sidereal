@@ -72,35 +72,13 @@
   transform: translateX(-50%);
 }
 
-/* A compact quiet button: body-sm at weight 500, 26px tall. */
-.button-compact {
-  display: inline-flex;
-  align-items: center;
+/* A compact quiet button: the shared quiet button (its hover tint, focus
+   ring and radius-4), in body-sm, 26px tall. */
+.button-quiet.button-compact {
+  height: auto;
   padding: var(--sr-spacing-4) var(--sr-spacing-8);
-  border: none;
-  border-radius: var(--sr-radius-4);
-  background: none;
-  color: var(--sr-color-text-secondary);
-  font-family: var(--sr-font-family-sans);
   font-size: var(--sr-font-size-12);
   line-height: var(--sr-line-height-18);
-  font-weight: var(--sr-font-weight-500);
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.button-compact:hover {
-  background-color: color-mix(
-    in srgb,
-    var(--sr-white) calc(var(--sr-opacity-4) * 100%),
-    transparent
-  );
-  color: var(--sr-color-text-body);
-}
-
-.button-compact:focus-visible {
-  outline: var(--sr-border-width-1) solid var(--sr-color-focus-ring);
-  outline-offset: var(--sr-border-width-1);
 }
 
 /* The zoom level, and the loading note beside it: mono-sm, tabular. */

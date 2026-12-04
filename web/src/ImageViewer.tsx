@@ -331,7 +331,7 @@ function ImageViewer({ image, open, onCollapse }: ImageViewerProps) {
       )}
       <div className="viewer-bar viewer-top-right">
         <button
-          className="button-compact"
+          className="button-quiet button-compact"
           type="button"
           ref={fitRef}
           onClick={() => rendererRef.current?.fit()}
@@ -339,7 +339,7 @@ function ImageViewer({ image, open, onCollapse }: ImageViewerProps) {
           Fit
         </button>
         <button
-          className="button-compact"
+          className="button-quiet button-compact"
           type="button"
           ref={collapseRef}
           onClick={onCollapse}
@@ -361,7 +361,7 @@ function ImageViewer({ image, open, onCollapse }: ImageViewerProps) {
             This image could not be shown at full resolution.
           </p>
           <button
-            className="button-compact"
+            className="button-quiet button-compact"
             type="button"
             ref={retryRef}
             onClick={() => retryActionRef.current?.()}

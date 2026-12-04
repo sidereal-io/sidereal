@@ -10,6 +10,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AssetPage from "./AssetPage.tsx";
 import assetPageCss from "./AssetPage.css?raw";
+import imageViewerCss from "./ImageViewer.css?raw";
 import tokensCss from "./styles/tokens.css?raw";
 import type {
   KeptView,
@@ -1492,7 +1493,91 @@ function rawValues(css: string): string[] {
   return found;
 }
 
+// The declarations of one rule, by its exact selector, as written.
+function declarations(css: string, selector: string): Record<string, string> {
+  const body = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  for (const [, selectors, block] of body.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const names = selectors.split(",").map((name) => name.trim());
+    if (!names.includes(selector)) continue;
+    return Object.fromEntries(
+      [...block.matchAll(/([\w-]+)\s*:\s*([^;]+);/g)].map((match) => [
+        match[1],
+        match[2].replace(/\s+/g, " ").trim(),
+      ]),
+    );
+  }
+  return {};
+}
+
+describe("ImageViewer.css", () => {
+  it("gives every color, size, spacing and font as a DESIGN.md token", () => {
+    expect(imageViewerCss).toMatch(/var\(--sr-/);
+    expect(rawValues(imageViewerCss)).toEqual([]);
+  });
+
+  it("fills the window with the open dialog, with no margin or border", () => {
+    expect(declarations(imageViewerCss, ".image-viewer")).toMatchObject({
+      position: "fixed",
+      inset: "0",
+      width: "100%",
+      height: "100%",
+      "max-width": "none",
+      "max-height": "none",
+      margin: "0",
+      padding: "0",
+      border: "none",
+    });
+  });
+
+  it("gives the image square corners: only the bars are rounded here", () => {
+    const rounded = [
+      ...imageViewerCss
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .matchAll(/([^{}]+)\{[^{}]*border-radius\s*:\s*([^;]+);/g),
+    ].map((match) => [match[1].trim(), match[2].trim()]);
+    expect(rounded).toEqual([[".viewer-bar", "var(--sr-radius-8)"]]);
+  });
+
+  it("shows the zoom level in the mono face, and the buttons as compact quiet buttons", () => {
+    expect(declarations(imageViewerCss, ".viewer-zoom")).toMatchObject({
+      "font-family": "var(--sr-font-family-mono)",
+      "font-size": "var(--sr-font-size-11)",
+      "font-variant-numeric": "tabular-nums",
+    });
+    expect(
+      declarations(imageViewerCss, ".button-quiet.button-compact"),
+    ).toMatchObject({
+      padding: "var(--sr-spacing-4) var(--sr-spacing-8)",
+      "font-size": "var(--sr-font-size-12)",
+    });
+  });
+
+  it("floats the controls over the image", () => {
+    expect(declarations(imageViewerCss, ".viewer-bar")).toMatchObject({
+      position: "absolute",
+    });
+    expect(declarations(imageViewerCss, ".viewer-top-right")).toEqual({
+      top: "var(--sr-spacing-8)",
+      right: "var(--sr-spacing-8)",
+    });
+    expect(declarations(imageViewerCss, ".viewer-bottom-left")).toEqual({
+      bottom: "var(--sr-spacing-8)",
+      left: "var(--sr-spacing-8)",
+    });
+  });
+});
+
 describe("AssetPage.css", () => {
+  it("shows the zoom-in pointer over the loaded image, and Expand at its top-right corner", () => {
+    expect(declarations(assetPageCss, ".asset-image-loaded")).toEqual({
+      cursor: "zoom-in",
+    });
+    expect(declarations(assetPageCss, ".asset-expand")).toEqual({
+      top: "var(--sr-spacing-8)",
+      right: "var(--sr-spacing-8)",
+    });
+  });
+
   it("gives every color, size, spacing and font as a DESIGN.md token", () => {
     expect(assetPageCss).toMatch(/var\(--sr-/);
     expect(rawValues(assetPageCss)).toEqual([]);
