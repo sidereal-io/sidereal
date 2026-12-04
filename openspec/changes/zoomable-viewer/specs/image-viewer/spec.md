@@ -347,8 +347,9 @@ covers the view.
 ### Requirement: Full resolution that does not load shows an error
 
 If full resolution has not covered the view 5 seconds after it was first
-needed at 100% or above, or 5 seconds after the press of `Expand`, the
-image viewer SHALL show an error and a `Retry` button. It SHALL keep the
+needed at 100% or above, or the image at the detail that fit needs has not
+covered the view 5 seconds after the press of `Expand`, the image viewer
+SHALL show an error and a `Retry` button. It SHALL keep the
 image in view, smoothed, and the keys, `Collapse` and `Fit` SHALL keep
 working. `Retry` SHALL try again from the image the asset page already
 loaded, with no new request for the image.
