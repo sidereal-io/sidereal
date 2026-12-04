@@ -37,6 +37,12 @@
   height: 100%;
 }
 
+/* The placeholder only shows the image: a drag, the wheel or a pinch over
+   it reaches the renderer. */
+.image-viewer-placeholder {
+  pointer-events: none;
+}
+
 /* A floating bar holds the controls. */
 .viewer-bar {
   position: absolute;

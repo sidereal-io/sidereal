@@ -171,7 +171,11 @@ it closes, so each expand opens at fit.
 - **Opening that does not finish.** The viewer's timer (decision 2, "Full
   resolution that does not arrive") starts at the press of `Expand`. If
   `ready` has not come in 5 seconds, the placeholder stays, and the error
-  and `Retry` show over it.
+  and `Retry` show over it. Until `ready`, each frame the renderer reports
+  draws the placeholder again at the renderer's view when that view has
+  changed, smoothed away from fit, and the placeholder lets pointer events
+  through to the renderer. So the keys, the wheel and a drag show their
+  effect while it stays.
 
 - **Escape.** The dialog's `cancel` event fires on Escape. The handler
   calls `preventDefault()` and collapses through the same path as the

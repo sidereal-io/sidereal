@@ -12,7 +12,13 @@ import {
   type RendererEvent,
 } from "./imageViewerRenderer.ts";
 import { zoomOnSafariPinch } from "./safariPinch.ts";
-import { fitZoom, placement, zoomText, type Size } from "./viewerGeometry.ts";
+import {
+  fitZoom,
+  placement,
+  zoomText,
+  type Point,
+  type Size,
+} from "./viewerGeometry.ts";
 import "./ImageViewer.css";
 
 function windowSize(): Size {
@@ -27,29 +33,51 @@ function naturalSize(image: HTMLImageElement): Size {
   return { width: image.naturalWidth, height: image.naturalHeight };
 }
 
-// Sizes the placeholder to the window in device pixels and draws the
-// decoded image on it at fit, where the renderer will draw it: smoothed at
-// high quality below 100%, and not smoothed at 100%, so the hand-over to the
-// renderer changes no pixel (brainstorm D9, D21).
-function drawPlaceholder(canvas: HTMLCanvasElement, image: HTMLImageElement) {
+// Where the placeholder draws the decoded image: where the renderer draws
+// it, at fit, centred, unless `view` gives the renderer's view. At fit it is
+// smoothed at high quality below 100%, and not smoothed at 100%, so the
+// hand-over to the renderer changes no pixel (brainstorm D9, D21). Away from
+// fit it is smoothed, as the renderer draws a view that full resolution has
+// not covered yet. `key` tells one drawing from another.
+function placeholderDrawing(
+  image: HTMLImageElement,
+  view?: { zoom: number; centre: Point },
+) {
   const window = windowSize();
   const ratio = deviceRatio();
   const size = naturalSize(image);
   const fit = fitZoom(window, size, ratio);
+  const zoom = view?.zoom ?? fit;
+  const atFit = Math.abs(zoom - fit) <= tolerance;
+  const centre =
+    view && !atFit ? view.centre : { x: size.width / 2, y: size.height / 2 };
+  const width = Math.round(window.width * ratio);
+  const height = Math.round(window.height * ratio);
+  const at = placement(centre, zoom, window, size, ratio);
+  return {
+    width,
+    height,
+    at,
+    smoothing: atFit ? fit < 1 : true,
+    key: JSON.stringify([width, height, at]),
+  };
+}
+
+// Sizes the placeholder to the window in device pixels and draws the
+// decoded image on it as `placeholderDrawing` says.
+function drawPlaceholder(
+  canvas: HTMLCanvasElement,
+  image: HTMLImageElement,
+  drawing: ReturnType<typeof placeholderDrawing>,
+) {
   // Setting the size clears the canvas and resets its context.
-  canvas.width = Math.round(window.width * ratio);
-  canvas.height = Math.round(window.height * ratio);
+  canvas.width = drawing.width;
+  canvas.height = drawing.height;
   const context = canvas.getContext("2d");
   if (!context) return;
-  context.imageSmoothingEnabled = fit < 1;
+  context.imageSmoothingEnabled = drawing.smoothing;
   context.imageSmoothingQuality = "high";
-  const at = placement(
-    { x: size.width / 2, y: size.height / 2 },
-    fit,
-    window,
-    size,
-    ratio,
-  );
+  const { at } = drawing;
   context.drawImage(image, at.x, at.y, at.width, at.height);
 }
 
@@ -100,8 +128,17 @@ function ImageViewer({ image, open, onCollapse }: ImageViewerProps) {
     if (!open || !dialog || !stage || !placeholder) return;
 
     // The placeholder shows the image from the first frame the dialog is
-    // painted, before the renderer has drawn (D21).
-    drawPlaceholder(placeholder, image);
+    // painted, before the renderer has drawn (D21). `placeholderKey` is
+    // its drawing now, so an unchanged drawing is skipped.
+    let placeholderKey = "";
+    function showPlaceholder(view?: { zoom: number; centre: Point }) {
+      if (!placeholder) return;
+      const drawing = placeholderDrawing(image, view);
+      if (drawing.key === placeholderKey) return;
+      placeholderKey = drawing.key;
+      drawPlaceholder(placeholder, image, drawing);
+    }
+    showPlaceholder();
     dialog.showModal();
     collapseRef.current?.focus();
 
@@ -132,6 +169,12 @@ function ImageViewer({ image, open, onCollapse }: ImageViewerProps) {
 
     function onChange(event: RendererEvent) {
       if (event.type === "frame") {
+        // Until `ready`, the placeholder shows the renderer's view, so the
+        // keys, the wheel and a drag still show their effect if opening
+        // does not finish. It is drawn again only when the view changed.
+        if (!isReady) {
+          showPlaceholder({ zoom: event.zoom, centre: event.centre });
+        }
         // Each drawn frame, for the browser journey to read as it is drawn.
         if (dialog) {
           dialog.dataset.zoom = String(event.zoom);
@@ -177,7 +220,7 @@ function ImageViewer({ image, open, onCollapse }: ImageViewerProps) {
     // placeholder shows, it is drawn again at the new fit in the same task,
     // before the next frame is painted (D24).
     function onResize() {
-      if (!isReady && placeholder) drawPlaceholder(placeholder, image);
+      if (!isReady) showPlaceholder();
       const view = renderer.view();
       renderer.resize(
         Math.abs(view.zoom - view.fit) <= tolerance

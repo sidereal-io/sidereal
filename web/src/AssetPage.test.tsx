@@ -852,6 +852,30 @@ describe("The image viewer", () => {
       });
       expect(lastRenderer().calls.at(-1)).toEqual(["resize", "fit"]);
     });
+
+    it("shows the renderer's view until ready, so a zoom before ready shows", async () => {
+      setWindow(800, 600, 1.5);
+      const { image } = await loadedImage(1600, 1200);
+      fireEvent.click(expandButton());
+      const canvas = placeholder();
+      if (!canvas) throw new Error("no placeholder");
+      const before = drawnOn(canvas).length;
+      act(() => {
+        lastRenderer().draw(false);
+      });
+      // A frame at fit draws nothing new.
+      expect(drawnOn(canvas)).toHaveLength(before);
+      fireEvent.keyDown(document.body, { key: "1" });
+      expect(placeholder()).toBe(canvas);
+      // 100% at ratio 1.5, centred: 1,600 by 1,200 device pixels in a
+      // window of 1,200 by 900, smoothed while full resolution loads.
+      expect(drawnOn(canvas).at(-1)).toEqual({
+        smoothing: true,
+        quality: "high",
+        at: [-200, -150, 1600, 1200],
+        source: image,
+      });
+    });
   });
 
   describe("Collapsing and focus", () => {
@@ -1550,6 +1574,13 @@ describe("ImageViewer.css", () => {
       padding: "var(--sr-spacing-4) var(--sr-spacing-8)",
       "font-size": "var(--sr-font-size-12)",
     });
+  });
+
+  it("lets a drag, the wheel and a pinch through the placeholder to the renderer", () => {
+    const body = imageViewerCss.replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(body).toMatch(
+      /(^|\})\s*\.image-viewer-placeholder\s*\{\s*pointer-events:\s*none;\s*\}/,
+    );
   });
 
   it("floats the controls over the image", () => {
