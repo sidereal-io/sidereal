@@ -70,6 +70,7 @@ frame where the window shows no image.
 - **GIVEN** a large image on the asset page
 - **WHEN** Nova presses `Expand` and the window becomes narrower before the image viewer has drawn the image
 - **THEN** on every frame, every device pixel where the image lies in the window shows the image, with no empty part, from the press until the image viewer has drawn the image at the new fit
+- **AND** from the first frame after the resize, the image shows at the new fit, and nothing of it shows beyond its edges at that fit
 
 ### Requirement: Collapsing returns to the asset page
 
@@ -219,7 +220,7 @@ the fingers. The wheel SHALL NOT scroll the page while expanded.
 #### Scenario: Nova pinches on a Safari trackpad
 - **GIVEN** the browser is Safari, the zoom is 100%, and the pointer is over a star
 - **WHEN** Nova spreads two fingers on the trackpad
-- **THEN** the zoom percentage rises, the same star is still under the pointer, unless the pan limits moved it, and the page itself does not zoom
+- **THEN** the zoom percentage rises, the same star is still under the pointer, unless the pan limits moved it, and the page itself does not zoom, because the image viewer cancels each gesture event
 
 ### Requirement: Keys zoom, fit and show 100%
 
@@ -275,13 +276,15 @@ fit, centred.
 
 While expanded, the image viewer SHALL show exactly these over the image: a
 `Collapse` button, a `Fit` button, and the current zoom as a whole-number
-percentage, such as `37%` or `100%`, in the mono face. It SHALL show no
-zoom-in, zoom-out or 100% button. Pressing `Fit` SHALL set the zoom to fit,
+percentage, such as `37%` or `100%`, in the mono face. Only the loading
+indicator and the error with `Retry`, from the requirements on full
+resolution, MAY show as well. It SHALL show no zoom-in, zoom-out or 100%
+button. Pressing `Fit` SHALL set the zoom to fit,
 centred. The percentage SHALL change as the zoom changes.
 
 #### Scenario: The controls while expanded
 - **WHEN** Nova expands an image
-- **THEN** the image viewer shows the buttons `Collapse` and `Fit` and the zoom percentage, and no other button
+- **THEN** the image viewer shows the buttons `Collapse` and `Fit` and the zoom percentage, and no other button, while full resolution has loaded
 
 #### Scenario: Fit after zooming
 - **GIVEN** the zoom is 300%
@@ -290,13 +293,13 @@ centred. The percentage SHALL change as the zoom changes.
 
 ### Requirement: Pixels show as sharp squares above 100%
 
-At 100%, each device pixel over the image SHALL show the colour of exactly
-one full-resolution image pixel, with no smoothing. Above 100%, each image
-pixel SHALL show as a block of whole device pixels in its own colour, with
-no blending: `n` by `n` at a whole multiple `n` of 100%, and blocks that
-MAY differ by one device pixel between whole multiples, where the zoom
-SHALL NOT snap. This holds on every frame drawn at 100% or above, at any
-window size.
+Once the full-resolution image covers the view, at 100% each device pixel
+over the image SHALL show the colour of exactly one image pixel, with no
+smoothing. Above 100%, each image pixel SHALL show as a block of
+whole device pixels in its own colour, with no blending: `n` by `n` at a
+whole multiple `n` of 100%, and blocks that MAY differ by one device pixel
+between whole multiples, where the zoom SHALL NOT snap. This holds on every
+such frame, at any window size.
 
 #### Scenario: At 100%
 - **WHEN** the device pixel ratio is 1.5 and the zoom is 100%
@@ -316,11 +319,6 @@ window size.
 - **WHEN** Nova presses `Expand`, and the image opens at fit, which is 100%
 - **THEN** on every frame from the press on, each device pixel over the image has the colour of one image pixel as the browser decoded it, with no colour blended from two pixels
 
-#### Scenario: A zoom to 100% from far below it
-- **GIVEN** an image of 4,800 by 3,600 pixels shows at fit, 25%, and has not been shown at 100% or above
-- **WHEN** Nova presses `1`
-- **THEN** on every frame drawn at 100%, each device pixel over the image has the colour of the image pixel at that position, as the browser decoded it, and no frame shows larger pixels from a smaller copy of the image
-
 #### Scenario: A window of odd width
 - **GIVEN** the window is 801 by 601 CSS pixels and the device pixel ratio is 1.5
 - **WHEN** the zoom is 100%, and then 400%
@@ -329,7 +327,42 @@ window size.
 #### Scenario: A wheel step across 100%
 - **GIVEN** the zoom is below 100%
 - **WHEN** Nova turns the wheel to zoom in past 100%
-- **THEN** every frame drawn at 100% or above shows sharp pixels, and every frame drawn below 100% shows the image smoothed
+- **THEN** every frame drawn at 100% or above with full resolution loaded shows sharp pixels, and every frame drawn below 100% shows the image smoothed
+
+### Requirement: Full resolution loads under an indicator
+
+At 100% or above, until the full-resolution image covers the view, the
+image viewer SHALL show the parts of the image it has ready, smoothed, and
+a loading indicator. It SHALL NOT show larger pixels from a smaller copy of
+the image, or a blank view. The indicator SHALL go once full resolution
+covers the view.
+
+#### Scenario: A zoom to 100% from far below it
+- **GIVEN** an image of 4,800 by 3,600 pixels shows at fit, 25%, and has not been shown at 100% or above
+- **WHEN** Nova presses `1`
+- **THEN** every frame drawn at 100% either shows the image smoothed with the loading indicator, or, once full resolution covers the view, shows each device pixel over the image in the colour of the image pixel at that position, as the browser decoded it, with no loading indicator
+- **AND** no frame shows larger pixels from a smaller copy of the image, or a blank view
+- **AND** a frame with full resolution follows, and the loading indicator goes
+
+### Requirement: Full resolution that does not load shows an error
+
+If full resolution has not covered the view 5 seconds after it was first
+needed at 100% or above, or 5 seconds after the press of `Expand`, the
+image viewer SHALL show an error and a `Retry` button. It SHALL keep the
+image in view, smoothed, and the keys, `Collapse` and `Fit` SHALL keep
+working. `Retry` SHALL try again from the image the asset page already
+loaded, with no new request for the image.
+
+#### Scenario: Full resolution does not arrive
+- **GIVEN** Nova pressed `1` and full resolution has not covered the view
+- **WHEN** 5 seconds pass
+- **THEN** the image viewer shows the error and a `Retry` button, with the image still in view
+- **AND** pressing `Fit` still sets the zoom to fit
+
+#### Scenario: Nova retries
+- **GIVEN** the error and `Retry` show
+- **WHEN** Nova presses `Retry` and full resolution then covers the view
+- **THEN** the error and the loading indicator go, and the pixels are sharp
 
 ### Requirement: Below 100% the image is smoothed at high quality
 
@@ -346,6 +379,11 @@ wheel or pinch zoom.
 - **GIVEN** an image of 4,800 by 3,600 pixels with a region of alternating black and white one-pixel stripes, in a window of 800 by 600 CSS pixels at a device pixel ratio of 1.5
 - **WHEN** the image shows at fit, 25%
 - **THEN** every device pixel over the striped region, away from its edges, is mid grey, within a tenth of the range from black to white
+
+#### Scenario: Fine detail stays smooth after a resize
+- **GIVEN** the same image shows at fit
+- **WHEN** the window becomes narrower
+- **THEN** at the new fit, every device pixel over the striped region, away from its edges, is still mid grey, within a tenth of the range from black to white
 
 ### Requirement: The window size sets fit
 
@@ -367,9 +405,10 @@ and the pan limits SHALL apply again.
 ### Requirement: Every image viewer action works from the keyboard
 
 `Expand`, `Collapse` and `Fit` SHALL be buttons that a keyboard can reach
-and press. On expand, keyboard focus SHALL move into the image viewer, and
-while expanded Tab and Shift+Tab SHALL reach only the image viewer's
-controls, never the rest of the page or the browser's own controls. The
+and press, and so SHALL `Retry` while it shows. On expand, keyboard focus
+SHALL move into the image viewer, and while expanded Tab and Shift+Tab
+SHALL reach only the image viewer's buttons, never the rest of the page or
+the browser's own controls. The
 keys in "Keys zoom, fit and show 100%" SHALL work while focus is anywhere in
 the image viewer.
 

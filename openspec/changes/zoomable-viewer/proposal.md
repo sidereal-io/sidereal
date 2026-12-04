@@ -21,8 +21,12 @@ preview it needs has landed (#526).
   sharp, with no smoothing, also at zooms between whole multiples, where
   they cover blocks of uneven size (D9, D15). At exactly 100% there is no
   smoothing either; below 100% the image is smoothed at high quality, so
-  fine detail at fit shows no moiré (D9). OpenSeadragon draws the expanded
-  image, with smoothing turned off from 100% up (D18).
+  fine detail at fit shows no moiré (D9). Pixels turn sharp at 100% and
+  above once the full-resolution image covers the view; until then the
+  viewer shows what has loaded, smoothed, with a loading indicator, and
+  after 5 seconds an error with a Retry button, never a blank or frozen
+  view (D24). OpenSeadragon draws the expanded image, with smoothing turned
+  off from 100% up once full resolution has loaded (D18).
 - The viewer draws from the image the asset page already loaded, and never
   requests it again (D16, D18). The image routes keep `Cache-Control: no-store`.
 - Nova zooms with the wheel, pinch, keys and double-click, and pans by
