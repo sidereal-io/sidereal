@@ -19,8 +19,10 @@ preview it needs has landed (#526).
   zooms from fit to 800%, and keeps the image on screen (D6). 100% means
   one image pixel per physical screen pixel (D10). Above 100% pixels show
   sharp, with no smoothing, also at zooms between whole multiples, where
-  they cover blocks of uneven size (D9, D15). OpenSeadragon draws the
-  expanded image, with smoothing turned off from 100% up (D18).
+  they cover blocks of uneven size (D9, D15). At exactly 100% there is no
+  smoothing either; below 100% the image is smoothed at high quality, so
+  fine detail at fit shows no moiré (D9). OpenSeadragon draws the expanded
+  image, with smoothing turned off from 100% up (D18).
 - The viewer draws from the image the asset page already loaded, and never
   requests it again (D16, D18). The image routes keep `Cache-Control: no-store`.
 - Nova zooms with the wheel, pinch, keys and double-click, and pans by

@@ -66,6 +66,11 @@ frame where the window shows no image.
 - **WHEN** Nova expands the image, zooms to 400% and collapses it
 - **THEN** the image showed throughout, and the browser sent no request for the image after the first
 
+#### Scenario: The window is resized while the image viewer opens
+- **GIVEN** a large image on the asset page
+- **WHEN** Nova presses `Expand` and the window becomes narrower before the image viewer has drawn the image
+- **THEN** on every frame, every device pixel where the image lies in the window shows the image, with no empty part, from the press until the image viewer has drawn the image at the new fit
+
 ### Requirement: Collapsing returns to the asset page
 
 While the image is expanded, pressing `Collapse` or the Escape key SHALL
@@ -204,6 +209,7 @@ the fingers. The wheel SHALL NOT scroll the page while expanded.
 - **GIVEN** the zoom is 400% and the image's left edge is at the window's left edge
 - **WHEN** Nova turns the wheel to zoom out with the pointer over the right half of the window
 - **THEN** on every frame drawn while the zoom changes, the image's left edge stays at the window's left edge, with no empty space beside it
+- **AND** when the zoom stops, it is the zoom that the same wheel turn gives with the pointer at the window's centre
 
 #### Scenario: Nova pinches on a touch screen
 - **GIVEN** the zoom is 100% on a touch screen
@@ -285,14 +291,12 @@ centred. The percentage SHALL change as the zoom changes.
 ### Requirement: Pixels show as sharp squares above 100%
 
 At 100%, each device pixel over the image SHALL show the colour of exactly
-one image pixel. Above 100%, each image pixel SHALL show as a block of
-whole device pixels in its own colour, with no blending. At a whole
-multiple `n` of 100%, each block SHALL be `n` by `n` device pixels. Between
-whole multiples, blocks MAY differ in size by one device pixel, and the
-zoom SHALL NOT snap. Below 100%, the image SHALL be smoothed. This holds on
-every frame drawn, including each frame of a wheel or pinch zoom, and at
-any window size, including one whose CSS size times the device pixel ratio
-is not a whole number.
+one full-resolution image pixel, with no smoothing. Above 100%, each image
+pixel SHALL show as a block of whole device pixels in its own colour, with
+no blending: `n` by `n` at a whole multiple `n` of 100%, and blocks that
+MAY differ by one device pixel between whole multiples, where the zoom
+SHALL NOT snap. This holds on every frame drawn at 100% or above, at any
+window size.
 
 #### Scenario: At 100%
 - **WHEN** the device pixel ratio is 1.5 and the zoom is 100%
@@ -307,9 +311,15 @@ is not a whole number.
 - **WHEN** Nova presses `+` once, so the zoom shows `141%`
 - **THEN** each device pixel over the image has the colour of the image pixel under that device pixel's centre, as the browser decoded the image, and no colour blended from two pixels
 
-#### Scenario: At fit
-- **WHEN** the device pixel ratio is 1.5 and a large image shows at fit, below 100%
-- **THEN** some device pixels over the image have colours blended from neighbouring pixels of the image as the browser decoded it
+#### Scenario: A small image opens sharp at 100%
+- **GIVEN** an image of 800 by 600 pixels in a window of 801 by 601 CSS pixels at a device pixel ratio of 1
+- **WHEN** Nova presses `Expand`, and the image opens at fit, which is 100%
+- **THEN** on every frame from the press on, each device pixel over the image has the colour of one image pixel as the browser decoded it, with no colour blended from two pixels
+
+#### Scenario: A zoom to 100% from far below it
+- **GIVEN** an image of 4,800 by 3,600 pixels shows at fit, 25%, and has not been shown at 100% or above
+- **WHEN** Nova presses `1`
+- **THEN** on every frame drawn at 100%, each device pixel over the image has the colour of the image pixel at that position, as the browser decoded it, and no frame shows larger pixels from a smaller copy of the image
 
 #### Scenario: A window of odd width
 - **GIVEN** the window is 801 by 601 CSS pixels and the device pixel ratio is 1.5
@@ -320,6 +330,22 @@ is not a whole number.
 - **GIVEN** the zoom is below 100%
 - **WHEN** Nova turns the wheel to zoom in past 100%
 - **THEN** every frame drawn at 100% or above shows sharp pixels, and every frame drawn below 100% shows the image smoothed
+
+### Requirement: Below 100% the image is smoothed at high quality
+
+Below 100%, the image SHALL be smoothed with high-quality resampling, so
+that fine detail shows as its average colour, with no aliasing or moiré.
+This holds on every frame drawn below 100%, including each frame of a
+wheel or pinch zoom.
+
+#### Scenario: At fit
+- **WHEN** the device pixel ratio is 1.5 and a large image shows at fit, below 100%
+- **THEN** some device pixels over the image have colours blended from neighbouring pixels of the image as the browser decoded it
+
+#### Scenario: Fine detail at fit shows no moiré
+- **GIVEN** an image of 4,800 by 3,600 pixels with a region of alternating black and white one-pixel stripes, in a window of 800 by 600 CSS pixels at a device pixel ratio of 1.5
+- **WHEN** the image shows at fit, 25%
+- **THEN** every device pixel over the striped region, away from its edges, is mid grey, within a tenth of the range from black to white
 
 ### Requirement: The window size sets fit
 

@@ -85,7 +85,17 @@
   Safari pinch module has its own unit tests in
   `web/src/safariPinch.test.ts`, with synthetic gesture events, and a
   browser check in Playwright's WebKit project (D22), which the journey's
-  config and `scripts/e2e.sh` gain. The token test
+  config and `scripts/e2e.sh` gain. The Chromium checks go in
+  `web/e2e/upload.spec.ts`, after its existing tests, in its serial run, so
+  they use the instance that run claimed, and sign in with `Sign in`. The
+  Safari check goes in its own file, `web/e2e/image-viewer.webkit.spec.ts`.
+  The `chromium` project ignores `*.webkit.spec.ts`; the `webkit` project
+  matches only that pattern and lists `dependencies: ["chromium"]`, so
+  Playwright runs the whole Chromium run first, whichever project is
+  asked for, and file order does not matter. The Safari check signs in
+  with `Sign in` and opens the large image that the Chromium run uploaded.
+  A 4,800 by 3,600 PNG, the huge image, at fit 25% in the journey's window,
+  is uploaded for the cold-zoom and fit-quality checks. The token test
   in `AssetPage.test.tsx`, which checks that a stylesheet uses only
   DESIGN.md tokens, is reused for the viewer's stylesheet.
 
@@ -128,14 +138,26 @@ it closes, so each expand opens at fit.
   frame on a later animation frame than `showModal()`, even with its tiles
   in memory. So the dialog also holds a placeholder `<canvas>`, above the
   renderer's container. Before `showModal()`, the viewer sizes it to the
-  window in device pixels and draws the asset page's `<img>` on it at fit,
-  centred, with smoothing on (`drawImage` of the decoded image: no
-  request). Fit is at most 100%, so this is what the first frame shows.
-  The renderer reports `ready` after the first frame drawn with every tile
-  in view loaded: the tiled image's `fully-loaded-change` with `true`, then
-  the next `update-viewport` event, which OpenSeadragon raises after it
-  draws. Only then does the viewer remove the placeholder. The image is in
-  view on every frame from the press to the first drawn frame.
+  window in device pixels and draws the asset page's `<img>` on it at fit
+  (`drawImage` of the decoded image: no request). It follows the same rule
+  as the renderer (D9): it places the image where the renderer will, at
+  the position `viewerGeometry` gives for fit, centred, in device pixels,
+  fractions included; when fit is below 100% it draws with smoothing on
+  and `imageSmoothingQuality` `"high"`, and when fit is exactly 100% it
+  draws with smoothing off, so each device pixel shows one decoded pixel
+  and the hand-over to the renderer does not change a pixel. Fit is at
+  most 100%, so this is what the first frame shows.
+  The renderer reports `ready` from its `update-viewport` handler, which
+  runs straight after each draw, the first time all of these hold at that
+  moment: the frame was drawn and not held (decision 2, "Full resolution
+  from 100% up"), no resize is pending (decision 5), and the tiled image's
+  `getFullyLoaded()` returns true. Because the handler corrects the view
+  and then calls `world.update(true)` before the draw, `getFullyLoaded()`
+  then describes the view that was just drawn, not an earlier one that a
+  resize or correction replaced. No earlier event arms the check. Only
+  then does the viewer remove the placeholder. The image is in view on
+  every frame from the press to the first drawn frame, also when the
+  window is resized while the viewer opens.
 
 - **Escape.** The dialog's `cancel` event fires on Escape. The handler
   calls `preventDefault()` and collapses through the same path as the
@@ -147,8 +169,10 @@ it closes, so each expand opens at fit.
   collapse, the component focuses the `Expand` button by ref, also when
   Nova expanded by clicking the image (D14).
 - **Tab.** A modal dialog makes the page inert, but Tab from its last
-  control can still leave for the browser's own controls. The dialog's
-  `keydown` handler therefore owns every Tab while expanded: it calls
+  control can still leave for the browser's own controls. The viewer's
+  `keydown` handler therefore owns every Tab while expanded. It listens on
+  `document`, in the capture phase, only while expanded, so it sees every
+  key even when a click has left focus on the document's body. It calls
   `preventDefault()` and moves focus itself between the two buttons,
   `Collapse` then `Fit`. From any other focused element, Tab moves to
   `Collapse` and Shift+Tab to `Fit`. The zoom readout is text, not a tab
@@ -157,10 +181,16 @@ it closes, so each expand opens at fit.
   makes OpenSeadragon call `focus()` on its canvas element, which a
   `tabIndex` of -1 still allows. The renderer passes `tabIndex: ""`, which
   makes OpenSeadragon set no `tabindex` at all, so the element cannot be
-  focused, by Tab or by script. As a guard, a `focusin` handler on the
+  focused, by Tab or by script. OpenSeadragon's types declare `tabIndex`
+  as a number only, so the renderer passes it through one typed adapter,
+  `unfocusableCanvas()`, which returns `{ tabIndex: "" }` cast once to
+  `Pick<OpenSeadragon.Options, "tabIndex">`, with a comment saying why. No
+  other line casts it. A `mousedown` handler on the renderer's container
+  calls `preventDefault()`, so a click does not move focus off the focused
+  button. As a guard, a `focusin` handler on the
   dialog moves focus to `Collapse` if it ever lands anywhere but the two
-  buttons. The keys still work, because the dialog's `keydown` handler
-  sees every key in the dialog.
+  buttons. The keys still work, because the viewer's `keydown` handler
+  listens on `document` while expanded.
 - **Back.** Expanding pushes no history entry, so Back leaves the asset page
   as it would when collapsed.
 - **Unmounting.** Back, moving to another Asset and the end of the session
@@ -191,7 +221,10 @@ own canvas drawing, can replace it later without a spec change (D18).
 - **No fetch (D16).** The tile source is a custom `OpenSeadragon.TileSource`
   with the image's natural width and height and a tile size of 1,024. It
   overrides `downloadTileStart(context)`: it draws the tile's region of the
-  asset page's `<img>` onto a new canvas, scaled to the tile's level, and
+  asset page's `<img>` onto a new canvas, scaled to the tile's level, with
+  `imageSmoothingQuality` `"high"` for every level below full resolution
+  (these are OpenSeadragon's pre-shrunk image levels, each half the size of
+  the one above), and
   calls `context.finish(canvas.getContext("2d"), null, "context2d")`. It
   overrides `downloadTileAbort` to do nothing. `getTileUrl` returns a
   string that is never fetched, used only as the cache key. OpenSeadragon
@@ -216,6 +249,13 @@ own canvas drawing, can replace it later without a spec change (D18).
     `smoothTileEdgesMinZoom: Infinity`, so tiles are always drawn straight
     onto the viewer's canvas.
 
+  The subclass also sets its 2D context's `imageSmoothingQuality` to
+  `"high"`, so a frame below 100% is resampled at the best quality the
+  browser offers. OpenSeadragon draws the level whose render ratio is
+  between 0.5 and 1 on top (its `minPixelRatio` of 0.5), so no tile is
+  shrunk more than twofold at draw time, and fine detail at fit shows as
+  its average, with no moiré (D9).
+
   Both settings rely on OpenSeadragon's internals, not its documented
   options; the browser pixel checks (task 4.3) sample across a tile edge to
   catch a break. WebGL is left out: when WebGL fails, OpenSeadragon falls
@@ -226,29 +266,64 @@ own canvas drawing, can replace it later without a spec change (D18).
   its `animation` event comes after the draw. So everything that must hold
   for the frame being drawn runs in one `viewport-change` handler: the pan
   clamp, the zoom limits and the smoothing switch below. In that handler
-  the renderer reads the current (animating) zoom and centre, clamps them,
-  and if they moved, sets them with `immediately: true`, which also stops
-  the spring at the clamped value. OpenSeadragon places the tiles for a
+  the renderer reads the current (animating) zoom and centre and clamps
+  them. It corrects the two differently, so that a correction never cuts
+  a wheel or pinch zoom short:
+  - *The centre.* If the clamped centre differs, the handler sets only the
+    centre, with `viewport.panTo(centre, true)`. That resets the two
+    centre springs and leaves the zoom spring, its target and the zoom
+    point alone, so the animation goes on to the zoom the wheel asked for.
+    On the next step OpenSeadragon moves the centre again to keep the zoom
+    point still, and the handler clamps it again, before that frame is
+    drawn.
+  - *The zoom.* The handler calls `zoomTo` only when the frame's zoom is
+    outside fit…800%. It then sets the limit with `immediately: true`.
+    That replaces the spring's target, which is correct here: the target
+    lay beyond a limit the zoom cannot pass. `zoomTo` with the frame's own
+    zoom is never called, because it would reset the spring's target to
+    that step and drop the zoom point.
+
+  OpenSeadragon places the tiles for a
   frame in `world.update()`, which runs before `viewport-change`. So when
   the handler moved the view, it then calls `viewer.world.update(true)`,
   which places the tiles again for the corrected view before the draw.
   The readout follows the same handler.
+- **Full resolution from 100% up (D9).** Below a render ratio of 0.5,
+  OpenSeadragon does not load full-resolution tiles. A 4,800 by 3,600
+  image at fit in an 800 by 600 window at ratio 1.5 is at 25%, so pressing
+  `1` reaches 100% with only lower levels loaded, and drawing them
+  enlarged with smoothing off would show large blocks from a smaller copy.
+  So the drawer subclass overrides `draw(tiledImages)`: when the frame's
+  zoom is 1 or more and any tile in the tiled image's `getTilesToDraw()`
+  comes from a level below the top one, it does not draw, and the canvas
+  keeps the previous frame. Drawing the 100% view needs the top level, so
+  OpenSeadragon has already queued those tiles; they are cut from the
+  decoded image in memory, and when they load it draws again, now with
+  full-resolution tiles only. The subclass records whether it drew, and
+  the renderer reports only frames that were drawn ("What was drawn"
+  below). Holding a frame means a short pause, a few animation frames,
+  never a wrong pixel. This relies on OpenSeadragon's internals (issue
+  #561); the journey's cold-zoom pixel check catches a break.
 - **What was drawn.** After each draw, OpenSeadragon raises
-  `update-viewport`. The renderer then reports the drawn frame to its
+  `update-viewport`. When the drawer held the frame, the renderer reports
+  nothing. Otherwise it reports the drawn frame to its
   caller: the zoom `z`, the centre, and whether smoothing was on. The
   viewer shows `z` in the readout and also writes the frame to the
   dialog's `data-zoom`, `data-centre` and `data-smoothing` attributes, so
-  the browser journey can check every drawn frame, not only the last.
+  the browser journey can check every drawn frame, not only the last. The
+  journey reads the renderer's canvas pixels in the same moment, so it
+  checks what was drawn, not only what was reported.
 - **Sharp pixels (D9, D15, D18).** In the `viewport-change` handler, before
   each frame is drawn, the renderer calls
   `viewer.drawer.setImageSmoothingEnabled(z < 1)` for that frame's zoom
-  `z`: smoothing off from
-  100% up, on below it. With smoothing off, the canvas draws each device
+  `z`: smoothing off at and above 100%, on, at high quality, below it.
+  With smoothing off, the canvas draws each device
   pixel in the colour of the image pixel under its centre, at any scale,
   141% included, so no colour is blended. At exactly 100% smoothing is off
-  too: OpenSeadragon may place the image off whole device pixels, and only
-  then does each device pixel still show exactly one image pixel, as the
-  spec requires.
+  too (D9): OpenSeadragon may place the image off whole device pixels, and
+  only with smoothing off does each device pixel still show exactly one
+  image pixel, as the spec requires. The opening placeholder follows the
+  same rule (decision 1).
 - **Device pixels (D10).** OpenSeadragon keeps the ratio it draws with in
   `OpenSeadragon.pixelDensityRatio`. It sets that value once, when the
   module loads, clamped to at least 1, and refreshes it only on its own
@@ -361,9 +436,12 @@ the renderer for each change.
   Unit tests dispatch synthetic gesture events in jsdom. The browser
   journey adds Playwright's WebKit browser (D22) and runs the Safari pinch
   check there, against the real renderer and page: it sends the gesture
-  events through the page at a point over the image and checks the zoom,
-  the anchored point and that the page's own zoom (`visualViewport.scale`)
-  stays 1. WebKit on Linux may not deliver real `gesture*` events from a
+  events through the page at a point over the image and checks that each
+  event was cancelled (`dispatchEvent` returns false), the zoom, the
+  anchored point and that the page's own zoom (`visualViewport.scale`)
+  stays 1. A synthetic event that is not cancelled would leave
+  `visualViewport.scale` at 1 anyway, so the cancellation is the check
+  that the handler stops the page zooming. WebKit on Linux may not deliver real `gesture*` events from a
   trackpad, and Playwright has no way to send a real trackpad pinch, so
   these events are synthetic. The check's evidence says so, and #563 stays
   open for a check on real Safari.
@@ -377,7 +455,8 @@ the renderer for each change.
   pan limits (decision 2). The expanded image is OpenSeadragon's canvas,
   not an `<img>`, so a mouse drag cannot start the browser's own image
   drag.
-- **Keys.** A `keydown` handler on the dialog: `+` and `=` zoom by √2 and
+- **Keys.** The viewer's `keydown` handler, on `document` while expanded
+  (decision 1): `+` and `=` zoom by √2 and
   `-` by 1/√2 around the window's centre; `0` fits; `1` sets zoom 1 around
   the centre; the arrow keys pan by one eighth of the window's width or
   height. Keys with Ctrl, Alt or Meta held are left to the browser, so
@@ -518,14 +597,22 @@ there.
 
   - **The update order:** `world.update()`, then `viewport-change`, then
     the draw, then `update-viewport` (decisions 2 and 5). The renderer
-    clamps the view in `viewport-change` and places the tiles again with
-    `world.update(true)`. The journey's frame-by-frame checks of a wheel
-    zoom out from an edge, a wheel step across 100% and a resize at 400%
-    fail if the order changes (tasks 4.2 and 4.3).
+    clamps the view in `viewport-change`, by the centre alone unless the
+    zoom is past a limit, and places the tiles again with
+    `world.update(true)`. The journey's frame-by-frame pixel checks of a
+    wheel zoom out from an edge (which must also reach its full zoom), a
+    wheel step across 100% and a resize at 400% fail if the order changes
+    (tasks 4.2 and 4.3).
+  - **Holding a frame below full resolution:** the drawer subclass's
+    `draw` reads `getTilesToDraw()` and each tile's level (decision 2).
+    The journey's cold zoom from 25% to 100% checks the pixels of every
+    drawn frame (task 4.3).
   - **An empty `tabIndex`** leaves the canvas element without a
     `tabindex`, so OpenSeadragon's `focus()` on click does nothing
-    (decision 1). The journey clicks the image and then checks Tab and
-    Shift+Tab (task 4.1).
+    (decision 1). It goes through the typed adapter `unfocusableCanvas()`,
+    because the types allow only a number. The journey clicks the image,
+    checks that focus is still on `Collapse` or `Fit`, and then checks Tab
+    and Shift+Tab (task 4.1).
 
   `openseadragon` is pinned to an exact version in `web/package.json`, so
   an upgrade is a deliberate change that runs these tests. If a workaround
