@@ -41,9 +41,10 @@ cargo build -p sidereal-server --manifest-path server/Cargo.toml
 (
   cd web
   pnpm install --frozen-lockfile --reporter=append-only
-  # Playwright owns its own browser. The download is skipped when the
+  # Playwright owns its own browsers: Chromium for the journey, WebKit for
+  # the image viewer's Safari pinch check. The download is skipped when the
   # browser this version wants is already in the cache.
-  pnpm exec playwright install chromium
+  pnpm exec playwright install chromium webkit
 )
 
 run_dir=
