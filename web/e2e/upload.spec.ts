@@ -1061,10 +1061,14 @@ test.describe("The image viewer's pixels, in a window of 800 by 600 at a ratio o
     // canvas memory: each tile's canvas, which is not in the page, gets no
     // 2D context. A pan to the image's right edge needs tiles not yet cut.
     await page.evaluate(() => {
-      const original = HTMLCanvasElement.prototype.getContext;
-      HTMLCanvasElement.prototype.getContext = function (
+      const prototype = HTMLCanvasElement.prototype;
+      const original = Reflect.get(prototype, "getContext") as (
         this: HTMLCanvasElement,
-        ...args: Parameters<typeof original>
+        ...args: unknown[]
+      ) => RenderingContext | null;
+      prototype.getContext = function (
+        this: HTMLCanvasElement,
+        ...args: unknown[]
       ) {
         if (
           document.documentElement.dataset.failTiles === "yes" &&
@@ -1075,7 +1079,7 @@ test.describe("The image viewer's pixels, in a window of 800 by 600 at a ratio o
           return null;
         }
         return original.apply(this, args);
-      } as typeof original;
+      } as typeof prototype.getContext;
       document.documentElement.dataset.failTiles = "yes";
     });
     for (let press = 0; press < 20; press += 1) {
