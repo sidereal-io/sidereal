@@ -18,8 +18,15 @@
   (`web/src/AssetPage.test.tsx`). jsdom has no layout, no
   `HTMLDialogElement.showModal()`, no `inert` and no canvas. The browser
   journey (`web/e2e/upload.spec.ts`, run by `mise run e2e`) drives Chromium
-  through Playwright against a real server. It already builds a TIFF in the
-  test, so it needs no committed fixture.
+  through Playwright against a real server, with the database fixture up
+  (`mise run db-up`). It builds its images in the test, so it needs no
+  committed fixture. Its TIFF is 120 by 80 pixels, too small to pan, so
+  the journey adds a larger image.
+- **The image routes send `Cache-Control: no-store`**
+  (`server/crates/server/src/assets.rs`), a deliberate privacy rule of the
+  `asset-library` spec. A second `<img>` with the same address may fetch
+  the image again, and that request can fail. So the image is never
+  fetched twice (D16).
 - **Look.** DESIGN.md puts the asset viewer in the gallery family: images
   edge to edge, controls float over them. Floating control bars use
   `radius-8`. It has no image viewer section yet. The user chose HTML
@@ -60,9 +67,15 @@
   `naturalHeight`, and stub `showModal()` and `close()`, which jsdom lacks.
 - **Existing seams reused:** the browser journey in `web/e2e/upload.spec.ts`
   (or a sibling file in `web/e2e/` on the same stack) for what jsdom cannot
-  show: the viewer covers the top bar, Tab stays in it, Escape collapses,
-  and a screenshot at a device pixel ratio of 2 proves 100% and sharp
-  pixels. The token test in `AssetPage.test.tsx`, which checks that a
+  show: the viewer covers the top bar, Tab and Shift+Tab stay in it, Escape
+  collapses, Back leaves the page, and no second image request is sent. It
+  uploads a generated PNG of about 1,600 by 1,200 pixels with a busy
+  pattern, larger than its window on both axes. At a device pixel ratio of
+  1.5 it compares screenshots taken at device scale with the decoded image
+  at 100%, 400% and 141% (D15). The decoded image is the viewer's own
+  `<img>` drawn onto a canvas in the page, so the test makes no request of
+  its own and compares with what the browser decoded, JPEG preview
+  included. The token test in `AssetPage.test.tsx`, which checks that a
   stylesheet uses only DESIGN.md tokens, is reused for the viewer's
   stylesheet.
 
@@ -78,15 +91,24 @@
 
 ## Decisions
 
-### 1. The expanded viewer is a modal `<dialog>`
+### 1. The asset page's image lives in a `<dialog>` that expands
 
-The image viewer renders a `<dialog>` inside `Picture` and opens it with
-`showModal()`. A modal dialog goes in the browser's top layer, above
-everything, including `App`'s top bar. The rest of the document becomes
-inert: it cannot be clicked or focused, so Tab stays in the viewer. The
-dialog is styled to fill the window (`position: fixed`, full width and
-height, no margin, no border), so the top bar, name and facts are hidden
-behind it (D3).
+`Picture` always renders a `<dialog>` holding the asset page's one `<img>`.
+While the dialog is closed, the stylesheet overrides the browser's
+`dialog:not([open]) { display: none }`: the closed dialog shows in the page
+as the image frame, with no margin, border, padding or background of its
+own. Expanding calls `showModal()`; collapsing calls `close()`. The `<img>`
+keeps its place in the React tree in both states, so React never remounts
+it, and only its class and inline style change. The viewer therefore shows
+the image the page already loaded, and sends no second request (D16).
+
+An open modal dialog goes in the browser's top layer, above everything,
+including `App`'s top bar. The rest of the document becomes inert: it
+cannot be clicked or focused. Open, the dialog is styled to fill the window
+(`position: fixed`, full width and height, no margin, no border), so the
+top bar, name and facts are hidden behind it (D3). `Collapse`, `Fit` and the
+zoom readout render inside the dialog only while it is open; `Expand` sits
+outside it.
 
 - **Escape.** The dialog's `cancel` event fires on Escape. The handler
   calls `preventDefault()` and collapses through the same path as the
@@ -97,12 +119,20 @@ behind it (D3).
 - **Focus.** On open, focus goes to `Collapse`, the first control. On
   collapse, the component focuses the `Expand` button by ref, also when
   Nova expanded by clicking the image (D14).
+- **Tab.** A modal dialog makes the page inert, but Tab from its last
+  control can still leave for the browser's own controls. The dialog's
+  `keydown` handler therefore wraps focus: Tab on `Fit` moves to `Collapse`,
+  and Shift+Tab on `Collapse` moves to `Fit`. Each calls `preventDefault()`.
+- **Back.** Expanding pushes no history entry, so Back leaves the asset page
+  as it would when collapsed.
 - **Unmounting.** Back, moving to another Asset and the end of the session
   all unmount `AssetPage`, which removes the open dialog. Nothing needs
   closing by hand.
 
 Alternatives:
 
+- *A second `<img>` in a separate dialog.* It would rely on the browser's
+  cache, which `Cache-Control: no-store` rules out (D16).
 - *A `position: fixed` layer plus `inert` on the rest.* The asset page does
   not own the top bar or `#root`, so it would need a context from `App` to
   mark them inert, and its own Escape and focus handling. The dialog gives
@@ -113,20 +143,26 @@ Alternatives:
 
 ### 2. The image is an `<img>` sized in CSS pixels, not a canvas
 
-Inside the dialog, the viewer shows the same `imageUrl` in an `<img>` with
-`position: absolute`, and sets its `width`, `height`, `left` and `top` inline
-from the view state. The browser already has the image cached from the
-asset page, so it shows at once.
+While expanded, the asset page's `<img>` (decision 1) gets
+`position: absolute`, and its `width`, `height`, `left` and `top` are set
+inline from the view state. While collapsed, it has no inline size or
+position, and the asset page's stylesheet sizes it as today.
 
 - **Scale.** At a zoom `z` (1 means 100%), the image's CSS width is
   `naturalWidth × z ÷ devicePixelRatio` (D10). Its height follows the same
   rule.
 - **Snapping.** `left` and `top` are rounded to whole device pixels
   (multiples of `1 ÷ devicePixelRatio` CSS pixels). Then at 100% each image
-  pixel lands on exactly one device pixel, with no resampling.
-- **Sharp pixels.** Above 100% the image gets `image-rendering: pixelated`.
-  At or below 100% it gets `image-rendering: auto`, so the browser smooths
-  it (D9). A class on the image switches between the two.
+  pixel lands on exactly one device pixel, with no resampling. Rounding can
+  move a point by less than one device pixel, so the spec's "centred" and
+  "stays under the pointer" hold to within one device pixel; an image of
+  100 pixels in a window of 101 sits 0 or 1 device pixel from the left.
+- **Sharp pixels.** Above 100% the image gets `image-rendering: pixelated`,
+  which draws each device pixel in the colour of the nearest image pixel.
+  At a zoom between whole multiples, such as 141%, image pixels then cover
+  blocks of uneven size, which the user accepted (D15); zoom steps are not
+  snapped. At or below 100% it gets `image-rendering: auto`, so the browser
+  smooths it (D9). A class on the image switches between the two.
 - **No `transform: scale()` and no `will-change`.** A scaled, promoted layer
   is rasterized once and then stretched, which blurs at high zoom and can
   exceed GPU texture limits at 800%. Sizing the element lets the browser
@@ -224,8 +260,9 @@ the zoom text in the mono face, floating over an image, and the `Expand`
 button on the asset page. The user picks one. The picked draft is drawn on
 the Penpot page `Options: image-viewer` with the `visual-options` skill,
 after the tokens are copied in. Then DESIGN.md gains an `### Image viewer`
-section under `## Components`, and the Layout section's "asset viewer"
-becomes "image viewer" (D12). Only then is the component styled. The task
+section under `## Components`, its `### Asset page` section gains the
+`Expand` button (D17), and the Layout section's "asset viewer" becomes
+"image viewer" (D12). Only then is the component styled. The task
 that does this stops for the user's choice.
 
 **Tokens this change adds:** none planned. Existing tokens cover the likely
@@ -247,10 +284,19 @@ already recorded there.
 ## Risks / Trade-offs
 
 - [jsdom has no `showModal()`, `inert` or layout, so unit tests cannot prove
-  that the viewer covers the top bar or traps Tab] → The tests stub
-  `showModal()` and `close()` to set `open`, and assert the rest. The e2e
-  journey proves covering (`document.elementFromPoint` at the top bar's
-  position lands in the viewer), Tab containment and Escape in Chromium.
+  that the viewer covers the top bar or keeps Tab inside] → The tests stub
+  `showModal()` and `close()` to set `open`, and assert the rest, including
+  the Tab wrapping handler. The e2e journey proves covering
+  (`document.elementFromPoint` at the top bar's position lands in the
+  viewer), Tab and Shift+Tab containment and Escape in Chromium.
+- [jsdom's default stylesheet, or a screen reader, may treat a closed
+  `<dialog>` as hidden, so Testing Library's role queries and assistive
+  technology might not find the collapsed image] → The first unit test of
+  task 3.1 finds the collapsed image by its role and name. The e2e journey
+  finds it by role in Chromium. If either fails, the build adjusts the closed dialog's
+  markup or style so the image is exposed, keeps the one `<img>` node, and
+  notes the choice in the Deviations Ledger. The spec's rule that the image is fetched once does
+  not change.
 - [A very large preview at 800% makes a very large `<img>` element, which
   may paint slowly] → The element is sized, not transformed, so only tiles
   in view are painted. The build tries a large image by hand, such as
@@ -258,12 +304,16 @@ already recorded there.
   renderer stays possible later without a spec change.
 - [Rounding to device pixels at a fractional ratio, such as 1.5, could still
   resample at 100%] → Positions snap to multiples of `1 ÷ ratio`, and the
-  width is exactly `naturalWidth ÷ ratio` at 100%. The e2e journey checks
-  100% and 400% at ratio 2. Fractional ratios are checked by hand.
-- [The preview is a JPEG, so its pixels are not a clean test pattern] → The
-  e2e sharpness check does not compare to a pattern. At 400% and ratio 2,
-  each image pixel covers 4 by 4 device pixels, so it checks that sampled
-  4-by-4 blocks of a screenshot, aligned to the image, are each one colour.
+  width is exactly `naturalWidth ÷ ratio` at 100%. The e2e journey runs at
+  ratio 1.5 and compares every device pixel in a sampled region with the
+  decoded image at 100%, 400% and 141%.
+- [The preview is a JPEG, so its pixels differ from the uploaded pattern]
+  → The e2e check compares with the decoded image, read from the viewer's
+  own `<img>` on a canvas, not with the uploaded pattern. A flat region
+  would pass any check, so the pattern is busy: neighbouring pixels differ
+  clearly, and a blended pixel would match neither neighbour. The check
+  allows a small colour tolerance for the screenshot's encoding, smaller
+  than the difference between neighbours.
 - [Chromium may close a modal dialog on a repeated Escape without a
   cancelable `cancel`] → The `close` handler runs the same collapse path, so
   state and focus stay right.

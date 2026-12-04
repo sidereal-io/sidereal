@@ -52,6 +52,18 @@ fit, centred in the window.
 - **WHEN** Nova expands an image of 800 by 600 pixels in a window of 1,440 by 900 CSS pixels with a device pixel ratio of 1
 - **THEN** the zoom is 100%, the image is 800 by 600 CSS pixels, and it is centred in the window
 
+### Requirement: Expanding does not fetch the image again
+
+The image viewer SHALL show the image that the asset page has already
+loaded. Expanding, zooming, panning and collapsing SHALL NOT send another
+request for the image. The image routes' `Cache-Control: no-store` stays
+as the asset-library spec sets it.
+
+#### Scenario: The server refuses the image after the page loaded it
+- **GIVEN** the asset page of `nebula.png` has loaded its image, and every later request for that image would fail
+- **WHEN** Nova expands the image, zooms to 400% and collapses it
+- **THEN** the image showed throughout, and the browser sent no request for the image after the first
+
 ### Requirement: Collapsing returns to the asset page
 
 While the image is expanded, pressing `Collapse` or the Escape key SHALL
@@ -98,6 +110,11 @@ size in CSS pixels at a zoom `z` SHALL be its size in image pixels times
 `z`, divided by the window's device pixel ratio. When the device pixel
 ratio changes while the image is expanded, the zoom percentage SHALL keep
 this meaning.
+
+The image's left and top edges SHALL sit on whole device pixels. So
+wherever this spec says that the image is centred, or that an image point
+stays under the pointer or at the window's centre, it holds to within one
+device pixel.
 
 #### Scenario: A high-density display
 - **WHEN** Nova expands an image 4,000 pixels wide in a window whose device pixel ratio is 2, and presses `1`
@@ -162,9 +179,9 @@ pinch on a touch screen SHALL zoom the same way around the point between
 the fingers. The wheel SHALL NOT scroll the page while expanded.
 
 #### Scenario: Nova zooms into a star
-- **GIVEN** the image is expanded at fit, and the pointer is over a star away from the image's centre
+- **GIVEN** the zoom is 200%, the image is larger than the window on both axes, and the pointer is over a star away from the window's centre
 - **WHEN** Nova turns the wheel to zoom in
-- **THEN** the zoom percentage rises, and the same star is still under the pointer
+- **THEN** the zoom percentage rises, and the same star is still under the pointer, to within one device pixel
 
 #### Scenario: Nova zooms out with the wheel
 - **GIVEN** the zoom is 400%
@@ -240,13 +257,30 @@ centred. The percentage SHALL change as the zoom changes.
 
 ### Requirement: Pixels show as sharp squares above 100%
 
-Above a zoom of 100%, each image pixel SHALL show as a sharp square, with no
-smoothing between pixels. At or below 100%, the browser SHALL smooth the
-image.
+At 100%, each device pixel over the image SHALL show the colour of exactly
+one image pixel, with no resampling. Above 100%, each image pixel SHALL
+show as a block of whole device pixels in its own colour, with no smoothing
+or blending between pixels. At a zoom that is a whole multiple `n` of 100%,
+each block SHALL be `n` by `n` device pixels. At a zoom between whole
+multiples, such as about 141% after one `+` from 100%, blocks MAY differ in
+size by one device pixel, as in PixInsight and Photoshop; the zoom SHALL NOT
+snap to a whole multiple. Below 100%, the browser SHALL smooth the image.
+
+In these scenarios, the decoded image is the image's pixels as the browser
+decoded them, and the device pixel ratio is 1.5.
+
+#### Scenario: At 100%
+- **WHEN** the zoom is 100%
+- **THEN** each device pixel over the image has the colour of the decoded image's pixel at that position
 
 #### Scenario: Zoomed past 100%
 - **WHEN** the zoom is 400%
-- **THEN** the image is drawn with sharp pixels, so each image pixel is a square of 4 by 4 physical screen pixels
+- **THEN** each image pixel shows as a block of 4 by 4 device pixels, each in that pixel's colour in the decoded image
+
+#### Scenario: Between whole multiples
+- **GIVEN** the zoom is 100%
+- **WHEN** Nova presses `+` once, so the zoom shows `141%`
+- **THEN** each device pixel over the image has the colour of the decoded image's pixel under it or of a pixel next to that one, and no colour blended from two pixels
 
 #### Scenario: At fit
 - **WHEN** a large image shows at fit, below 100%
@@ -268,7 +302,8 @@ and the pan limits SHALL apply again.
 
 `Expand`, `Collapse` and `Fit` SHALL be buttons that a keyboard can reach
 and press. On expand, keyboard focus SHALL move into the image viewer, and
-while expanded the Tab key SHALL reach only the image viewer's controls. The
+while expanded Tab and Shift+Tab SHALL reach only the image viewer's
+controls, never the rest of the page or the browser's own controls. The
 keys in "Keys zoom, fit and show 100%" SHALL work while focus is anywhere in
 the image viewer.
 
@@ -277,8 +312,8 @@ the image viewer.
 - **THEN** the image expanded, zoomed in, panned, and collapsed, and focus is on `Expand`
 
 #### Scenario: Tab stays in the image viewer
-- **WHEN** Nova presses Tab repeatedly while the image is expanded
-- **THEN** focus moves only between `Collapse` and `Fit`
+- **WHEN** Nova presses Tab, or Shift+Tab, three times while the image is expanded
+- **THEN** after each press, focus is on `Collapse` or `Fit`
 
 ### Requirement: The image viewer follows DESIGN.md
 

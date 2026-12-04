@@ -23,6 +23,9 @@ https://github.com/sidereal-io/sidereal/issues/528
 | D12 | What is the screen called, given the glossary's `viewer` role? | "Image viewer" everywhere in specs and code, with no glossary entry; screen names live in DESIGN.md. | User |
 | D13 | What happens when the image cannot display? | The asset page keeps its current message and offers no Expand control; clicking the message does nothing. | Assumption |
 | D14 | Can Nova reach every action without a pointer? | Yes. Expand and the floating controls are keyboard-focusable buttons; keys work while expanded; after collapse, focus returns to the Expand control. | Assumption |
+| D15 | How are image pixels drawn at a zoom between whole multiples of 100%, such as about 141% after one `+` from 100%? | Sharp, with no smoothing, even though image pixels then cover blocks of uneven size (1 or 2 screen pixels at 141%), as in PixInsight and Photoshop. The wheel and `+` keep their smooth steps; zoom does not snap to whole multiples. The tests compare the screen with the decoded image at 100%, 400% and one in-between zoom, at a device pixel ratio of 1.5. | User |
+| D16 | How does the expanded viewer get its image, given that the image routes send `Cache-Control: no-store`? | The image is never fetched twice. The viewer shows the one `<img>` the asset page already loaded; the suggested means is to put that image inside a `<dialog>` that CSS shows in the page while closed, and call `showModal()` to expand. A browser test blocks the image route after the first load. `Cache-Control: no-store` stays: it is a deliberate privacy rule of the asset-library spec. | User |
+| D17 | Does this change also change the asset page's own rules and its DESIGN.md section? | Yes. An `asset-page` delta limits what the page shows to the collapsed state, and DESIGN.md's Asset page section gains the `Expand` button. | User |
 
 ## Changes from the story
 
@@ -30,9 +33,11 @@ https://github.com/sidereal-io/sidereal/issues/528
   asset page" becomes an expanded state of the asset page's own image, with no
   address and no server change (D2). The "way back" is Collapse or Escape.
 - **Cut: zoom-in and zoom-out buttons.** The story listed zoom buttons; only
-  Collapse, Fit and the zoom readout are buttons (D7). Wheel, pinch, keys and
+  Collapse and Fit are buttons, and the zoom readout beside them is text (D7). Wheel, pinch, keys and
   double-click cover the rest (D8).
-- **Added: device-pixel 1:1 and sharp pixels above 1:1** (D9, D10).
+- **Added: device-pixel 1:1 and sharp pixels above 1:1** (D9, D10, D15).
+- **Added: the asset page's own rules and DESIGN.md section change for the
+  `Expand` button** (D17).
 - **Added: HTML drafts, Penpot and a DESIGN.md section before the build** (D11).
 
 Confirmed by user: yes
