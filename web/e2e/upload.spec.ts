@@ -4,10 +4,14 @@ import { fileURLToPath } from "node:url";
 import { test, expect, type Page } from "@playwright/test";
 import {
   busy,
+  imagePointAt,
   installChecks,
   png,
   settled,
+  windowPointOf,
+  type LoggedFrame,
   type OpeningFrame,
+  type View,
 } from "./imageViewer.ts";
 
 // The first-image journey, on the stack that `mise run e2e` makes for this
@@ -254,6 +258,8 @@ async function openImage(
     await signIn(page, "Sign in");
   }
   await expect(page.getByRole("region", { name: "Library" })).toBeVisible();
+  // The earlier tests' images show once the Library has loaded.
+  await expect(page.getByRole("link", { name: "nebula.png" })).toBeVisible();
   if ((await page.getByRole("link", { name }).count()) === 0) {
     await upload(page, name, make());
   }
@@ -490,5 +496,211 @@ test.describe("The image viewer, in a window of 800 by 600 at a ratio of 1.5", (
     await expect(page.getByRole("heading", { name: large.name })).toBeVisible();
     await expect(page.locator("dialog.image-viewer[open]")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Expand" })).toBeVisible();
+  });
+});
+
+const wide = { name: "viewer-wide.png", width: 3200, height: 200 };
+
+// The image's left edge, in CSS pixels from the window's left edge.
+function leftEdge(view: View) {
+  return view.width / 2 - view.centre.x * (view.zoom / view.ratio);
+}
+
+async function press(page: Page, ...keys: string[]) {
+  for (const key of keys) await page.keyboard.press(key);
+  return settled(page);
+}
+
+// A mouse drag over the image by `dx`, `dy` CSS pixels, from the window's
+// centre.
+async function drag(page: Page, dx: number, dy: number) {
+  await page.mouse.move(400, 300);
+  await page.mouse.down();
+  await page.mouse.move(400 + dx, 300 + dy, { steps: 10 });
+  await page.mouse.up();
+  return settled(page);
+}
+
+test.describe("The image viewer, in a window of 800 by 600 at a ratio of 1", () => {
+  test.use({ viewport: { width: 800, height: 600 }, deviceScaleFactor: 1 });
+  test.beforeEach(async ({ page }) => {
+    await installChecks(page);
+  });
+
+  test("Nova pans, turns the wheel, pinches and double-clicks within the limits", async ({
+    page,
+    browser,
+  }) => {
+    test.setTimeout(240_000);
+    await openImage(page, large.name, () =>
+      png(large.width, large.height, busy),
+    );
+    await expand(page);
+
+    // A drag moves the image by the drag, to within one device pixel.
+    let view = await press(page, "1", "+", "+");
+    expect(view.zoom).toBeCloseTo(2, 9);
+    let moved = await drag(page, -100, 0);
+    expect(
+      Math.abs(leftEdge(moved) - leftEdge(view) + 100),
+    ).toBeLessThanOrEqual(1);
+
+    // Panning stops at the left edge, by the keys and by a drag.
+    view = await press(page, ...Array<string>(20).fill("ArrowLeft"));
+    expect(Math.abs(leftEdge(view))).toBeLessThanOrEqual(1);
+    moved = await drag(page, 100, 0);
+    expect(Math.abs(leftEdge(moved))).toBeLessThanOrEqual(1);
+    moved = await press(page, "ArrowLeft");
+    expect(Math.abs(leftEdge(moved))).toBeLessThanOrEqual(1);
+    // From 50 CSS pixels beyond the edge, a drag of 200 stops at the edge.
+    moved = await drag(page, -50, 0);
+    expect(Math.abs(leftEdge(moved) + 50)).toBeLessThanOrEqual(1);
+    moved = await drag(page, 200, 0);
+    expect(Math.abs(leftEdge(moved))).toBeLessThanOrEqual(1);
+
+    // A drag that the browser cancels stops panning.
+    await page.mouse.move(400, 300);
+    await page.mouse.down();
+    await page.mouse.move(370, 300, { steps: 3 });
+    const before = await settled(page);
+    await page.evaluate(() => {
+      document
+        .querySelector("dialog.image-viewer[open] .image-viewer-stage canvas")
+        ?.dispatchEvent(
+          new PointerEvent("pointercancel", {
+            pointerId: 1,
+            pointerType: "mouse",
+            isPrimary: true,
+            bubbles: true,
+          }),
+        );
+    });
+    await page.mouse.move(250, 300, { steps: 5 });
+    const after = await settled(page);
+    await page.mouse.up();
+    expect(after.centre).toEqual(before.centre);
+
+    // The wheel zooms in around the pointer.
+    view = await press(page, "0", "1", "+", "+");
+    const star = imagePointAt(view, 600, 400);
+    await page.mouse.move(600, 400);
+    await page.mouse.wheel(0, -100);
+    moved = await settled(page);
+    expect(moved.zoom).toBeGreaterThan(view.zoom);
+    const there = windowPointOf(moved, star.x, star.y);
+    expect(Math.abs(there.x - 600)).toBeLessThanOrEqual(1);
+    expect(Math.abs(there.y - 400)).toBeLessThanOrEqual(1);
+
+    // At 400% with the left edge at the window's edge, one detent out with
+    // the pointer at x = 600 keeps the edge there on every frame.
+    await press(page, "0", "1", "+", "+", "+", "+");
+    view = await press(page, ...Array<string>(40).fill("ArrowLeft"));
+    expect(view.zoom).toBeCloseTo(4, 9);
+    expect(Math.abs(leftEdge(view))).toBeLessThanOrEqual(1);
+    await page.evaluate(() => {
+      window.imageViewerChecks.startLog([
+        { rect: { x: 0, y: 0, width: 1, height: 600 }, mode: "covered" },
+      ]);
+    });
+    await page.mouse.move(600, 300);
+    await page.mouse.wheel(0, 100);
+    const out = await settled(page);
+    const frames: LoggedFrame[] = await page.evaluate(() =>
+      window.imageViewerChecks.stopLog(),
+    );
+    expect(frames.length).toBeGreaterThan(0);
+    for (const frame of frames) {
+      expect(Math.abs(leftEdge(frame))).toBeLessThanOrEqual(1);
+      expect(frame.checks[0].reason).toBe("");
+    }
+    expect(out.zoom).toBeLessThan(4);
+    expect(out.zoom).toBeGreaterThanOrEqual(0.5);
+    // The same detent with the pointer at the window's centre.
+    await press(page, "0", "1", "+", "+", "+", "+");
+    await page.mouse.move(400, 300);
+    await page.mouse.wheel(0, 100);
+    const reference = await settled(page);
+    expect(Math.abs(out.zoom - reference.zoom) * 100).toBeLessThanOrEqual(0.5);
+
+    // At 800% the wheel zooms in no further.
+    await press(page, "1", "+", "+", "+", "+", "+", "+");
+    await expect(readout(page)).toHaveText("800%");
+    await page.mouse.wheel(0, -100);
+    view = await settled(page);
+    expect(view.zoom).toBeCloseTo(8, 9);
+    await expect(readout(page)).toHaveText("800%");
+
+    // A double-click at fit shows 100% with the clicked point under the
+    // pointer.
+    view = await press(page, "0");
+    const clicked = imagePointAt(view, 500, 350);
+    await page.mouse.dblclick(500, 350);
+    await expect(readout(page)).toHaveText("100%");
+    moved = await settled(page);
+    const under = windowPointOf(moved, clicked.x, clicked.y);
+    expect(
+      Math.abs(under.x - 500),
+      JSON.stringify({ view, clicked, moved, under }),
+    ).toBeLessThanOrEqual(1);
+    expect(Math.abs(under.y - 350)).toBeLessThanOrEqual(1);
+    await page.keyboard.press("Escape");
+
+    // A two-finger pinch on a touch screen zooms around the point between
+    // the fingers.
+    const touch = await browser.newContext({
+      viewport: { width: 800, height: 600 },
+      deviceScaleFactor: 1,
+      hasTouch: true,
+    });
+    try {
+      const phone = await touch.newPage();
+      await installChecks(phone);
+      await openImage(phone, large.name, () => Buffer.alloc(0));
+      await expand(phone);
+      view = await press(phone, "1");
+      const between = imagePointAt(view, 400, 300);
+      const cdp = await touch.newCDPSession(phone);
+      const fingers = (spread: number) => [
+        { x: 400 - spread, y: 300, id: 0 },
+        { x: 400 + spread, y: 300, id: 1 },
+      ];
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: fingers(50),
+      });
+      for (let step = 1; step <= 10; step += 1) {
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchMove",
+          touchPoints: fingers(50 + step * 10),
+        });
+      }
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [],
+      });
+      const pinched = await settled(phone);
+      expect(pinched.zoom).toBeGreaterThan(1);
+      expect(pinched.zoom).toBeLessThanOrEqual(8);
+      const point = windowPointOf(pinched, between.x, between.y);
+      expect(Math.abs(point.x - 400)).toBeLessThanOrEqual(1);
+      expect(Math.abs(point.y - 300)).toBeLessThanOrEqual(1);
+    } finally {
+      await touch.close();
+    }
+
+    // A wide image whose height fits stays centred vertically.
+    await page.goto("/");
+    await openImage(
+      page,
+      wide.name,
+      () => png(wide.width, wide.height, busy),
+      true,
+    );
+    await expand(page);
+    view = await press(page, "1", "+", "+");
+    expect(view.zoom).toBeCloseTo(2, 9);
+    expect(view.centre.y).toBe(wide.height / 2);
+    moved = await drag(page, 0, -100);
+    expect(moved.centre.y).toBe(wide.height / 2);
   });
 });
