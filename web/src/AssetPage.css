@@ -46,8 +46,10 @@
   gap: var(--sr-spacing-32) var(--sr-spacing-24);
 }
 
-/* Grows over the column; wraps once it would be narrower than two columns. */
+/* Grows over the column; wraps once it would be narrower than two columns.
+   `Expand` floats over its top-right corner. */
 .asset-frame {
+  position: relative;
   flex: 1000 1 calc(2 * var(--sr-size-300));
   min-width: 0;
   margin: 0;
@@ -59,6 +61,18 @@
   width: 100%;
   height: auto;
   object-fit: contain;
+}
+
+/* A click on the loaded image expands it. */
+.asset-image-loaded {
+  cursor: zoom-in;
+}
+
+/* A floating bar, as in ImageViewer.css, `spacing-8` in from the image's
+   top-right corner. */
+.asset-expand {
+  top: var(--sr-spacing-8);
+  right: var(--sr-spacing-8);
 }
 
 .asset-broken {

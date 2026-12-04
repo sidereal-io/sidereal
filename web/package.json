@@ -22,6 +22,7 @@
   "dependencies": {
     "@fontsource-variable/atkinson-hyperlegible-mono": "^5.3.0",
     "@fontsource-variable/inter": "^5.3.0",
+    "openseadragon": "6.1.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
