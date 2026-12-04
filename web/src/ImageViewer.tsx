@@ -346,6 +346,13 @@ function ImageViewer({ image, open, onCollapse }: ImageViewerProps) {
     document.addEventListener("keydown", onKeyDown, true);
     dialog.addEventListener("focusin", onFocusIn);
 
+    // The renderer takes the wheel over the image. Over the controls, the
+    // wheel would scroll the page behind the dialog, so the viewer stops it.
+    function onWheel(event: WheelEvent) {
+      event.preventDefault();
+    }
+    dialog.addEventListener("wheel", onWheel, { passive: false });
+
     return () => {
       window.clearTimeout(openingTimer);
       window.clearTimeout(fullTimer);
@@ -354,6 +361,7 @@ function ImageViewer({ image, open, onCollapse }: ImageViewerProps) {
       ratioQuery?.removeEventListener("change", onRatioChange);
       document.removeEventListener("keydown", onKeyDown, true);
       dialog.removeEventListener("focusin", onFocusIn);
+      dialog.removeEventListener("wheel", onWheel);
       dialog.removeEventListener("cancel", onCancel);
       dialog.removeEventListener("close", onClose);
       window.removeEventListener("resize", onResize);

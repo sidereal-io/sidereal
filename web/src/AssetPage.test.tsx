@@ -878,6 +878,22 @@ describe("The image viewer", () => {
     });
   });
 
+  describe("The wheel", () => {
+    it("does not scroll the page over the viewer's controls", async () => {
+      await loadedImage();
+      fireEvent.click(expandButton());
+      const over = viewer().querySelector(".viewer-zoom");
+      if (!over) throw new Error("no zoom readout");
+      const wheel = new WheelEvent("wheel", {
+        deltaY: 100,
+        bubbles: true,
+        cancelable: true,
+      });
+      over.dispatchEvent(wheel);
+      expect(wheel.defaultPrevented).toBe(true);
+    });
+  });
+
   describe("Collapsing and focus", () => {
     const collapseButton = () =>
       within(viewer()).getByRole("button", { name: "Collapse" });
