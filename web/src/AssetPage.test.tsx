@@ -1002,6 +1002,320 @@ describe("The image viewer", () => {
     });
   });
 
+  describe("Keys, buttons and the zoom", () => {
+    const key = (name: string, init: KeyboardEventInit = {}) =>
+      fireEvent.keyDown(document.activeElement ?? document.body, {
+        key: name,
+        ...init,
+      });
+    const buttonNames = () =>
+      within(viewer())
+        .getAllByRole("button")
+        .map((button) => button.textContent);
+
+    async function expanded() {
+      await loadedImage();
+      fireEvent.click(expandButton());
+      return lastRenderer();
+    }
+
+    it("shows only Collapse and Fit, and the zoom in the mono face, while frames are complete", async () => {
+      const renderer = await expanded();
+      act(() => {
+        renderer.draw(true);
+      });
+      expect(buttonNames().sort()).toEqual(["Collapse", "Fit"]);
+      expect(readout()).toBe("35%");
+      expect(viewer().querySelector(".viewer-zoom")?.tagName).toBe("SPAN");
+    });
+
+    it("zooms by √2 with + and =, so two presses from 100% show 200%", async () => {
+      const renderer = await expanded();
+      key("1");
+      expect(readout()).toBe("100%");
+      key("+");
+      expect(renderer.calls.at(-1)).toEqual(["zoomBy", Math.SQRT2]);
+      expect(readout()).toBe("141%");
+      key("=");
+      expect(readout()).toBe("200%");
+    });
+
+    it("zooms out by √2 with -, and not below fit", async () => {
+      const renderer = await expanded();
+      key("1");
+      key("-");
+      expect(renderer.calls.at(-1)).toEqual(["zoomBy", Math.SQRT1_2]);
+      expect(readout()).toBe("71%");
+      key("0");
+      expect(readout()).toBe("35%");
+      key("-");
+      expect(readout()).toBe("35%");
+    });
+
+    it("stays at 800% on +", async () => {
+      const renderer = await expanded();
+      act(() => {
+        renderer.zoomTo(8);
+      });
+      key("+");
+      expect(readout()).toBe("800%");
+    });
+
+    it("fits with 0 and Fit, and shows 100% with 1, around the centre", async () => {
+      const renderer = await expanded();
+      key("1");
+      expect(renderer.calls.at(-1)).toEqual(["zoomTo", 1, undefined]);
+      key("0");
+      expect(renderer.calls.at(-1)).toEqual(["fit"]);
+      expect(readout()).toBe("35%");
+      act(() => {
+        renderer.zoomTo(3);
+      });
+      fireEvent.click(within(viewer()).getByRole("button", { name: "Fit" }));
+      expect(renderer.calls.at(-1)).toEqual(["fit"]);
+      expect(readout()).toBe("35%");
+    });
+
+    it.each([
+      ["ArrowLeft", -180, 0],
+      ["ArrowRight", 180, 0],
+      ["ArrowUp", 0, -112.5],
+      ["ArrowDown", 0, 112.5],
+    ])("pans by an eighth of the window with %s", async (name, x, y) => {
+      const renderer = await expanded();
+      expect(key(name)).toBe(false);
+      expect(renderer.calls.at(-1)).toEqual(["panBy", x, y]);
+    });
+
+    it.each(["ctrlKey", "altKey", "metaKey"])(
+      "leaves keys with %s held to the browser",
+      async (modifier) => {
+        const renderer = await expanded();
+        expect(key("+", { [modifier]: true })).toBe(true);
+        expect(key("0", { [modifier]: true })).toBe(true);
+        expect(renderer.calls).toEqual([]);
+      },
+    );
+
+    it("does nothing with the keys while collapsed", async () => {
+      const { image } = await loadedImage();
+      const box = image.getBoundingClientRect();
+      for (const name of ["+", "=", "-", "0", "1", "ArrowRight"]) {
+        expect(key(name)).toBe(true);
+      }
+      expect(renderers()).toEqual([]);
+      expect(image.getBoundingClientRect()).toEqual(box);
+      fireEvent.click(expandButton());
+      fireEvent.click(
+        within(viewer()).getByRole("button", { name: "Collapse" }),
+      );
+      const renderer = lastRenderer();
+      const calls = renderer.calls.length;
+      key("+");
+      key("1");
+      expect(renderer.calls).toHaveLength(calls);
+    });
+
+    it("shows 100% at a double-click's point at fit, and fits on a double-click at any other zoom", async () => {
+      const renderer = await expanded();
+      act(() => {
+        renderer.report({ type: "double-click", at: { x: 300, y: 200 } });
+      });
+      expect(renderer.calls.at(-1)).toEqual(["zoomTo", 1, { x: 300, y: 200 }]);
+      expect(readout()).toBe("100%");
+      act(() => {
+        renderer.zoomTo(2.5);
+        renderer.report({ type: "double-click", at: { x: 300, y: 200 } });
+      });
+      expect(renderer.calls.at(-1)).toEqual(["fit"]);
+      expect(readout()).toBe("35%");
+    });
+
+    it("writes each drawn frame on the dialog", async () => {
+      const renderer = await expanded();
+      act(() => {
+        renderer.report({
+          type: "frame",
+          zoom: 2,
+          centre: { x: 100, y: 50.5 },
+          smoothing: false,
+          complete: true,
+        });
+      });
+      expect(viewer().dataset).toMatchObject({
+        zoom: "2",
+        centre: "100,50.5",
+        smoothing: "false",
+        complete: "true",
+      });
+    });
+
+    it("zooms on Safari's pinch over the renderer's container while expanded, and not after", async () => {
+      const renderer = await expanded();
+      key("1");
+      const gesture = (type: string, fields: object = {}) =>
+        Object.assign(new Event(type, { cancelable: true }), fields);
+      const container = renderer.container;
+      act(() => {
+        container.dispatchEvent(gesture("gesturestart"));
+        container.dispatchEvent(
+          gesture("gesturechange", { scale: 1.5, clientX: 720, clientY: 450 }),
+        );
+      });
+      expect(renderer.calls.at(-1)).toEqual([
+        "zoomTo",
+        1.5,
+        { x: 720, y: 450 },
+      ]);
+      expect(readout()).toBe("150%");
+      fireEvent.click(
+        within(viewer()).getByRole("button", { name: "Collapse" }),
+      );
+      const calls = renderer.calls.length;
+      container.dispatchEvent(gesture("gesturestart"));
+      container.dispatchEvent(gesture("gesturechange", { scale: 2 }));
+      expect(renderer.calls).toHaveLength(calls);
+    });
+  });
+
+  describe("Loading full resolution", () => {
+    const error = "This image could not be shown at full resolution.";
+    const retryButton = () =>
+      within(viewer()).getByRole("button", { name: "Retry" });
+
+    // Expands with fake timers, which the viewer's 5-second timer uses.
+    async function expanded({ ready = true } = {}) {
+      await loadedImage();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      fireEvent.click(expandButton());
+      const renderer = lastRenderer();
+      if (ready) {
+        act(() => {
+          renderer.draw(true);
+          renderer.report({ type: "ready" });
+        });
+      }
+      return renderer;
+    }
+
+    it("shows the loading indicator while a frame at 100% is not complete, and hides it on a complete one", async () => {
+      const renderer = await expanded();
+      renderer.complete = false;
+      fireEvent.keyDown(document.body, { key: "1" });
+      expect(readout()).toBe("100% · loading…");
+      act(() => {
+        renderer.draw(true);
+      });
+      expect(readout()).toBe("100%");
+    });
+
+    it("shows no loading indicator below 100%, even before full coverage", async () => {
+      const renderer = await expanded();
+      act(() => {
+        renderer.draw(false);
+      });
+      expect(readout()).toBe("35%");
+    });
+
+    it("shows the error and Retry 5 seconds after 100% stays incomplete, not before, and the keys and Fit keep working", async () => {
+      const renderer = await expanded();
+      renderer.complete = false;
+      fireEvent.keyDown(document.body, { key: "1" });
+      act(() => {
+        vi.advanceTimersByTime(4999);
+      });
+      expect(screen.queryByText(error)).toBeNull();
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(within(viewer()).getByRole("alert").textContent).toContain(error);
+      expect(retryButton()).toBeTruthy();
+      expect(renderer.calls).not.toContainEqual(["destroy"]);
+      fireEvent.keyDown(document.body, { key: "+" });
+      expect(readout()).toBe("141% · loading…");
+      fireEvent.click(within(viewer()).getByRole("button", { name: "Fit" }));
+      expect(renderer.calls.at(-1)).toEqual(["fit"]);
+      expect(readout()).toBe("35%");
+    });
+
+    it("shows the error over the placeholder when ready does not come 5 seconds after Expand", async () => {
+      await expanded({ ready: false });
+      act(() => {
+        vi.advanceTimersByTime(4999);
+      });
+      expect(screen.queryByText(error)).toBeNull();
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+      screen.getByText(error);
+      expect(placeholder()).not.toBeNull();
+    });
+
+    it("tries again with Retry: the error goes, the renderer retries, and the timer starts again", async () => {
+      const renderer = await expanded();
+      renderer.complete = false;
+      fireEvent.keyDown(document.body, { key: "1" });
+      act(() => {
+        vi.advanceTimersByTime(5000);
+      });
+      fireEvent.click(retryButton());
+      expect(renderer.calls.at(-1)).toEqual(["retry"]);
+      expect(screen.queryByText(error)).toBeNull();
+      act(() => {
+        vi.advanceTimersByTime(5000);
+      });
+      screen.getByText(error);
+      fireEvent.click(retryButton());
+      act(() => {
+        renderer.draw(true);
+      });
+      expect(screen.queryByText(error)).toBeNull();
+      expect(readout()).toBe("100%");
+      act(() => {
+        vi.advanceTimersByTime(10000);
+      });
+      expect(screen.queryByText(error)).toBeNull();
+    });
+
+    it("shows no error when the zoom drops below 100% before 5 seconds", async () => {
+      const renderer = await expanded();
+      renderer.complete = false;
+      fireEvent.keyDown(document.body, { key: "1" });
+      act(() => {
+        vi.advanceTimersByTime(3000);
+      });
+      fireEvent.keyDown(document.body, { key: "0" });
+      act(() => {
+        vi.advanceTimersByTime(10000);
+      });
+      expect(screen.queryByText(error)).toBeNull();
+    });
+
+    it("keeps Tab on Collapse, Fit and Retry while Retry shows, wrapping", async () => {
+      const renderer = await expanded();
+      renderer.complete = false;
+      fireEvent.keyDown(document.body, { key: "1" });
+      act(() => {
+        vi.advanceTimersByTime(5000);
+      });
+      const collapse = within(viewer()).getByRole("button", {
+        name: "Collapse",
+      });
+      const fit = within(viewer()).getByRole("button", { name: "Fit" });
+      collapse.focus();
+      const order: (Element | null)[] = [];
+      for (let press = 0; press < 3; press += 1) {
+        fireEvent.keyDown(document.activeElement ?? document.body, {
+          key: "Tab",
+        });
+        order.push(document.activeElement);
+      }
+      expect(order).toEqual([fit, retryButton(), collapse]);
+      fireEvent.keyDown(collapse, { key: "Tab", shiftKey: true });
+      expect(document.activeElement).toBe(retryButton());
+    });
+  });
+
   it("keeps the page's one <img>, its src and its single request through expanding and collapsing", async () => {
     const { fetch, image } = await loadedImage();
     const src = image.getAttribute("src");

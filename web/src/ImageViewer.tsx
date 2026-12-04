@@ -10,6 +10,7 @@ import {
   type Renderer,
   type RendererEvent,
 } from "./imageViewerRenderer.ts";
+import { zoomOnSafariPinch } from "./safariPinch.ts";
 import { fitZoom, placement, zoomText, type Size } from "./viewerGeometry.ts";
 import "./ImageViewer.css";
 
@@ -51,6 +52,13 @@ function drawPlaceholder(canvas: HTMLCanvasElement, image: HTMLImageElement) {
   context.drawImage(image, at.x, at.y, at.width, at.height);
 }
 
+// How long full resolution may take to cover the view before the viewer
+// shows its error (brainstorm D24).
+const fullResolutionWait = 5000;
+
+// A zoom this close to fit counts as fit.
+const tolerance = 1e-9;
+
 export interface ImageViewerProps {
   // The asset page's own `<img>`, loaded and decoded.
   image: HTMLImageElement;
@@ -71,11 +79,18 @@ function ImageViewer({ image, open, onCollapse }: ImageViewerProps) {
   const fitRef = useRef<HTMLButtonElement>(null);
   const retryRef = useRef<HTMLButtonElement>(null);
   const rendererRef = useRef<Renderer | null>(null);
+  // `Retry`'s action, which restarts the viewer's timer.
+  const retryActionRef = useRef<(() => void) | null>(null);
   // The last frame the renderer drew, or null before its first.
-  const [frame, setFrame] = useState<{ zoom: number } | null>(null);
+  const [frame, setFrame] = useState<{
+    zoom: number;
+    complete: boolean;
+  } | null>(null);
   // Whether the renderer has drawn a complete frame, so the placeholder
   // can go.
   const [ready, setReady] = useState(false);
+  // Whether full resolution has not covered the view in time.
+  const [failed, setFailed] = useState(false);
 
   useLayoutEffect(() => {
     const dialog = dialogRef.current;
@@ -93,17 +108,75 @@ function ImageViewer({ image, open, onCollapse }: ImageViewerProps) {
     dialog.showModal();
     collapseRef.current?.focus();
 
+    // The viewer's timer (design decision 2, "Full resolution that does
+    // not arrive"): one from the press of `Expand` until `ready`, and one
+    // while frames at 100% or above are not complete.
+    let isReady = false;
+    let openingTimer: number | undefined;
+    let fullTimer: number | undefined;
+    function startOpeningTimer() {
+      window.clearTimeout(openingTimer);
+      openingTimer = window.setTimeout(() => {
+        setFailed(true);
+      }, fullResolutionWait);
+    }
+    function startFullTimer() {
+      window.clearTimeout(fullTimer);
+      fullTimer = window.setTimeout(() => {
+        fullTimer = undefined;
+        setFailed(true);
+      }, fullResolutionWait);
+    }
+    function stopFullTimer() {
+      window.clearTimeout(fullTimer);
+      fullTimer = undefined;
+    }
+    startOpeningTimer();
+
     function onChange(event: RendererEvent) {
       if (event.type === "frame") {
-        setFrame({ zoom: event.zoom });
+        // Each drawn frame, for the browser journey to read as it is drawn.
+        if (dialog) {
+          dialog.dataset.zoom = String(event.zoom);
+          dialog.dataset.centre = `${String(event.centre.x)},${String(event.centre.y)}`;
+          dialog.dataset.smoothing = String(event.smoothing);
+          dialog.dataset.complete = String(event.complete);
+        }
+        setFrame({ zoom: event.zoom, complete: event.complete });
+        if (event.zoom >= 1 && !event.complete) {
+          if (fullTimer === undefined) startFullTimer();
+        } else {
+          stopFullTimer();
+        }
+        // Full resolution, or the level that fits, covers the view: there
+        // is nothing left to report.
+        if (event.complete) setFailed(false);
       } else if (event.type === "ready") {
+        isReady = true;
+        window.clearTimeout(openingTimer);
         window.removeEventListener("resize", onResize);
         setReady(true);
+      } else {
+        // A double-click: from fit to 100% at its point, else back to fit.
+        const view = renderer.view();
+        if (Math.abs(view.zoom - view.fit) <= tolerance) {
+          renderer.zoomTo(1, event.at);
+        } else {
+          renderer.fit();
+        }
       }
     }
     const renderer = createRenderer(stage, image, onChange);
     rendererRef.current = renderer;
     window.addEventListener("resize", onResize);
+    const stopPinch = zoomOnSafariPinch(stage, renderer);
+
+    retryActionRef.current = () => {
+      setFailed(false);
+      renderer.retry();
+      if (isReady) startFullTimer();
+      else startOpeningTimer();
+    };
 
     // Escape raises `cancel`: collapse through the same path as `Collapse`.
     // Some browsers close a modal dialog on a repeated Escape without a
@@ -130,7 +203,13 @@ function ImageViewer({ image, open, onCollapse }: ImageViewerProps) {
     // itself. On `document`, in the capture phase, it sees every key, even
     // when a click has left focus on the body.
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key !== "Tab") return;
+      // Browser zoom (Ctrl and `+`) and the browser's own shortcuts stay
+      // the browser's.
+      if (event.ctrlKey || event.altKey || event.metaKey) return;
+      if (event.key !== "Tab") {
+        if (act(event.key)) event.preventDefault();
+        return;
+      }
       event.preventDefault();
       const list = stops();
       if (list.length === 0) return;
@@ -144,6 +223,41 @@ function ImageViewer({ image, open, onCollapse }: ImageViewerProps) {
           : list[(at + step + list.length) % list.length];
       next.focus();
     }
+    // The keys of the image viewer: zoom by √2 around the window's centre,
+    // fit, 100%, and pan by an eighth of the window.
+    function act(key: string): boolean {
+      const across = window.innerWidth / 8;
+      const down = window.innerHeight / 8;
+      switch (key) {
+        case "+":
+        case "=":
+          renderer.zoomBy(Math.SQRT2);
+          return true;
+        case "-":
+          renderer.zoomBy(Math.SQRT1_2);
+          return true;
+        case "0":
+          renderer.fit();
+          return true;
+        case "1":
+          renderer.zoomTo(1);
+          return true;
+        case "ArrowLeft":
+          renderer.panBy(-across, 0);
+          return true;
+        case "ArrowRight":
+          renderer.panBy(across, 0);
+          return true;
+        case "ArrowUp":
+          renderer.panBy(0, -down);
+          return true;
+        case "ArrowDown":
+          renderer.panBy(0, down);
+          return true;
+        default:
+          return false;
+      }
+    }
     // Focus never rests on anything else in the dialog, such as the
     // renderer's container.
     function onFocusIn(event: FocusEvent) {
@@ -155,6 +269,10 @@ function ImageViewer({ image, open, onCollapse }: ImageViewerProps) {
     dialog.addEventListener("focusin", onFocusIn);
 
     return () => {
+      window.clearTimeout(openingTimer);
+      window.clearTimeout(fullTimer);
+      retryActionRef.current = null;
+      stopPinch();
       document.removeEventListener("keydown", onKeyDown, true);
       dialog.removeEventListener("focusin", onFocusIn);
       dialog.removeEventListener("cancel", onCancel);
@@ -168,6 +286,8 @@ function ImageViewer({ image, open, onCollapse }: ImageViewerProps) {
 
   const zoom =
     frame?.zoom ?? fitZoom(windowSize(), naturalSize(image), deviceRatio());
+  // Full resolution is still loading where the view needs it.
+  const loading = frame !== null && frame.zoom >= 1 && !frame.complete;
 
   return (
     <dialog className="image-viewer" ref={dialogRef} aria-label={image.alt}>
@@ -199,8 +319,26 @@ function ImageViewer({ image, open, onCollapse }: ImageViewerProps) {
       </div>
       {open && (
         <p className="viewer-bar viewer-text viewer-bottom-left">
-          <span className="viewer-zoom">{zoomText(zoom)}</span>
+          <span className="viewer-zoom">
+            {zoomText(zoom)}
+            {loading && " · loading…"}
+          </span>
         </p>
+      )}
+      {failed && (
+        <div className="viewer-bar viewer-bottom-centre" role="alert">
+          <p className="viewer-message">
+            This image could not be shown at full resolution.
+          </p>
+          <button
+            className="button-compact"
+            type="button"
+            ref={retryRef}
+            onClick={() => retryActionRef.current?.()}
+          >
+            Retry
+          </button>
+        </div>
       )}
     </dialog>
   );
