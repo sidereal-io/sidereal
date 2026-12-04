@@ -12,6 +12,7 @@ import OpenSeadragon from "openseadragon";
 import {
   clampCentre,
   clampZoom,
+  cssScale,
   fitZoom,
   maxZoom,
   type Point,
@@ -80,6 +81,15 @@ function setZoomLimits(
   limits.maxZoomLevel = max;
 }
 
+// A level's pixel ratio, as OpenSeadragon's level choice reads it: a point,
+// though the types declare a number.
+function levelPixelRatio(
+  source: OpenSeadragon.TileSource,
+  level: number,
+): OpenSeadragon.Point {
+  return source.getPixelRatio(level) as unknown as OpenSeadragon.Point;
+}
+
 /* ---------------------------------------------------------------------- */
 
 // What the renderer reports to its caller.
@@ -142,13 +152,32 @@ function levelScale(level: number, topLevel: number): number {
   return 1 / 2 ** (topLevel - level);
 }
 
+// OpenSeadragon's default `minPixelRatio`, which the renderer keeps.
+const minPixelRatio = 0.5;
+
 // The level that a frame at zoom `z` needs to cover its view: the top level
-// at 100% and above; below it, the level OpenSeadragon draws on top, whose
-// device pixels per level pixel lie above 0.5 and at most 1.
-function neededLevel(z: number, topLevel: number): number {
+// at 100% and above; below it, the level OpenSeadragon draws on top. That is
+// the highest level whose render ratio, viewer pixels per level pixel, is at
+// least `minPixelRatio`, worked out with OpenSeadragon's own expression, so
+// a zoom on a level's boundary, such as fit at exactly 50% at a ratio of 1,
+// gives the level it draws.
+function neededLevel(
+  z: number,
+  topLevel: number,
+  viewport: OpenSeadragon.Viewport,
+  tiledImage: OpenSeadragon.TiledImage,
+): number {
   if (z >= 1 - tolerance) return topLevel;
-  const steps = Math.floor(Math.log2(1 / (2 * z)) + tolerance) + 1;
-  return Math.max(0, topLevel - Math.max(0, steps));
+  const scale = tiledImage.getBounds(true).width;
+  for (let level = topLevel; level > 0; level -= 1) {
+    const ratio =
+      viewport.deltaPixelsFromPointsNoRotate(
+        levelPixelRatio(tiledImage.source, level),
+        true,
+      ).x * scale;
+    if (ratio >= minPixelRatio) return level;
+  }
+  return 0;
 }
 
 // Draws one tile's region of the decoded image on a new canvas, with no
@@ -317,7 +346,7 @@ export function createRenderer(
           );
           const complete = covers(
             list,
-            neededLevel(z, topLevel),
+            neededLevel(z, topLevel, this.viewport, tiledImage),
             topLevel,
             {
               left: bounds.x,
@@ -521,6 +550,34 @@ export function createRenderer(
     );
   });
 
+  // A two-finger pinch pans by the move of the point between the fingers
+  // and zooms around it. OpenSeadragon's own pinch zooms around that point
+  // through its centre spring's target only, so the point drifts; the
+  // renderer works out the view itself, within its limits.
+  viewer.addHandler("canvas-pinch", (event) => {
+    event.preventDefaultPanAction = true;
+    event.preventDefaultZoomAction = true;
+    event.preventDefaultRotateAction = true;
+    if (!opened() || event.lastDistance <= 0) return;
+    const window = windowSize();
+    const before = cssScale(currentZoom(), ratio);
+    const z = clampZoom(
+      currentZoom() * (event.distance / event.lastDistance),
+      fitNow(),
+    );
+    const after = cssScale(z, ratio);
+    const centre = currentCentre();
+    // The image point that was under the last centre goes under the new one.
+    const last = {
+      x: centre.x + (event.lastCenter.x - window.width / 2) / before,
+      y: centre.y + (event.lastCenter.y - window.height / 2) / before,
+    };
+    show(z, {
+      x: last.x - (event.center.x - window.width / 2) / after,
+      y: last.y - (event.center.y - window.height / 2) / after,
+    });
+  });
+
   viewer.addHandler("canvas-double-click", (event) => {
     event.preventDefaultAction = true;
     const box = container.getBoundingClientRect();
@@ -550,12 +607,22 @@ export function createRenderer(
       if (!opened()) return;
       const z = clampZoom(zoom, fitNow());
       if (at) {
+        // The image point under `at` stays there. OpenSeadragon's own zoom
+        // point only shifts the centre spring's target, not its current
+        // value, so the renderer works out the new centre itself.
         const box = container.getBoundingClientRect();
-        const point = viewer.viewport.viewerElementToViewportCoordinates(
-          new OpenSeadragon.Point(at.x - box.left, at.y - box.top),
-        );
-        viewer.viewport.zoomTo(toViewportZoom(z), point, true);
-        showCentre(clampCentre(currentCentre(), z, windowSize(), size, ratio));
+        const window = windowSize();
+        const offset = {
+          x: at.x - box.left - window.width / 2,
+          y: at.y - box.top - window.height / 2,
+        };
+        const before = cssScale(currentZoom(), ratio);
+        const after = cssScale(z, ratio);
+        const centre = currentCentre();
+        show(z, {
+          x: centre.x + offset.x / before - offset.x / after,
+          y: centre.y + offset.y / before - offset.y / after,
+        });
       } else {
         show(z, currentCentre());
       }
