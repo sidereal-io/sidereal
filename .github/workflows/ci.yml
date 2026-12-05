@@ -154,11 +154,11 @@ jobs:
       # A bare runner lacks the shared libraries Chromium links against.
       # The `e2e` task installs the browser without touching the system, so the
       # package set is installed here where root is available.
-      - name: Install Chromium and its system libraries
+      - name: Install Chromium, WebKit and their system libraries
         working-directory: web
         run: |
           mise exec -- pnpm install --frozen-lockfile --reporter=append-only
-          mise exec -- pnpm exec playwright install --with-deps chromium
+          mise exec -- pnpm exec playwright install --with-deps chromium webkit
 
       - name: End-to-end gate
         run: mise run e2e

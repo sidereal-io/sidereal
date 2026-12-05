@@ -21,6 +21,12 @@ const WEB_URL = `http://localhost:${webPort}`;
 const runnerCheck = "runner-check.spec.ts";
 const checkingRunner = Boolean(process.env.SIDEREAL_E2E_RUNNER_CHECK);
 
+// The image viewer's Safari pinch check runs in WebKit, in files of its own.
+// The `webkit` project runs after the whole `chromium` project, which claims
+// the instance and uploads the image the check opens. In the runner's check
+// mode the project is not registered, so only the runner fixture runs.
+const webkitSpecs = "**/*.webkit.spec.ts";
+
 export default defineConfig({
   testDir: "./e2e",
   ...(checkingRunner
@@ -41,12 +47,21 @@ export default defineConfig({
     baseURL: WEB_URL,
     trace: "retain-on-failure",
   },
-  projects: [
-    {
-      name: "chromium",
-      use: { ...devices["Desktop Chrome"] },
-    },
-  ],
+  projects: checkingRunner
+    ? [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }]
+    : [
+        {
+          name: "chromium",
+          use: { ...devices["Desktop Chrome"] },
+          testIgnore: [`**/${runnerCheck}`, webkitSpecs],
+        },
+        {
+          name: "webkit",
+          use: { ...devices["Desktop Safari"] },
+          testMatch: webkitSpecs,
+          dependencies: ["chromium"],
+        },
+      ],
   webServer: {
     // A taken port stops the run instead of reusing whatever answers there.
     command: `pnpm dev --port ${webPort} --strictPort`,
