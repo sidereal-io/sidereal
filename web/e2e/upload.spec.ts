@@ -233,7 +233,10 @@ test("Nova uploads a TIFF and sees it through its preview", async ({
   await (
     await chooser
   ).setFiles({ name, mimeType: "image/tiff", buffer: tiff });
-  await expect(page.getByText(`${name} was uploaded.`)).toBeVisible();
+  // Large images can still be uploading when the default assertion times out.
+  await expect(page.getByText(`${name} was uploaded.`)).toBeVisible({
+    timeout: 30_000,
+  });
   await expectShown(page, name);
   await expect(page.getByRole("img", { name })).toHaveAttribute("src", preview);
 
