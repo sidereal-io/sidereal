@@ -252,7 +252,10 @@ async function upload(page: Page, name: string, buffer: Buffer) {
   const chooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "Upload" }).click();
   await (await chooser).setFiles({ name, mimeType: "image/png", buffer });
-  await expect(page.getByText(`${name} was uploaded.`)).toBeVisible();
+  // Large viewer fixtures can still be uploading after five seconds.
+  await expect(page.getByText(`${name} was uploaded.`)).toBeVisible({
+    timeout: 30_000,
+  });
 }
 
 // Signs in, uploads the image if the Library does not show it yet, and
