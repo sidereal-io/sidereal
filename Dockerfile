@@ -39,9 +39,9 @@ COPY --from=server /build/target/release/sidereal-preview-worker /usr/local/bin/
 # Root owns the web shell, so the app user cannot change what the server serves.
 COPY --from=web /build/web/dist /usr/share/sidereal/web
 USER app
-ENV PORT=5000 \
-    WEB_ROOT=/usr/share/sidereal/web
+ENV SIDEREAL_HTTP_PORT=5000 \
+    SIDEREAL_HTTP_WEB_ROOT=/usr/share/sidereal/web
 EXPOSE 5000
 HEALTHCHECK --interval=10s --timeout=5s --start-period=5s --retries=3 \
-    CMD curl -fsS "http://localhost:${PORT}/readyz" || exit 1
+    CMD curl -fsS "http://localhost:${SIDEREAL_HTTP_PORT}/readyz" || exit 1
 CMD ["sidereal-server"]

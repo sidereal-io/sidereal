@@ -5,7 +5,7 @@ services:
   app:
     volumes:
       - type: bind
-        source: ${SIDEREAL_STORAGE_PATH:?set SIDEREAL_STORAGE_PATH in .env to an existing host directory}
+        source: ${SIDEREAL_HOST_STORAGE_PATH:?set SIDEREAL_HOST_STORAGE_PATH (formerly SIDEREAL_STORAGE_PATH) in .env to an existing host directory}
         target: /var/lib/sidereal/storage
         bind:
           create_host_path: false

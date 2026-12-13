@@ -5,7 +5,7 @@ services:
   db:
     volumes:
       - type: bind
-        source: ${SIDEREAL_DATABASE_PATH:?set SIDEREAL_DATABASE_PATH in .env to an existing host directory}
+        source: ${SIDEREAL_HOST_DATABASE_PATH:?set SIDEREAL_HOST_DATABASE_PATH (formerly SIDEREAL_DATABASE_PATH) in .env to an existing host directory}
         target: /var/lib/postgresql
         bind:
           create_host_path: false

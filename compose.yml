@@ -9,7 +9,7 @@ services:
       db:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgres://sidereal:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/sidereal?sslmode=disable
+      SIDEREAL_DATABASE_URL: postgres://sidereal:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/sidereal?sslmode=disable
 
   db:
     # A copy of POSTGRES_IMAGE in server/postgres-image.env. Change both
