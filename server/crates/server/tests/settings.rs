@@ -4,7 +4,7 @@ use sqlx::ConnectOptions;
 use std::{
     io::{BufRead, BufReader},
     process::{Command, Stdio},
-    sync::{mpsc, Mutex},
+    sync::mpsc,
     time::Duration,
 };
 
@@ -14,9 +14,6 @@ use test_support::TestDatabase;
 
 mod common;
 use common::WithoutOldNames;
-
-/// The tests that bind a fixed port take turns.
-static FIXED_PORT: Mutex<()> = Mutex::new(());
 
 /// A server command with `db` as its database and every setting name
 /// removed, so the caller's shell cannot reach it.
@@ -66,26 +63,27 @@ fn first_line(mut command: Command) -> String {
     })
 }
 
-#[test]
-fn the_port_setting_moves_the_listener() {
-    let _turn = FIXED_PORT.lock().unwrap_or_else(|e| e.into_inner());
-    let db = TestDatabase::new();
-    let mut command = server(&db);
-    command.env("SIDEREAL_HTTP_PORT", "5901");
-    let line = first_line(command);
-    assert!(
-        line.contains("sidereal-server listening on 0.0.0.0:5901"),
-        "{line}"
-    );
+/// A port that is free now. The kernel picks it, so no other test or a
+/// running dev server holds it.
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
 }
 
+/// Unset, the server listens on 5000: `config::http_port`'s unit test
+/// covers that default, so this suite never needs port 5000 free.
 #[test]
-fn the_port_setting_is_unset() {
-    let _turn = FIXED_PORT.lock().unwrap_or_else(|e| e.into_inner());
+fn the_port_setting_moves_the_listener() {
     let db = TestDatabase::new();
-    let line = first_line(server(&db));
+    let port = free_port().to_string();
+    let mut command = server(&db);
+    command.env("SIDEREAL_HTTP_PORT", &port);
+    let line = first_line(command);
     assert!(
-        line.contains("sidereal-server listening on 0.0.0.0:5000"),
+        line.contains(&format!("sidereal-server listening on 0.0.0.0:{port}")),
         "{line}"
     );
 }

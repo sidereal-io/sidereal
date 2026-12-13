@@ -1,6 +1,6 @@
 //! Parse configuration before connecting. Never retain URLs in error values.
 use crate::settings::{
-    self, HTTP_ALLOWED_ORIGINS, HTTP_TRUSTED_PROXIES, HTTP_WEB_ROOT, STORAGE_ROOT,
+    self, HTTP_ALLOWED_ORIGINS, HTTP_PORT, HTTP_TRUSTED_PROXIES, HTTP_WEB_ROOT, STORAGE_ROOT,
 };
 use sidereal_core::{
     database::DatabaseError,
@@ -146,6 +146,16 @@ impl fmt::Display for WebRootError {
 }
 
 impl std::error::Error for WebRootError {}
+
+/// The port the server listens on, from `SIDEREAL_HTTP_PORT`.
+pub fn http_port_from_env() -> u16 {
+    http_port(std::env::var(HTTP_PORT).ok().as_deref())
+}
+
+/// An unset value, or one that is not a port number, listens on 5000.
+pub fn http_port(value: Option<&str>) -> u16 {
+    value.and_then(|port| port.parse().ok()).unwrap_or(5000)
+}
 
 /// The folder of built web shell files, when the operator sets one.
 pub fn web_root_from_env() -> Result<Option<PathBuf>, WebRootError> {
@@ -619,6 +629,13 @@ mod tests {
         let config = DatabaseConfig::parse(Some("postgres://localhost/db"), None, None).unwrap();
         assert_eq!(config.startup_timeout, Duration::from_secs(30));
         assert_eq!(config.migration_timeout, Duration::from_secs(30));
+    }
+    #[test]
+    fn http_port_defaults_to_5000() {
+        assert_eq!(http_port(None), 5000);
+        assert_eq!(http_port(Some("")), 5000);
+        assert_eq!(http_port(Some("not-a-port")), 5000);
+        assert_eq!(http_port(Some("5080")), 5080);
     }
     #[test]
     fn web_root_is_optional_and_checked() {

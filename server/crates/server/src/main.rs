@@ -11,8 +11,8 @@ use sidereal_server::{
     },
     app_with_library,
     config::{
-        allowed_origins_from_env, check_overlap, storage_root_from_env, trusted_proxies_from_env,
-        web_root_from_env, DatabaseConfig,
+        allowed_origins_from_env, check_overlap, http_port_from_env, storage_root_from_env,
+        trusted_proxies_from_env, web_root_from_env, DatabaseConfig,
     },
     settings,
     storage::cleanup_lines,
@@ -79,10 +79,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     if database.claim_open().await == Ok(true) {
         eprintln!("instance unclaimed: open the web shell and claim it");
     }
-    let port = std::env::var(settings::HTTP_PORT)
-        .ok()
-        .and_then(|port| port.parse().ok())
-        .unwrap_or(5000);
+    let port = http_port_from_env();
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     let listener = match tokio::net::TcpListener::bind(addr).await {
         Ok(listener) => listener,
