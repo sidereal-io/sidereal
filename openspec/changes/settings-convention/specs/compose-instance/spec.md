@@ -18,12 +18,12 @@ Storage initialization SHALL run during app startup without a separate command.
 
 - **WHEN** a first start has reached readiness
 - **AND** a tester counts the rows of `_sqlx_migrations` where `success` is true, through `docker compose exec db psql`
-- **THEN** the count is 5
+- **THEN** the count is 6
 
 ### Requirement: The server serves the built web shell from a configured folder
 
 The server SHALL read the optional `SIDEREAL_HTTP_WEB_ROOT` setting, which names a folder of built web shell files.
-With `SIDEREAL_HTTP_WEB_ROOT` set, the server SHALL answer `GET` and `HEAD` requests with the matching file under that folder, except at an asset page address, which the requirement "An asset page address is reserved in the web root" covers. It SHALL answer `/` with `index.html`.
+With `SIDEREAL_HTTP_WEB_ROOT` set, the server SHALL answer `GET` and `HEAD` requests with the matching file under that folder, except at an asset page address (see "An asset page address is reserved in the web root"). It SHALL answer `/` with `index.html`.
 Without `SIDEREAL_HTTP_WEB_ROOT`, the server SHALL serve no files and SHALL answer as it did before this change.
 
 #### Scenario: The home page loads

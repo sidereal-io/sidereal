@@ -18,7 +18,7 @@ Every setting the server reads is named `SIDEREAL_<SECTION>_<NAME>`, with single
 
 A later config file is allowed if each of its keys maps one-to-one to an environment name by that rule. The section `HOST` is reserved for host settings that only Compose reads, such as `SIDEREAL_HOST_PORT`. The server never reads a `SIDEREAL_HOST_` name.
 
-Names that other software owns keep their names: `POSTGRES_PASSWORD` (the Postgres image), and `COMPOSE_FILE` and `COMPOSE_PROJECT_NAME` (Docker Compose). Developer and test variables are not settings. They may use the `SIDEREAL_` prefix, but never followed by a section word or `HOST_`.
+Names that other software owns keep their names: `POSTGRES_PASSWORD` (the Postgres image), `COMPOSE_FILE` and `COMPOSE_PROJECT_NAME` (Docker Compose), and `PGSSLROOTCERT`, `PGSSLCERT` and `PGSSLKEY` (the PostgreSQL client library). Developer and test variables are not settings. They may use the `SIDEREAL_` prefix, but never followed by a section word or `HOST_`.
 
 ## Consequences
 
@@ -26,7 +26,7 @@ Names that other software owns keep their names: `POSTGRES_PASSWORD` (the Postgr
 - A config file can be added without renaming anything: each key is derived from an existing environment name, and the environment can keep overriding the file.
 - Adding a section is a deliberate act. It must be one word, and it needs a code change and a documentation change, because the section list is closed.
 - Names are longer than before, for example `SIDEREAL_DATABASE_MIGRATION_TIMEOUT_SECONDS`.
-- Every install that existed before this decision has to rename its settings once. The server refuses to start while an old name is set, and names its replacement, so no old name is silently ignored.
+- Every install that existed before this decision has to rename its settings once. The server refuses to start while an old name has a nonempty value, and names its replacement. Compose passes the old host names and `DATABASE_URL` to the server as markers, so an old name in `.env` stops the instance too. An old name set to an empty value is ignored, as it changed nothing before.
 
 ## Alternatives Considered
 

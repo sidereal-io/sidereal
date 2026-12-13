@@ -21,10 +21,10 @@ The server SHALL NOT create the storage root directory.
 
 Startup SHALL resolve `SIDEREAL_STORAGE_ROOT` once, with symbolic links followed,
 whether or not `SIDEREAL_HTTP_WEB_ROOT` is set. Pairing, the web-root overlap check and the
-object store SHALL all use that resolved folder. The object store SHALL open
+object store SHALL use that resolved folder. The object store SHALL open
 the resolved folder once and keep that open folder for every ingest and
 original read. Before it accepts work, it SHALL read the marker through that
-open folder and refuse to start when the marker's UUID differs from the UUID
+open folder and refuse to start if the marker's UUID differs from the UUID
 the database paired with.
 
 #### Scenario: Storage root is a symbolic link
@@ -78,11 +78,11 @@ restarts.
 ### Requirement: The installation guide covers what the overlap check cannot see
 
 The startup overlap check compares resolved paths only. A symbolic link
-created inside `SIDEREAL_HTTP_WEB_ROOT`, and a bind mount or other mount that exposes the
+inside `SIDEREAL_HTTP_WEB_ROOT`, and any mount that exposes the
 storage folder inside `SIDEREAL_HTTP_WEB_ROOT`, are outside it. The installation guide SHALL
-state that the two folders must not overlap, and that no mount or link may
+state that the folders must not overlap and that no mount or link may
 expose `SIDEREAL_STORAGE_ROOT` inside `SIDEREAL_HTTP_WEB_ROOT`. It SHALL also say that the server
-resolves `SIDEREAL_HTTP_WEB_ROOT` at startup, so a repointed `SIDEREAL_HTTP_WEB_ROOT` link takes effect
+resolves `SIDEREAL_HTTP_WEB_ROOT` at startup, so a repointed link takes effect
 only after a restart.
 
 #### Scenario: The installation guide warns about mounts and links

@@ -90,7 +90,7 @@ For any database fault other than an empty or behind database, such as a databas
 
 ### Requirement: Trusted proxies come from the environment
 
-`SIDEREAL_HTTP_TRUSTED_PROXIES` is optional. When set, it SHALL hold a comma-separated list of IPv4 or IPv6 addresses and CIDR ranges, spaces around an item ignored. Unset or empty SHALL mean no peer is a trusted proxy. A peer is a trusted proxy when its TCP address equals a listed address or lies in a listed range. An item that is not an address or a CIDR range SHALL stop the server at start, before it touches the database. The message SHALL name `SIDEREAL_HTTP_TRUSTED_PROXIES` and not the item's value.
+`SIDEREAL_HTTP_TRUSTED_PROXIES` is optional. When set, it SHALL hold a comma-separated list of IPv4 or IPv6 addresses and CIDR ranges, spaces around an item ignored. Unset or empty SHALL mean no peer is a trusted proxy. A peer is a trusted proxy when its TCP address equals a listed address or lies in a listed range. An item that is not an address or a CIDR range SHALL stop the server at start, before it touches the database. The message SHALL name the setting and not the item's value.
 
 #### Scenario: Unset
 - **WHEN** the server starts with `SIDEREAL_HTTP_TRUSTED_PROXIES` unset
