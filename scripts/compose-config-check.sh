@@ -114,14 +114,21 @@ printf '%s\n' 'POSTGRES_PASSWORD=fixture' 'SIDEREAL_HOST_PORT=5080' >"$envfile"
 compose -f compose.yml >"$work/port.json"
 jq -e '[.services.app.ports[] | {published, target}] == [{"published": "5080", "target": 5000}]' \
     "$work/port.json" >/dev/null || fail 'SIDEREAL_HOST_PORT does not move the published port'
-# An old host name reaches the app only as a marker.
-printf '%s\n' 'POSTGRES_PASSWORD=fixture' 'SIDEREAL_PORT=5080' 'SIDEREAL_STORAGE_PATH=/srv/photos' >"$envfile"
+# Each old name reaches the app only as a marker, never its value.
+printf '%s\n' 'POSTGRES_PASSWORD=fixture' 'SIDEREAL_PORT=5080' 'SIDEREAL_BIND_ADDRESS=10.9.8.7' \
+    'SIDEREAL_STORAGE_PATH=/srv/photos' 'SIDEREAL_DATABASE_PATH=/srv/pgdata' \
+    'SIDEREAL_DATABASE_TLS_PATH=/srv/pgtls' 'SIDEREAL_ALLOWED_ORIGINS=https://old-origin.example' \
+    'SIDEREAL_TRUSTED_PROXIES=10.66.0.0/16' 'DATABASE_URL=postgres://old:oldsecret@old-db.example/old' \
+    >"$envfile"
 compose -f compose.yml >"$work/markers.json"
+for name in $old_names; do
+    jq -e --arg name "$name" '.services.app.environment[$name] == "set"' "$work/markers.json" \
+        >/dev/null || fail "old name $name does not reach the app as a marker"
+done
 jq -e '
-    .services.app.environment as $env |
-    $env.SIDEREAL_PORT == "set" and $env.SIDEREAL_STORAGE_PATH == "set" and
-    ($env | to_entries | map(.value // "") | all((contains("5080") or contains("/srv/photos")) | not))
-' "$work/markers.json" >/dev/null || fail 'old host names do not reach the app as markers'
+    .services.app.environment | to_entries | map(.value // "") |
+    all(test("5080|10\\.9\\.8\\.7|/srv/|old-origin|10\\.66\\.|oldsecret|old-db") | not)
+' "$work/markers.json" >/dev/null || fail 'an old name passes its value to the app'
 # No old name set: each marker is absent or empty. The bundled password keeps its name.
 printf '%s\n' 'POSTGRES_PASSWORD=fixture' >"$envfile"
 compose -f compose.yml >"$work/clean.json"
