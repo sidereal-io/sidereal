@@ -24,9 +24,16 @@ deadline=180
 storage=/var/lib/sidereal/storage
 marker=.sidereal-storage.json
 
-# The caller's mount selection and Compose settings never reach this run.
-unset COMPOSE_FILE COMPOSE_PATH_SEPARATOR COMPOSE_ENV_FILES COMPOSE_PROFILES \
-    SIDEREAL_STORAGE_PATH SIDEREAL_DATABASE_PATH STORAGE_ROOT POSTGRES_PASSWORD SIDEREAL_PORT
+# The caller's mount selection and Compose settings never reach this run,
+# under their current names or the names from before the setting scheme.
+old_names='SIDEREAL_PORT SIDEREAL_BIND_ADDRESS SIDEREAL_STORAGE_PATH SIDEREAL_DATABASE_PATH
+    SIDEREAL_DATABASE_TLS_PATH SIDEREAL_ALLOWED_ORIGINS SIDEREAL_TRUSTED_PROXIES DATABASE_URL'
+# shellcheck disable=SC2086
+unset COMPOSE_FILE COMPOSE_PATH_SEPARATOR COMPOSE_ENV_FILES COMPOSE_PROFILES POSTGRES_PASSWORD \
+    SIDEREAL_HOST_PORT SIDEREAL_HOST_BIND_ADDRESS SIDEREAL_HOST_STORAGE_PATH \
+    SIDEREAL_HOST_DATABASE_PATH SIDEREAL_HOST_DATABASE_TLS_PATH SIDEREAL_HTTP_TRUSTED_PROXIES \
+    SIDEREAL_HTTP_ALLOWED_ORIGINS SIDEREAL_DATABASE_URL SIDEREAL_STORAGE_ROOT \
+    STORAGE_ROOT PORT WEB_ROOT $old_names
 # Compose resolves COMPOSE_FILE from the working directory, as the guide does.
 cd "$root"
 
@@ -52,12 +59,12 @@ settings() {
     case "$1" in
         no-password) printf 'COMPOSE_FILE=compose.yml\n' >"$envfile" ;;
         empty-password) printf 'COMPOSE_FILE=compose.yml\nPOSTGRES_PASSWORD=\n' >"$envfile" ;;
-        volumes) printf 'COMPOSE_FILE=compose.yml\nPOSTGRES_PASSWORD=%s\nSIDEREAL_PORT=%s\n' "$password" "$port" >"$envfile" ;;
+        volumes) printf 'COMPOSE_FILE=compose.yml\nPOSTGRES_PASSWORD=%s\nSIDEREAL_HOST_PORT=%s\n' "$password" "$port" >"$envfile" ;;
         binds)
-            printf '%s\n' "POSTGRES_PASSWORD=$password" "SIDEREAL_PORT=$port" \
+            printf '%s\n' "POSTGRES_PASSWORD=$password" "SIDEREAL_HOST_PORT=$port" \
                 'COMPOSE_FILE=compose.yml:compose.storage-bind.yml:compose.database-bind.yml' \
-                "SIDEREAL_STORAGE_PATH=${2:-$binds/storage}" \
-                "SIDEREAL_DATABASE_PATH=${3:-$binds/database}" >"$envfile"
+                "SIDEREAL_HOST_STORAGE_PATH=${2:-$binds/storage}" \
+                "SIDEREAL_HOST_DATABASE_PATH=${3:-$binds/database}" >"$envfile"
             ;;
     esac
 }
@@ -235,7 +242,7 @@ named_storage="volume storage $storage"
 named_database='volume database /var/lib/postgresql'
 settings volumes
 expect_mounts "$named_storage" "$named_database"
-compose config | grep -Fxq "      STORAGE_ROOT: $storage" || fail "Compose does not set STORAGE_ROOT to $storage"
+compose config | grep -Fxq "      SIDEREAL_STORAGE_ROOT: $storage" || fail "Compose does not set SIDEREAL_STORAGE_ROOT to $storage"
 for files in compose.yml:compose.storage-bind.yml compose.yml:compose.database-bind.yml; do
     settings binds /srv/sidereal-verify-storage /srv/sidereal-verify-database
     sed -i.bak "s|^COMPOSE_FILE=.*|COMPOSE_FILE=$files|" "$envfile" && rm -f "$envfile.bak"
@@ -249,9 +256,9 @@ settings binds relative/storage relative/database
 expect_mounts "bind $root/relative/storage $storage" "bind $root/relative/database /var/lib/postgresql"
 for value in storage database; do
     settings binds
-    sed -i.bak "s|^SIDEREAL_$(echo "$value" | tr a-z A-Z)_PATH=.*|SIDEREAL_$(echo "$value" | tr a-z A-Z)_PATH=|" "$envfile" && rm -f "$envfile.bak"
+    sed -i.bak "s|^SIDEREAL_HOST_$(echo "$value" | tr a-z A-Z)_PATH=.*|SIDEREAL_HOST_$(echo "$value" | tr a-z A-Z)_PATH=|" "$envfile" && rm -f "$envfile.bak"
     refusal=$(compose config 2>&1) && fail "Compose accepted an empty $value path"
-    case "$refusal" in *SIDEREAL_*_PATH*) ;; *) fail "the refusal does not name the empty path: $refusal" ;; esac
+    case "$refusal" in *SIDEREAL_HOST_*_PATH*) ;; *) fail "the refusal does not name the empty path: $refusal" ;; esac
 done
 settings binds
 compose config | grep -q 'create_host_path: false' || fail 'a bind override may create its host path'
@@ -342,7 +349,7 @@ retained() {
     echo '--- pairing'
     sql 'SELECT storage_id FROM sidereal_metadata'
     echo '--- storage'
-    compose exec -T app sh -c 'cat "$STORAGE_ROOT/'"$marker"'" && echo --- && cat "$STORAGE_ROOT/sentinel"'
+    compose exec -T app sh -c 'cat "$SIDEREAL_STORAGE_ROOT/'"$marker"'" && echo --- && cat "$SIDEREAL_STORAGE_ROOT/sentinel"'
 }
 
 # instance <label> <app mount> <db mount>: check a first start, then
@@ -357,7 +364,7 @@ instance() {
 
     say "checking the home page and the health probes ($1)"
     page=$(fetch /) || fail 'the home page did not load'
-    [ "$page" = "$(compose exec -T app sh -c 'cat "$WEB_ROOT/index.html"')" ] || fail 'the home page is not index.html'
+    [ "$page" = "$(compose exec -T app sh -c 'cat "$SIDEREAL_HTTP_WEB_ROOT/index.html"')" ] || fail 'the home page is not index.html'
     curl -fsSI --max-time 5 "http://127.0.0.1:$port/" | grep -iq '^content-type: text/html' \
         || fail 'the home page is not text/html'
     [ "$(fetch /healthz)" = '{"status":"ok"}' ] || fail '/healthz did not return {"status":"ok"}'
@@ -371,6 +378,14 @@ instance() {
     [ "$(docker inspect --format '{{json .HostConfig.CapDrop}} {{json .HostConfig.SecurityOpt}}' "$app")" \
         = '["ALL"] ["no-new-privileges:true"]' ] || fail 'the app container lost its capability restrictions'
     [ "$(docker inspect --format '{{.RestartCount}}' "$app")" = 0 ] || fail 'the app restarted during its first start'
+    # An old setting name exported in the caller's shell never reaches the
+    # app with a value: its marker stays empty, so the server starts.
+    environment=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$app")
+    for name in $old_names; do
+        if printf '%s\n' "$environment" | grep -q "^$name=."; then
+            fail "the app environment holds a value for $name"
+        fi
+    done
     [ "$(docker inspect --format '{{json .HostConfig.PortBindings}}' "$db")" = '{}' ] \
         || fail 'the db container publishes a host port'
 

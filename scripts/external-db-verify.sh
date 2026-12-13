@@ -29,7 +29,10 @@ fail() { echo "external-db-verify: FAILED: $*" >&2; exit 1; }
 # Do not inherit operator URLs, file selections, credentials, or mount paths.
 # Explicit files and env files below also prevent loading the checkout's .env.
 for name in $(env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p'); do
-    case "$name" in COMPOSE_* | POSTGRES_* | PG* | SIDEREAL_* | DATABASE_URL | STORAGE_ROOT) unset "$name" ;; esac
+    case "$name" in
+        COMPOSE_* | POSTGRES_* | PG* | SIDEREAL_* | DATABASE_URL | DATABASE_*_TIMEOUT_SECONDS | STORAGE_ROOT | PORT | WEB_ROOT)
+            unset "$name" ;;
+    esac
 done
 cd "$root"
 case "$root" in *:* | *,* | *"'"*) fail "checkout path must not contain ':', ',' or a single quote" ;; esac
@@ -124,7 +127,7 @@ fi
 write_settings() {
 password=$(openssl rand -hex 32)
 admin_password=$(openssl rand -hex 32)
-printf 'DATABASE_URL=postgres://sidereal:%s@external-db:5432/named?sslrootcert=/etc/sidereal/postgres/ca.crt\nSIDEREAL_PORT=%s\nSIDEREAL_DATABASE_TLS_PATH=%s\n' "$password" "$port" "$tls" >"$envfile"
+printf 'SIDEREAL_DATABASE_URL=postgres://sidereal:%s@external-db:5432/named?sslrootcert=/etc/sidereal/postgres/ca.crt\nSIDEREAL_HOST_PORT=%s\nSIDEREAL_HOST_DATABASE_TLS_PATH=%s\n' "$password" "$port" "$tls" >"$envfile"
 printf 'POSTGRES_PASSWORD=%s\n' "$admin_password" >"$fixture_env"
 cat >"$work/app.yml" <<EOF
 services:
@@ -218,7 +221,7 @@ fixture_before=$(fixture_identity)
 # Config can assert create_host_path:false; only Docker can enforce it.
 say 'checking that a missing certificate directory is refused'
 main_envfile=$envfile
-sed "s|^SIDEREAL_DATABASE_TLS_PATH=.*|SIDEREAL_DATABASE_TLS_PATH=$work/absent-certificates|" "$envfile" >"$work/absent.env"
+sed "s|^SIDEREAL_HOST_DATABASE_TLS_PATH=.*|SIDEREAL_HOST_DATABASE_TLS_PATH=$work/absent-certificates|" "$envfile" >"$work/absent.env"
 envfile="$work/absent.env"
 if compose up -d --no-build >"$work/absent-certificates.log" 2>&1; then fail 'Compose accepted a missing certificate directory'; fi
 grep -Fq 'bind source path does not exist' "$work/absent-certificates.log" || fail 'unexpected certificate source refusal'
@@ -229,7 +232,7 @@ rm -f "$work/absent.env"
 start_app
 [ "$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/etc/sidereal/postgres"}}{{.Source}} {{.RW}}{{end}}{{end}}' "$(compose ps -q app)")" = "$tls false" ] || fail 'certificate mount is not the generated read-only directory'
 [ "$(sql 'SELECT count(*) FROM _sqlx_migrations WHERE success')" -gt 0 ] || fail 'no successful migrations'
-compose exec -T app sh -c 'printf "retained external sentinel\n" > "$STORAGE_ROOT/sentinel"'
+compose exec -T app sh -c 'printf "retained external sentinel\n" > "$SIDEREAL_STORAGE_ROOT/sentinel"'
 retained >"$work/retained-before"
 say 'recreating the app while retaining the external database and storage'
 compose down --timeout 10 >"$work/recreate.log" 2>&1
