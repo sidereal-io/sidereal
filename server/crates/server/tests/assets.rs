@@ -1896,7 +1896,7 @@ mod web_fallback {
     const INDEX: &str = "<!doctype html><title>first build</title>";
 
     /// A signed-in instance whose storage is `storage` and whose web shell
-    /// is served from `web`, resolved as startup resolves `WEB_ROOT`.
+    /// is served from `web`, resolved as startup resolves `SIDEREAL_HTTP_WEB_ROOT`.
     async fn serving(storage: &Path, web: &Path) -> Instance {
         let db = TestDatabase::new();
         let root = StorageRoot::new(storage).unwrap();

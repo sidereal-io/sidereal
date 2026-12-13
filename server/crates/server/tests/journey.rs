@@ -57,16 +57,16 @@ fn free_port() -> u16 {
         .port()
 }
 
-/// Start the server with `STORAGE_ROOT` and no `WEB_ROOT`, and wait until
+/// Start the server with `STORAGE_ROOT` and no `SIDEREAL_HTTP_WEB_ROOT`, and wait until
 /// `/readyz` answers ready.
 fn start(db: &TestDatabase, storage: &Path) -> Server {
     let port = free_port();
     let child = Command::new(env!("CARGO_BIN_EXE_sidereal-server"))
         .env("DATABASE_URL", db.options.to_url_lossy().to_string())
-        .env("PORT", port.to_string())
+        .env("SIDEREAL_HTTP_PORT", port.to_string())
         .env("STORAGE_ROOT", storage)
         .env("DATABASE_STARTUP_TIMEOUT_SECONDS", "3")
-        .env_remove("WEB_ROOT")
+        .env_remove("SIDEREAL_HTTP_WEB_ROOT")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()

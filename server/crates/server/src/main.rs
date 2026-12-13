@@ -14,6 +14,7 @@ use sidereal_server::{
         allowed_origins_from_env, check_overlap, storage_root_from_env, trusted_proxies_from_env,
         web_root_from_env, DatabaseConfig,
     },
+    settings,
     storage::cleanup_lines,
     with_trusted_proxies, with_web_root, Library, Log, Tuning,
 };
@@ -75,7 +76,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     if database.claim_open().await == Ok(true) {
         eprintln!("instance unclaimed: open the web shell and claim it");
     }
-    let port = std::env::var("PORT")
+    let port = std::env::var(settings::HTTP_PORT)
         .ok()
         .and_then(|port| port.parse().ok())
         .unwrap_or(5000);

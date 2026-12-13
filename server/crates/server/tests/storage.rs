@@ -61,9 +61,9 @@ fn server(db: &TestDatabase, port: u16, storage: Option<&Path>) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_sidereal-server"));
     command
         .env("DATABASE_URL", db.options.to_url_lossy().to_string())
-        .env("PORT", port.to_string())
+        .env("SIDEREAL_HTTP_PORT", port.to_string())
         .env("DATABASE_STARTUP_TIMEOUT_SECONDS", "3")
-        .env_remove("WEB_ROOT")
+        .env_remove("SIDEREAL_HTTP_WEB_ROOT")
         .env_remove("STORAGE_ROOT");
     if let Some(storage) = storage {
         command.env("STORAGE_ROOT", storage);
@@ -228,12 +228,12 @@ async fn storage_pairs_before_serving_and_missing_markers_refuse() {
     assert_eq!(stored_id(&db).await.as_deref(), Some(id.as_str()));
 }
 
-/// Run the server with `STORAGE_ROOT` and `WEB_ROOT` set to a failed exit,
+/// Run the server with `STORAGE_ROOT` and `SIDEREAL_HTTP_WEB_ROOT` set to a failed exit,
 /// and check it never bound HTTP.
 fn refused_with_web_root(db: &TestDatabase, storage: &Path, web_root: &Path) -> String {
     let port = free_port();
     let Output { status, stderr, .. } = server(db, port, Some(storage))
-        .env("WEB_ROOT", web_root)
+        .env("SIDEREAL_HTTP_WEB_ROOT", web_root)
         .output()
         .unwrap();
     assert!(!status.success());
@@ -249,7 +249,7 @@ fn web_folder(path: &Path) {
 
 fn assert_overlap_refused(stderr: &str) {
     assert!(stderr.contains("STORAGE_ROOT"), "{stderr}");
-    assert!(stderr.contains("WEB_ROOT"), "{stderr}");
+    assert!(stderr.contains("SIDEREAL_HTTP_WEB_ROOT"), "{stderr}");
 }
 
 #[tokio::test]
@@ -298,7 +298,7 @@ async fn web_root_overlap_lets_separate_folders_start() {
     let port = free_port();
     let mut child = Server(
         server(&db, port, Some(&storage))
-            .env("WEB_ROOT", &web)
+            .env("SIDEREAL_HTTP_WEB_ROOT", &web)
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()

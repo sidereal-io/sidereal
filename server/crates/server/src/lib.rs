@@ -23,6 +23,7 @@ pub mod assets;
 pub mod config;
 pub mod preview;
 pub mod preview_worker;
+pub mod settings;
 pub mod siderealctl;
 pub mod storage;
 

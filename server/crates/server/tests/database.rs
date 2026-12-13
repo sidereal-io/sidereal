@@ -105,7 +105,7 @@ fn startup_errors_do_not_disclose_credentials_or_bind_http() {
         let mut command = Command::new(env!("CARGO_BIN_EXE_sidereal-server"));
         command
             .env_remove("DATABASE_URL")
-            .env("PORT", port.to_string())
+            .env("SIDEREAL_HTTP_PORT", port.to_string())
             .env("DATABASE_STARTUP_TIMEOUT_SECONDS", "1");
         if let Some(value) = value {
             command.env("DATABASE_URL", value);
@@ -265,11 +265,11 @@ async fn bad_web_root_fails_before_the_database_changes() {
     for web_root in [root.path.join("no-such-folder"), root.path.clone()] {
         let output = Command::new(env!("CARGO_BIN_EXE_sidereal-server"))
             .env("DATABASE_URL", &url)
-            .env("WEB_ROOT", &web_root)
+            .env("SIDEREAL_HTTP_WEB_ROOT", &web_root)
             .output()
             .unwrap();
         assert!(!output.status.success());
-        assert!(String::from_utf8_lossy(&output.stderr).contains("WEB_ROOT"));
+        assert!(String::from_utf8_lossy(&output.stderr).contains("SIDEREAL_HTTP_WEB_ROOT"));
     }
     let mut conn = PgConnection::connect_with(&db.options).await.unwrap();
     let tables: i64 = sqlx::query_scalar(
@@ -299,7 +299,7 @@ fn assert_startup_cause(options: sqlx::postgres::PgConnectOptions, phrase: &str)
     let output = Command::new(env!("CARGO_BIN_EXE_sidereal-server"))
         .env("DATABASE_URL", &url)
         .env("DATABASE_STARTUP_TIMEOUT_SECONDS", "1")
-        .env_remove("WEB_ROOT")
+        .env_remove("SIDEREAL_HTTP_WEB_ROOT")
         .env_remove("STORAGE_ROOT")
         .output()
         .unwrap();

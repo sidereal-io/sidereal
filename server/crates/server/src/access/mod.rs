@@ -1,5 +1,5 @@
 //! The instance claim and the session routes.
-use crate::config::AllowedOrigins;
+use crate::{config::AllowedOrigins, settings};
 use axum::{
     extract::{rejection::JsonRejection, State},
     http::{
@@ -170,10 +170,11 @@ impl IntoResponse for AccessError {
             Self::Unauthenticated => (StatusCode::UNAUTHORIZED, "unauthenticated"),
             Self::Forbidden => (StatusCode::FORBIDDEN, "forbidden"),
             Self::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
-            Self::UntrustedProxy => (
-                StatusCode::BAD_REQUEST,
-                "untrusted proxy: set SIDEREAL_TRUSTED_PROXIES",
-            ),
+            Self::UntrustedProxy => {
+                let error = format!("untrusted proxy: set {}", settings::HTTP_TRUSTED_PROXIES);
+                let body = Json(json!({ "error": error }));
+                return (StatusCode::BAD_REQUEST, body).into_response();
+            }
         };
         (status, Json(json!({ "error": error }))).into_response()
     }

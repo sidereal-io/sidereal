@@ -862,7 +862,7 @@ mod origin {
 mod untrusted_proxy {
     use super::*;
 
-    const REFUSED: &str = r#"{"error":"untrusted proxy: set SIDEREAL_TRUSTED_PROXIES"}"#;
+    const REFUSED: &str = r#"{"error":"untrusted proxy: set SIDEREAL_HTTP_TRUSTED_PROXIES"}"#;
 
     async fn sessions(db: &TestDatabase) -> i64 {
         let mut conn = PgConnection::connect_with(&db.options).await.unwrap();
@@ -1095,12 +1095,12 @@ mod spawned {
                 .port();
             let child = Command::new(env!("CARGO_BIN_EXE_sidereal-server"))
                 .env("DATABASE_URL", db.options.to_url_lossy().to_string())
-                .env("PORT", port.to_string())
+                .env("SIDEREAL_HTTP_PORT", port.to_string())
                 .env("DATABASE_STARTUP_TIMEOUT_SECONDS", "10")
-                .env_remove("WEB_ROOT")
+                .env_remove("SIDEREAL_HTTP_WEB_ROOT")
                 .env_remove("STORAGE_ROOT")
-                .env_remove("SIDEREAL_ALLOWED_ORIGINS")
-                .env_remove("SIDEREAL_TRUSTED_PROXIES")
+                .env_remove("SIDEREAL_HTTP_ALLOWED_ORIGINS")
+                .env_remove("SIDEREAL_HTTP_TRUSTED_PROXIES")
                 .envs(env.iter().copied())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -1303,10 +1303,13 @@ mod allowed_origins_at_start {
         let db = TestDatabase::new();
         let mut child = Command::new(env!("CARGO_BIN_EXE_sidereal-server"))
             .env("DATABASE_URL", db.options.to_url_lossy().to_string())
-            .env("PORT", "0")
-            .env_remove("WEB_ROOT")
+            .env("SIDEREAL_HTTP_PORT", "0")
+            .env_remove("SIDEREAL_HTTP_WEB_ROOT")
             .env_remove("STORAGE_ROOT")
-            .env("SIDEREAL_ALLOWED_ORIGINS", "https://distinctive.example/")
+            .env(
+                "SIDEREAL_HTTP_ALLOWED_ORIGINS",
+                "https://distinctive.example/",
+            )
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
@@ -1322,7 +1325,7 @@ mod allowed_origins_at_start {
         let output = child.wait_with_output().unwrap();
         assert!(!output.status.success());
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains("SIDEREAL_ALLOWED_ORIGINS"), "{stderr}");
+        assert!(stderr.contains("SIDEREAL_HTTP_ALLOWED_ORIGINS"), "{stderr}");
         assert!(!stderr.contains("distinctive"), "{stderr}");
         let mut conn = PgConnection::connect_with(&db.options).await.unwrap();
         let tables: i64 = sqlx::query_scalar(
@@ -1340,7 +1343,7 @@ mod allowed_origins_at_start {
         let server = spawned::Server::ready_with(
             &db,
             &[(
-                "SIDEREAL_ALLOWED_ORIGINS",
+                "SIDEREAL_HTTP_ALLOWED_ORIGINS",
                 "https://photos.example, http://localhost:5173",
             )],
         );
@@ -1366,11 +1369,11 @@ mod spawned_trusted_proxy {
         let db = TestDatabase::new();
         let mut child = Command::new(env!("CARGO_BIN_EXE_sidereal-server"))
             .env("DATABASE_URL", db.options.to_url_lossy().to_string())
-            .env("PORT", "0")
-            .env_remove("WEB_ROOT")
+            .env("SIDEREAL_HTTP_PORT", "0")
+            .env_remove("SIDEREAL_HTTP_WEB_ROOT")
             .env_remove("STORAGE_ROOT")
-            .env_remove("SIDEREAL_ALLOWED_ORIGINS")
-            .env("SIDEREAL_TRUSTED_PROXIES", "proxy.example")
+            .env_remove("SIDEREAL_HTTP_ALLOWED_ORIGINS")
+            .env("SIDEREAL_HTTP_TRUSTED_PROXIES", "proxy.example")
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
@@ -1386,7 +1389,7 @@ mod spawned_trusted_proxy {
         let output = child.wait_with_output().unwrap();
         assert!(!output.status.success());
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains("SIDEREAL_TRUSTED_PROXIES"), "{stderr}");
+        assert!(stderr.contains("SIDEREAL_HTTP_TRUSTED_PROXIES"), "{stderr}");
         assert!(!stderr.contains("proxy.example"), "{stderr}");
         let mut conn = PgConnection::connect_with(&db.options).await.unwrap();
         let tables: i64 = sqlx::query_scalar(
@@ -1401,7 +1404,8 @@ mod spawned_trusted_proxy {
     #[tokio::test]
     async fn spawned_trusted_proxy_over_https_gets_a_secure_cookie() {
         let db = TestDatabase::new();
-        let server = spawned::Server::ready_with(&db, &[("SIDEREAL_TRUSTED_PROXIES", "127.0.0.1")]);
+        let server =
+            spawned::Server::ready_with(&db, &[("SIDEREAL_HTTP_TRUSTED_PROXIES", "127.0.0.1")]);
         let body = credentials("sam", PASSWORD);
         let claimed = server.request("POST", "/api/claim", Some(&body)).unwrap();
         assert!(claimed.starts_with("HTTP/1.1 201"), "{claimed}");

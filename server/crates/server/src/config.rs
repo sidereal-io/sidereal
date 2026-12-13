@@ -1,4 +1,5 @@
 //! Parse configuration before connecting. Never retain URLs in error values.
+use crate::settings::{HTTP_ALLOWED_ORIGINS, HTTP_TRUSTED_PROXIES, HTTP_WEB_ROOT};
 use sidereal_core::{
     database::DatabaseError,
     storage::{StorageError, StorageRoot},
@@ -121,7 +122,7 @@ fn certificate_files(options: &PgConnectOptions) -> Result<(), DatabaseError> {
     Ok(())
 }
 
-/// Why the optional `WEB_ROOT` folder cannot be served.
+/// Why the optional `SIDEREAL_HTTP_WEB_ROOT` folder cannot be served.
 #[derive(Debug, PartialEq, Eq)]
 pub enum WebRootError {
     MissingFolder,
@@ -130,10 +131,15 @@ pub enum WebRootError {
 
 impl fmt::Display for WebRootError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::MissingFolder => "WEB_ROOT must name an existing folder",
-            Self::MissingIndex => "WEB_ROOT must name a folder that holds index.html",
-        })
+        match self {
+            Self::MissingFolder => write!(f, "{HTTP_WEB_ROOT} must name an existing folder"),
+            Self::MissingIndex => {
+                write!(
+                    f,
+                    "{HTTP_WEB_ROOT} must name a folder that holds index.html"
+                )
+            }
+        }
     }
 }
 
@@ -141,14 +147,14 @@ impl std::error::Error for WebRootError {}
 
 /// The folder of built web shell files, when the operator sets one.
 pub fn web_root_from_env() -> Result<Option<PathBuf>, WebRootError> {
-    web_root(std::env::var_os("WEB_ROOT").as_deref())
+    web_root(std::env::var_os(HTTP_WEB_ROOT).as_deref())
 }
 
 /// An unset or empty value serves no files.
 ///
 /// The folder is resolved once, with symbolic links followed. The overlap
 /// check, the `index.html` check and the file server all use that resolved
-/// folder, so a `WEB_ROOT` link repointed later changes nothing until the
+/// folder, so a `SIDEREAL_HTTP_WEB_ROOT` link repointed later changes nothing until the
 /// server restarts.
 pub fn web_root(value: Option<&OsStr>) -> Result<Option<PathBuf>, WebRootError> {
     let Some(value) = value.filter(|value| !value.is_empty()) else {
@@ -166,14 +172,14 @@ pub fn web_root(value: Option<&OsStr>) -> Result<Option<PathBuf>, WebRootError> 
     Ok(Some(root))
 }
 
-/// `STORAGE_ROOT` and `WEB_ROOT` name the same folder, or one holds the other.
+/// `STORAGE_ROOT` and `SIDEREAL_HTTP_WEB_ROOT` name the same folder, or one holds the other.
 #[derive(Debug, PartialEq, Eq)]
 pub struct OverlapError;
 
 impl fmt::Display for OverlapError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(
-            "STORAGE_ROOT and WEB_ROOT must not overlap: the web root serves its files to anyone, so managed storage must be neither the web root, inside it, nor the folder that holds it; move one of them, then restart",
+            "STORAGE_ROOT and SIDEREAL_HTTP_WEB_ROOT must not overlap: the web root serves its files to anyone, so managed storage must be neither the web root, inside it, nor the folder that holds it; move one of them, then restart",
         )
     }
 }
@@ -199,7 +205,7 @@ pub fn storage_root_from_env() -> Result<Option<StorageRoot>, StorageError> {
 }
 
 /// Unset runs database-only. Set but empty or relative is an error, unlike
-/// `WEB_ROOT`, so a blank setting never silently disables storage checks.
+/// `SIDEREAL_HTTP_WEB_ROOT`, so a blank setting never silently disables storage checks.
 pub fn storage_root(value: Option<&OsStr>) -> Result<Option<StorageRoot>, StorageError> {
     value
         .map(|value| StorageRoot::new(Path::new(value)))
@@ -215,7 +221,7 @@ pub struct Origin {
     port: Option<u16>,
 }
 
-/// The origins named in `SIDEREAL_ALLOWED_ORIGINS`, beyond the request's own.
+/// The origins named in `SIDEREAL_HTTP_ALLOWED_ORIGINS`, beyond the request's own.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AllowedOrigins(Arc<[Origin]>);
 
@@ -262,7 +268,7 @@ impl Origin {
     }
 }
 
-/// Why `SIDEREAL_ALLOWED_ORIGINS` cannot be used. The text never holds the
+/// Why `SIDEREAL_HTTP_ALLOWED_ORIGINS` cannot be used. The text never holds the
 /// item, which may be a private host name.
 #[derive(Debug, PartialEq, Eq)]
 pub enum AllowedOriginsError {
@@ -272,22 +278,23 @@ pub enum AllowedOriginsError {
 
 impl fmt::Display for AllowedOriginsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::NotUnicode => "SIDEREAL_ALLOWED_ORIGINS must be text",
-            Self::Malformed => {
-                "SIDEREAL_ALLOWED_ORIGINS must be a comma-separated list of http or https \
+        match self {
+            Self::NotUnicode => write!(f, "{HTTP_ALLOWED_ORIGINS} must be text"),
+            Self::Malformed => write!(
+                f,
+                "{HTTP_ALLOWED_ORIGINS} must be a comma-separated list of http or https \
                  origins, each a scheme and host with an optional port, and no path, \
                  trailing slash, wildcard or user name"
-            }
-        })
+            ),
+        }
     }
 }
 
 impl std::error::Error for AllowedOriginsError {}
 
-/// The extra allowed origins, when `SIDEREAL_ALLOWED_ORIGINS` is set.
+/// The extra allowed origins, when `SIDEREAL_HTTP_ALLOWED_ORIGINS` is set.
 pub fn allowed_origins_from_env() -> Result<AllowedOrigins, AllowedOriginsError> {
-    allowed_origins(std::env::var_os("SIDEREAL_ALLOWED_ORIGINS").as_deref())
+    allowed_origins(std::env::var_os(HTTP_ALLOWED_ORIGINS).as_deref())
 }
 
 /// An unset or empty value adds no origin.
@@ -325,7 +332,7 @@ fn listed_origin(item: &str) -> Option<Origin> {
     bare.then(|| Origin::from_url(&url)).flatten()
 }
 
-/// The peers named in `SIDEREAL_TRUSTED_PROXIES`, whose forwarded headers
+/// The peers named in `SIDEREAL_HTTP_TRUSTED_PROXIES`, whose forwarded headers
 /// the server believes. Each entry is a canonical address and its prefix
 /// length; a bare address has the full length.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -358,7 +365,7 @@ impl From<Vec<(IpAddr, u8)>> for TrustedProxies {
     }
 }
 
-/// Why `SIDEREAL_TRUSTED_PROXIES` cannot be used. The text never holds the
+/// Why `SIDEREAL_HTTP_TRUSTED_PROXIES` cannot be used. The text never holds the
 /// item, which may be a private address.
 #[derive(Debug, PartialEq, Eq)]
 pub enum TrustedProxiesError {
@@ -368,21 +375,22 @@ pub enum TrustedProxiesError {
 
 impl fmt::Display for TrustedProxiesError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::NotUnicode => "SIDEREAL_TRUSTED_PROXIES must be text",
-            Self::Malformed => {
-                "SIDEREAL_TRUSTED_PROXIES must be a comma-separated list of IPv4 or IPv6 \
+        match self {
+            Self::NotUnicode => write!(f, "{HTTP_TRUSTED_PROXIES} must be text"),
+            Self::Malformed => write!(
+                f,
+                "{HTTP_TRUSTED_PROXIES} must be a comma-separated list of IPv4 or IPv6 \
                  addresses and CIDR ranges"
-            }
-        })
+            ),
+        }
     }
 }
 
 impl std::error::Error for TrustedProxiesError {}
 
-/// The trusted proxies, when `SIDEREAL_TRUSTED_PROXIES` is set.
+/// The trusted proxies, when `SIDEREAL_HTTP_TRUSTED_PROXIES` is set.
 pub fn trusted_proxies_from_env() -> Result<TrustedProxies, TrustedProxiesError> {
-    trusted_proxies(std::env::var_os("SIDEREAL_TRUSTED_PROXIES").as_deref())
+    trusted_proxies(std::env::var_os(HTTP_TRUSTED_PROXIES).as_deref())
 }
 
 /// An unset or empty value trusts nobody.
@@ -617,11 +625,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let missing = web_root(Some(root.as_os_str())).unwrap_err();
         assert_eq!(missing, WebRootError::MissingFolder);
-        assert!(missing.to_string().contains("WEB_ROOT"));
+        assert!(missing.to_string().contains("SIDEREAL_HTTP_WEB_ROOT"));
         std::fs::create_dir_all(root.join("index.html")).unwrap();
         let no_index = web_root(Some(root.as_os_str())).unwrap_err();
         assert_eq!(no_index, WebRootError::MissingIndex);
-        assert!(no_index.to_string().contains("WEB_ROOT"));
+        assert!(no_index.to_string().contains("SIDEREAL_HTTP_WEB_ROOT"));
         std::fs::remove_dir(root.join("index.html")).unwrap();
         assert_eq!(
             web_root(Some(root.as_os_str())),
@@ -683,7 +691,7 @@ mod tests {
             let error = allowed_origins(Some(OsStr::new(item))).unwrap_err();
             let message = error.to_string();
             assert!(
-                message.contains("SIDEREAL_ALLOWED_ORIGINS"),
+                message.contains("SIDEREAL_HTTP_ALLOWED_ORIGINS"),
                 "{item}: {message}"
             );
             assert!(!message.contains("photos.example"), "{item}: {message}");
@@ -807,7 +815,7 @@ mod tests {
             let error = trusted_proxies(Some(OsStr::new(item))).unwrap_err();
             let message = error.to_string();
             assert!(
-                message.contains("SIDEREAL_TRUSTED_PROXIES"),
+                message.contains("SIDEREAL_HTTP_TRUSTED_PROXIES"),
                 "{item}: {message}"
             );
             assert!(!message.contains(item), "{item}: {message}");
@@ -885,7 +893,7 @@ mod tests {
         std::fs::remove_dir_all(&parent).unwrap();
     }
 
-    /// Checks `web` resolved once, as startup resolves `WEB_ROOT`.
+    /// Checks `web` resolved once, as startup resolves `SIDEREAL_HTTP_WEB_ROOT`.
     fn overlap(storage: &Path, web: &Path) -> Result<(), OverlapError> {
         let web = std::fs::canonicalize(web).unwrap();
         check_overlap(&StorageRoot::new(storage).unwrap(), &web)
@@ -896,7 +904,10 @@ mod tests {
         overlap_case("same", |parent| {
             let error = overlap(parent, parent).unwrap_err();
             assert!(error.to_string().contains("STORAGE_ROOT"), "{error}");
-            assert!(error.to_string().contains("WEB_ROOT"), "{error}");
+            assert!(
+                error.to_string().contains("SIDEREAL_HTTP_WEB_ROOT"),
+                "{error}"
+            );
         });
     }
 
@@ -927,7 +938,7 @@ mod tests {
 
     #[test]
     fn web_root_overlap_compares_the_resolved_root_it_is_given() {
-        // Startup resolves WEB_ROOT once. A folder replaced by a link after
+        // Startup resolves SIDEREAL_HTTP_WEB_ROOT once. A folder replaced by a link after
         // that must not change which folder the check compares.
         overlap_case("resolved", |parent| {
             let parent = std::fs::canonicalize(parent).unwrap();
