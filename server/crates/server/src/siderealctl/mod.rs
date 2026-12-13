@@ -5,7 +5,7 @@ use args::{Options, Parsed, Usage, USAGE};
 use prompts::{Refusal, State};
 use sidereal_core::{
     access::{ClaimError, Reset, ResetError, Source, Unavailable},
-    database::{Database, DatabaseError},
+    database::Database,
 };
 use std::io::{self, Write};
 
@@ -26,10 +26,11 @@ pub trait Terminal {
 
 /// Run one command line and answer its exit status: 0 done, 1 refused, 2 a
 /// usage error. `config` is read only once the command line is accepted, so
-/// help and usage never need a database.
+/// help and usage never need a database or valid settings. Its error,
+/// such as an old setting name that is still set, refuses the command.
 pub async fn run(
     args: impl IntoIterator<Item = String>,
-    config: impl FnOnce() -> Result<DatabaseConfig, DatabaseError>,
+    config: impl FnOnce() -> Result<DatabaseConfig, Box<dyn std::error::Error>>,
     terminal: &mut impl Terminal,
     out: &mut impl Write,
     err: &mut impl Write,
@@ -42,11 +43,11 @@ pub async fn run(
         Ok(Parsed::ResetAdminPassword(options)) => options,
         Err(Usage(message)) => return usage(err, &message),
     };
-    let database = match config() {
-        Ok(config) => Database::open(config.options, config.startup_timeout).await,
-        Err(error) => Err(error),
+    let config = match config() {
+        Ok(config) => config,
+        Err(error) => return refuse(err, &error.to_string()),
     };
-    let database = match database {
+    let database = match Database::open(config.options, config.startup_timeout).await {
         Ok(database) => database,
         Err(error) => return refuse(err, &error.to_string()),
     };

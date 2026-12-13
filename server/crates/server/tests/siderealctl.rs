@@ -1346,6 +1346,37 @@ mod spawned {
         }
     }
 
+    /// Run `siderealctl` with only `DATABASE_URL`, an old name, set.
+    fn with_old_database_url(args: &[&str]) -> Run {
+        let child = Command::new(env!("CARGO_BIN_EXE_siderealctl"))
+            .env_clear()
+            .env("DATABASE_URL", "postgres://sidereal:secret@db/sidereal")
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        finish(child)
+    }
+
+    #[test]
+    fn spawned_siderealctl_refuses_an_old_name() {
+        let run = with_old_database_url(&["reset-admin-password"]);
+        assert_ne!(run.status, 0);
+        assert!(run.err.contains("DATABASE_URL"), "{}", run.err);
+        assert!(run.err.contains("SIDEREAL_DATABASE_URL"), "{}", run.err);
+        assert!(!run.err.contains("secret"), "{}", run.err);
+        assert!(run.out.is_empty(), "{}", run.out);
+    }
+
+    #[test]
+    fn spawned_help_still_works_with_an_old_name_set() {
+        let run = with_old_database_url(&["--help"]);
+        assert_eq!(run.status, 0, "{}", run.err);
+        assert!(run.out.contains("reset-admin-password"), "{}", run.out);
+    }
+
     #[test]
     fn spawned_an_unknown_command_prints_the_usage() {
         let run = siderealctl(None, &["rotate-keys"], None);
