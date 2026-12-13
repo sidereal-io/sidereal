@@ -2,7 +2,7 @@
 
 The Rust workspace keeps database policy in `core`, public contracts in `plugin-abi`,
 and astronomy in `packs/astro`. The thin axum server wires these crates and serves
-`GET /healthz` and `GET /readyz`. It also serves the built web shell when `WEB_ROOT` names its folder.
+`GET /healthz` and `GET /readyz`. It also serves the built web shell when `SIDEREAL_HTTP_WEB_ROOT` names its folder.
 See [architecture](../docs/architecture.md) and [ADR-002](../docs/decisions/ADR-002-core-domain-pack-split.md).
 
 ## Prepare development and tests
@@ -15,7 +15,7 @@ From the repository root:
 
 ```sh
 mise run db-up
-export DATABASE_URL=$(mise run db-url)
+export SIDEREAL_DATABASE_URL=$(mise run db-url)
 export TEST_DATABASE_URL=$(mise run db-test-url)
 mise run server
 ```
@@ -36,7 +36,7 @@ curl localhost:5000/healthz  # 200 {"status":"ok"}
 curl localhost:5000/readyz   # 200 {"status":"ready"}, or 503 {"status":"not_ready"}
 ```
 
-`mise run dev` runs the server and web shell together, with the same exported `DATABASE_URL`.
+`mise run dev` runs the server and web shell together, with the same exported `SIDEREAL_DATABASE_URL`.
 Press Ctrl+C to stop both. If either one exits, the other stops too, and `mise run dev` exits with the first one's status.
 Prepare the fixture and exports before running it.
 
@@ -53,7 +53,7 @@ mise run db-clean      # Explicitly delete this fixture's volume and all its dat
 
 Database tests use unique temporary databases with a separate supervisor for cleanup
 on success and assertion failure. Missing or unreachable `TEST_DATABASE_URL` fails
-the gate; tests never fall back to `DATABASE_URL`.
+the gate; tests never fall back to `SIDEREAL_DATABASE_URL`.
 
 A Rust-only contributor can run cargo directly after preparing the same fixture.
 Build the preview helper, `sidereal-preview-worker`, before the server runs:
@@ -61,7 +61,7 @@ the server starts it from its own folder to make each image's preview, and an
 upload's preview run fails without it. `mise run server` builds both.
 
 ```sh
-export DATABASE_URL=$(mise run db-url)
+export SIDEREAL_DATABASE_URL=$(mise run db-url)
 export TEST_DATABASE_URL=$(mise run db-test-url)
 cd server
 cargo build -p sidereal-server --bin sidereal-server --bin sidereal-preview-worker
@@ -86,11 +86,11 @@ applications and manual schema additions out of this database.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `DATABASE_URL` | Required | Dedicated PostgreSQL connection URL |
-| `DATABASE_STARTUP_TIMEOUT_SECONDS` | `30` | Positive connection and startup-lock deadlines |
-| `DATABASE_MIGRATION_TIMEOUT_SECONDS` | `30` | Positive migration, statement, and database-lock deadlines |
-| `PORT` | `5000` | HTTP listen port |
-| `WEB_ROOT` | Unset: the server serves no files | Folder of built web shell files to serve. It must hold `index.html` |
+| `SIDEREAL_DATABASE_URL` | Required | Dedicated PostgreSQL connection URL |
+| `SIDEREAL_DATABASE_STARTUP_TIMEOUT_SECONDS` | `30` | Positive connection and startup-lock deadlines |
+| `SIDEREAL_DATABASE_MIGRATION_TIMEOUT_SECONDS` | `30` | Positive migration, statement, and database-lock deadlines |
+| `SIDEREAL_HTTP_PORT` | `5000` | HTTP listen port |
+| `SIDEREAL_HTTP_WEB_ROOT` | Unset: the server serves no files | Folder of built web shell files to serve. It must hold `index.html` |
 | `TEST_DATABASE_URL` | Required for tests | Separate test role with `CREATEDB`; never a production URL |
 | `SIDEREAL_DB_PORT` | Derived from checkout | Loopback port for fixture recipes |
 
@@ -101,15 +101,15 @@ for a trusted Compose network. `allow`, `prefer`, and `require` are rejected.
 Provide `sslrootcert` when verified TLS needs a private CA. Certificate failures
 never fall back to plaintext.
 
-With `WEB_ROOT` set, the server answers `GET` and `HEAD` requests with the matching
+With `SIDEREAL_HTTP_WEB_ROOT` set, the server answers `GET` and `HEAD` requests with the matching
 file, and `/` with `index.html`. An unknown path or a folder path returns 404. Startup
 checks the folder before it connects to the database, and fails when the folder is
 missing or holds no `index.html`. The server trusts the folder's contents and follows
 symbolic links, so only trusted users should be able to write to it. `mise run dev` leaves
-`WEB_ROOT` unset, because Vite serves the web shell in development.
+`SIDEREAL_HTTP_WEB_ROOT` unset, because Vite serves the web shell in development.
 
 The app image is built from the root `Dockerfile` with `docker build .` at the repository
-root. It holds the server and the built web shell, and sets `WEB_ROOT` itself. The
+root. It holds the server and the built web shell, and sets `SIDEREAL_HTTP_WEB_ROOT` itself. The
 [installation guide](../docs/install.md) runs it with Docker Compose.
 
 Startup validates version, ownership, migration history, logical schema, and privileges

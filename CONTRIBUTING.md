@@ -63,7 +63,7 @@ and the gate. Run each one as `mise run <task>` from the repo root.
 
 ```bash
 mise run db-up          # Start the isolated PostgreSQL fixture (Docker, Compose and OpenSSL required)
-export DATABASE_URL=$(mise run db-url)
+export SIDEREAL_DATABASE_URL=$(mise run db-url)
 export TEST_DATABASE_URL=$(mise run db-test-url)
 mise run dev            # Run the server and the web interface together; Ctrl-C stops both
 mise run server         # Run the server only
@@ -83,6 +83,13 @@ mise run instance-verify     # Build the app image and check a disposable Compos
 mise run external-db-verify  # Check external TLS startup and retained state after recreation (Docker required; not part of the gate)
 mise run target-clean        # Delete this worktree's server/target/ when it is over a size limit (not part of the gate)
 ```
+
+`mise run dev` and `mise run server` read `SIDEREAL_DATABASE_URL`. The server
+refuses to start while your shell still exports a setting under its name from
+before the `SIDEREAL_<SECTION>_<NAME>` scheme. Its error names each old name
+with its new name: unset or rename it in your shell. The install guide's
+[Settings](docs/install.md#settings) section lists every setting and every old
+name.
 
 `mise run target-clean` keeps each worktree's Rust build output under a size
 limit, 4096 MiB unless you set `SIDEREAL_TARGET_LIMIT_MIB`. See
@@ -263,12 +270,12 @@ branch's hook without asking. After you read the branch's changes, run
 
    ```
    sh server/scripts/db-fixture.sh up
-   export DATABASE_URL=$(sh server/scripts/db-fixture.sh url)
+   export SIDEREAL_DATABASE_URL=$(sh server/scripts/db-fixture.sh url)
    sh scripts/dev.sh
    ```
 
 Every route passes the same gate: `mise run check`, or its four commands by hand.
-Before you run it, prepare the PostgreSQL fixture and export `DATABASE_URL` and
+Before you run it, prepare the PostgreSQL fixture and export `SIDEREAL_DATABASE_URL` and
 `TEST_DATABASE_URL` using the commands under Development Commands.
 
 On both routes, some tasks need tools that mise does not install. Install them
@@ -545,7 +552,7 @@ test: add unit tests for image processing
 ```bash
 # Prepare the database prerequisite, then run every check
 mise run db-up
-export DATABASE_URL=$(mise run db-url)
+export SIDEREAL_DATABASE_URL=$(mise run db-url)
 export TEST_DATABASE_URL=$(mise run db-test-url)
 mise run check
 

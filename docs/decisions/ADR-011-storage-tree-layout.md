@@ -27,7 +27,7 @@ Any layout must satisfy five invariants:
 Split the store in two. The bytes of every `AssetVersion` live in a **protected internal object store the UI never lists, content-addressed by BLAKE3.** A browsable target/session/date tree is a **projection** over it, deferred until organize/move operators and domain facets exist. The internal store is the only part the first storage build ships:
 
 ```
-{STORAGE_ROOT}/
+{SIDEREAL_STORAGE_ROOT}/
   store/{h[0:2]}/{h[2:4]}/{h}   # h = hex BLAKE3 of the version's bytes
   tmp/{uuid}                     # ingest staging, same filesystem as store/
 ```
