@@ -83,7 +83,7 @@ Operator guidance SHALL show exporting these values before running development a
 ### Requirement: The instance check keeps to its own project and settings
 
 `mise run instance-verify` SHALL use its own Compose project name, its own image tag, its own generated password, and its own host port.
-It SHALL NOT read or change the `.env` file at the repo root. `POSTGRES_PASSWORD` and `SIDEREAL_HOST_PORT` values in the caller's shell SHALL NOT reach the disposable instance, and neither SHALL any old setting name that the `settings` capability lists.
+It SHALL NOT read or change the `.env` file at the repo root. `POSTGRES_PASSWORD` and `SIDEREAL_HOST_PORT` values in the caller's shell SHALL NOT reach the disposable instance, and neither SHALL the value of any old setting name that the `settings` capability lists. Compose may still put an old name in the container as an empty marker.
 
 #### Scenario: The caller's shell holds conflicting settings
 
@@ -97,7 +97,7 @@ It SHALL NOT read or change the `.env` file at the repo root. `POSTGRES_PASSWORD
 - **GIVEN** a shell that exports `SIDEREAL_PORT=5000` and `DATABASE_URL=postgres://elsewhere.invalid/x`
 - **WHEN** a contributor runs `mise run instance-verify`
 - **THEN** the command exits with status 0
-- **AND** `docker inspect` of the disposable `app` container shows neither `SIDEREAL_PORT` nor `DATABASE_URL` in its environment
+- **AND** `docker inspect` of the disposable `app` container shows `SIDEREAL_PORT` and `DATABASE_URL` absent or empty in its environment
 
 #### Scenario: Sam's own instance is running
 
