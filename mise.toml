@@ -88,7 +88,7 @@ run = "sh server/scripts/db-fixture.sh orphan-clean"
 # raw: Vite and the server see the terminal, and mise adds nothing to
 # their output.
 [tasks.server]
-description = "Run the server against DATABASE_URL (GET /healthz and /readyz)"
+description = "Run the server against SIDEREAL_DATABASE_URL (GET /healthz and /readyz)"
 run = "sh scripts/dev.sh server"
 raw = true
 

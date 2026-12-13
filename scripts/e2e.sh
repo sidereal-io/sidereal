@@ -7,12 +7,13 @@
 #   - a new database, sidereal_test_e2e_<random>, made through the
 #     fixture's test role;
 #   - a run folder from mktemp -d, holding an empty storage/ folder (the
-#     server's STORAGE_ROOT), one log for each server start (server-1.log,
+#     server's SIDEREAL_STORAGE_ROOT), one log for each server start (server-1.log,
 #     server-2.log, ...), server.pid and a ready-<n> file after each
 #     restart;
 #   - its own server and Vite, on ports derived from the checkout.
 # It never reuses a running `mise run dev`, and ignores an inherited
-# DATABASE_URL, STORAGE_ROOT and WEB_ROOT.
+# server setting, under its current name or a name from before the setting
+# scheme, such as SIDEREAL_DATABASE_URL or DATABASE_URL.
 #
 # A browser test restarts the server by sending SIGUSR1 to the process id
 # in SIDEREAL_E2E_RUNNER_PID; it waits for ready-<n> in
@@ -22,7 +23,13 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 cd "$root"
 . "$root/scripts/e2e-lib.sh"
 
-unset DATABASE_URL STORAGE_ROOT WEB_ROOT
+unset SIDEREAL_HTTP_PORT SIDEREAL_HTTP_WEB_ROOT SIDEREAL_HTTP_ALLOWED_ORIGINS \
+  SIDEREAL_HTTP_TRUSTED_PROXIES SIDEREAL_DATABASE_URL SIDEREAL_DATABASE_STARTUP_TIMEOUT_SECONDS \
+  SIDEREAL_DATABASE_MIGRATION_TIMEOUT_SECONDS SIDEREAL_STORAGE_ROOT \
+  PORT WEB_ROOT SIDEREAL_ALLOWED_ORIGINS SIDEREAL_TRUSTED_PROXIES DATABASE_URL \
+  DATABASE_STARTUP_TIMEOUT_SECONDS DATABASE_MIGRATION_TIMEOUT_SECONDS STORAGE_ROOT \
+  SIDEREAL_PORT SIDEREAL_BIND_ADDRESS SIDEREAL_STORAGE_PATH SIDEREAL_DATABASE_PATH \
+  SIDEREAL_DATABASE_TLS_PATH
 e2e_ports "$root"
 server_port=$e2e_server_port
 web_port=$e2e_web_port
@@ -60,7 +67,8 @@ restart_requested=
 # its own log, and records its process id.
 start_server() {
   starts=$((starts + 1))
-  PORT=$server_port DATABASE_URL=$database_url STORAGE_ROOT=$run_dir/storage \
+  SIDEREAL_HTTP_PORT=$server_port SIDEREAL_DATABASE_URL=$database_url \
+    SIDEREAL_STORAGE_ROOT=$run_dir/storage \
     server/target/debug/sidereal-server >"$run_dir/server-$starts.log" 2>&1 &
   server_pid=$!
   echo "$server_pid" >"$run_dir/server.pid"

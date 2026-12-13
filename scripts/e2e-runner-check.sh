@@ -96,13 +96,13 @@ removed() {
   if port_busy "$e2e_web_port"; then fail "something still listens on the Vite port"; fi
 }
 
-label="SIGUSR1 restarts the server, with an inherited DATABASE_URL and STORAGE_ROOT"
-start hold DATABASE_URL="$(sh server/scripts/db-fixture.sh url)" STORAGE_ROOT="$fx/elsewhere"
+label="SIGUSR1 restarts the server, with an inherited SIDEREAL_DATABASE_URL and SIDEREAL_STORAGE_ROOT"
+start hold SIDEREAL_DATABASE_URL="$(sh server/scripts/db-fixture.sh url)" SIDEREAL_STORAGE_ROOT="$fx/elsewhere"
 if held; then
   old=$(cat "$run/server.pid")
   if [ -r "/proc/$old/environ" ]; then
-    tr '\0' '\n' <"/proc/$old/environ" | grep -q '^DATABASE_URL=.*/sidereal_test_e2e_[0-9a-f]*?' ||
-      fail "the server's DATABASE_URL does not name a sidereal_test_e2e_ database"
+    tr '\0' '\n' <"/proc/$old/environ" | grep -q '^SIDEREAL_DATABASE_URL=.*/sidereal_test_e2e_[0-9a-f]*?' ||
+      fail "the server's SIDEREAL_DATABASE_URL does not name a sidereal_test_e2e_ database"
   fi
   kill -USR1 "$runner"
   if wait_for "$run/ready-1" 120; then
@@ -116,6 +116,16 @@ if held; then
   else
     fail "the runner did not write ready-1"
   fi
+  : >"$run/release"
+fi
+finished 120
+[ "$status" -eq 0 ] || fail "the run exited with status $status"
+[ ! -e "$fx/elsewhere" ] || fail "the run used the inherited SIDEREAL_STORAGE_ROOT"
+removed
+
+label="an inherited old DATABASE_URL and STORAGE_ROOT do not stop the server"
+start hold DATABASE_URL="$(sh server/scripts/db-fixture.sh url)" STORAGE_ROOT="$fx/elsewhere"
+if held; then
   : >"$run/release"
 fi
 finished 120

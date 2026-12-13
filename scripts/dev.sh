@@ -3,7 +3,7 @@
 # hand-install route run the same commands as `mise run server`, `web`
 # and `dev`.
 #
-#   sh scripts/dev.sh server   the server, against DATABASE_URL
+#   sh scripts/dev.sh server   the server, against SIDEREAL_DATABASE_URL
 #   sh scripts/dev.sh web      the web shell, after installing from the lockfile
 #   sh scripts/dev.sh          both; when either exits, the other stops too
 set -eu

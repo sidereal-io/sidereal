@@ -42,7 +42,7 @@ trap 'exit 143' TERM HUP
 
 fx=$(mktemp -d "${TMPDIR:-/tmp}/dev-proxy-check.XXXXXX")
 db_name=$(sh server/scripts/db-fixture.sh e2e-db-create)
-DATABASE_URL=$(sh server/scripts/db-fixture.sh e2e-db-url "$db_name") PORT=5901 \
+SIDEREAL_DATABASE_URL=$(sh server/scripts/db-fixture.sh e2e-db-url "$db_name") SIDEREAL_HTTP_PORT=5901 \
   server/target/debug/sidereal-server >"$fx/server.log" 2>&1 &
 server_pid=$!
 wait_for_server "$server_pid" "$fx/server.log" 5901 || {

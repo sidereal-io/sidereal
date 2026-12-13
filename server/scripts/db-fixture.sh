@@ -1,5 +1,5 @@
 #!/bin/sh
-# The fixture is always selected from this checkout, never DATABASE_URL.
+# The fixture is always selected from this checkout, never SIDEREAL_DATABASE_URL.
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 key=$(printf '%s' "$root" | cksum | awk '{print $1}')
