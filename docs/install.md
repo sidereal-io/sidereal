@@ -25,10 +25,10 @@ Claim it yourself before anyone else can. Choose one:
 - Open the web page right after the first start. It shows `healthy` and a form to claim the instance. Choose a username and a password.
 - Create the administrator at the terminal while only this machine can reach the instance:
 
-  1. When you [create your settings file](#create-your-settings-file), add `SIDEREAL_BIND_ADDRESS=127.0.0.1` to `.env`. The app then listens only on this machine.
+  1. When you [create your settings file](#create-your-settings-file), add `SIDEREAL_HOST_BIND_ADDRESS=127.0.0.1` to `.env`. The app then listens only on this machine.
   2. If a reverse proxy will serve the instance, keep its route to Sidereal off for now. Binding to `127.0.0.1` does not stop a proxy on this machine from passing visitors on.
   3. [Start the instance](#start-the-instance), then run `docker compose exec app siderealctl reset-admin-password`. See [Recover access](#recover-access).
-  4. Open access. Remove `SIDEREAL_BIND_ADDRESS` from `.env`, or keep it if a proxy on this machine will serve the instance. Run `docker compose up -d --wait`, then turn the proxy route on.
+  4. Open access. Remove `SIDEREAL_HOST_BIND_ADDRESS` from `.env`, or keep it if a proxy on this machine will serve the instance. Run `docker compose up -d --wait`, then turn the proxy route on.
 
 Do not publish the port to the internet. To reach the instance from outside your network, [put it behind a reverse proxy](#put-sidereal-behind-a-reverse-proxy).
 
@@ -52,26 +52,85 @@ The password must hold only letters and digits. Other characters can break the d
 
 Git ignores `.env`. Keep it private: it holds your password.
 
-| Setting | Default | Purpose |
-|---|---|---|
-| `POSTGRES_PASSWORD` | None | Required only by bundled mode; the database password |
-| `SIDEREAL_PORT` | `5000` | The port on your machine that the app listens on |
-| `SIDEREAL_BIND_ADDRESS` | `0.0.0.0` | The address on your machine that the app listens on. `127.0.0.1` keeps it off the network |
-| `SIDEREAL_TRUSTED_PROXIES` | Not set | Required behind a reverse proxy: the proxy's address as the app sees it |
-| `SIDEREAL_ALLOWED_ORIGINS` | Not set | Only for a proxy that rewrites the `Host` header: the public origin |
-| `COMPOSE_FILE` | `compose.yml` | Installation entry and optional overrides |
-| `COMPOSE_PROJECT_NAME` | The folder name | Instance name; also separates named volumes |
-| `DATABASE_URL` | None | Required only by the external entry file |
-| `SIDEREAL_STORAGE_PATH` | Not set | The host directory for managed storage, with `compose.storage-bind.yml` |
-| `SIDEREAL_DATABASE_PATH` | Not set | The host directory for PostgreSQL data, with `compose.database-bind.yml` |
-| `SIDEREAL_DATABASE_TLS_PATH` | Not set | Dedicated certificate directory, with `compose.database-tls.yml` |
+Each line of `.env` sets one setting. [Settings](#settings) lists every setting, its default and what it does.
 
 For the default bundled installation, leave optional settings unset to use Docker volumes.
 To choose host directories, see [Choose where your data lives](#choose-where-your-data-lives).
 
-Exported shell variables override `.env`, including `DATABASE_URL` and `COMPOSE_FILE`.
+Exported shell variables override `.env`, including `SIDEREAL_DATABASE_URL` and `COMPOSE_FILE`.
 Unset any development settings that should no longer apply before running Compose.
 See Docker's [variable precedence guidance](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/).
+
+## Settings
+
+Every Sidereal setting is named `SIDEREAL_<SECTION>_<NAME>`. The section is the first word after `SIDEREAL_`, and it says what the setting configures:
+
+| Section | Read by | What it configures |
+|---|---|---|
+| `http` | The server | How the app listens and which requests it believes |
+| `database` | The server | The PostgreSQL connection and its start-up limits |
+| `storage` | The server | Where managed storage lives inside the container |
+| `host` | Compose only | Your machine: published port, address and host directories |
+
+Compose reads the `host` settings and never passes them to the app. The server never reads a name that starts with `SIDEREAL_HOST_`.
+
+### Server settings
+
+| Setting | Section | Default | Purpose |
+|---|---|---|---|
+| `SIDEREAL_HTTP_PORT` | `http` | `5000` | The port the app listens on inside the container |
+| `SIDEREAL_HTTP_WEB_ROOT` | `http` | The image sets it to its built web pages | The folder of web pages the app serves. Unset outside the image: no pages are served |
+| `SIDEREAL_HTTP_TRUSTED_PROXIES` | `http` | Not set | Required behind a reverse proxy: the proxy's address as the app sees it |
+| `SIDEREAL_HTTP_ALLOWED_ORIGINS` | `http` | Not set | Only for a proxy that rewrites the `Host` header: the public origin |
+| `SIDEREAL_DATABASE_URL` | `database` | Set by `compose.yml` in bundled mode | The PostgreSQL connection URL. Required in `.env` by the external entry file |
+| `SIDEREAL_DATABASE_STARTUP_TIMEOUT_SECONDS` | `database` | `30` | How long start-up waits for the database |
+| `SIDEREAL_DATABASE_MIGRATION_TIMEOUT_SECONDS` | `database` | `30` | How long start-up waits for schema migrations |
+| `SIDEREAL_STORAGE_ROOT` | `storage` | Set by Compose to `/var/lib/sidereal/storage` | The managed storage folder inside the container. Unset outside Compose: the server runs without storage |
+
+In a Compose installation, set only `SIDEREAL_HTTP_TRUSTED_PROXIES`, `SIDEREAL_HTTP_ALLOWED_ORIGINS` and, in external mode, `SIDEREAL_DATABASE_URL` in `.env`. Compose and the image set the others.
+
+### Host settings
+
+| Setting | Section | Default | Purpose |
+|---|---|---|---|
+| `SIDEREAL_HOST_PORT` | `host` | `5000` | The port on your machine that the app listens on |
+| `SIDEREAL_HOST_BIND_ADDRESS` | `host` | `0.0.0.0` | The address on your machine that the app listens on. `127.0.0.1` keeps it off the network |
+| `SIDEREAL_HOST_STORAGE_PATH` | `host` | Not set | The host directory for managed storage. Required by `compose.storage-bind.yml` |
+| `SIDEREAL_HOST_DATABASE_PATH` | `host` | Not set | The host directory for PostgreSQL data. Required by `compose.database-bind.yml` |
+| `SIDEREAL_HOST_DATABASE_TLS_PATH` | `host` | Not set | Dedicated certificate directory. Required by `compose.database-tls.yml` |
+
+### Names that other software owns
+
+These names are exceptions to the scheme. Other software reads them, so they keep the names that software expects:
+
+| Name | Read by | Purpose |
+|---|---|---|
+| `POSTGRES_PASSWORD` | The PostgreSQL image | Required only by bundled mode; the database password |
+| `COMPOSE_FILE` | Docker Compose | Installation entry and optional overrides; default `compose.yml` |
+| `COMPOSE_PROJECT_NAME` | Docker Compose | Instance name; also separates named volumes; default the folder name |
+| `PGSSLROOTCERT`, `PGSSLCERT`, `PGSSLKEY` | The PostgreSQL client library in the server | Certificate files, when the database URL does not name them |
+
+### Settings renamed before the first release
+
+Earlier development builds used other names. An instance refuses to start while an old name is set to a value. The error names each old name that is still set, beside its new name. Rename each one in `.env`, and in any variable exported in your shell, then start again:
+
+| Old name | New name |
+|---|---|
+| `PORT` | `SIDEREAL_HTTP_PORT` |
+| `WEB_ROOT` | `SIDEREAL_HTTP_WEB_ROOT` |
+| `SIDEREAL_ALLOWED_ORIGINS` | `SIDEREAL_HTTP_ALLOWED_ORIGINS` |
+| `SIDEREAL_TRUSTED_PROXIES` | `SIDEREAL_HTTP_TRUSTED_PROXIES` |
+| `DATABASE_URL` | `SIDEREAL_DATABASE_URL` |
+| `DATABASE_STARTUP_TIMEOUT_SECONDS` | `SIDEREAL_DATABASE_STARTUP_TIMEOUT_SECONDS` |
+| `DATABASE_MIGRATION_TIMEOUT_SECONDS` | `SIDEREAL_DATABASE_MIGRATION_TIMEOUT_SECONDS` |
+| `STORAGE_ROOT` | `SIDEREAL_STORAGE_ROOT` |
+| `SIDEREAL_PORT` | `SIDEREAL_HOST_PORT` |
+| `SIDEREAL_BIND_ADDRESS` | `SIDEREAL_HOST_BIND_ADDRESS` |
+| `SIDEREAL_STORAGE_PATH` | `SIDEREAL_HOST_STORAGE_PATH` |
+| `SIDEREAL_DATABASE_PATH` | `SIDEREAL_HOST_DATABASE_PATH` |
+| `SIDEREAL_DATABASE_TLS_PATH` | `SIDEREAL_HOST_DATABASE_TLS_PATH` |
+
+An old name set to an empty value is ignored. When a bind override needs a host directory and finds only the old name, Compose stops before the app starts, and its error names both the new and the old name.
 
 ## Start the instance
 
@@ -120,7 +179,7 @@ A signed-in page also holds a WebSocket open to `/api/events`. Caddy passes WebS
 3. Add the address to `.env`. This step is required:
 
    ```dotenv
-   SIDEREAL_TRUSTED_PROXIES=172.18.0.1
+   SIDEREAL_HTTP_TRUSTED_PROXIES=172.18.0.1
    ```
 
    The setting takes a comma-separated list of IPv4 and IPv6 addresses and CIDR ranges. The app refuses to start when an item is not one of those.
@@ -128,7 +187,7 @@ A signed-in page also holds a WebSocket open to `/api/events`. Caddy passes WebS
 4. When Caddy runs on the same machine, keep plain HTTP off your network:
 
    ```dotenv
-   SIDEREAL_BIND_ADDRESS=127.0.0.1
+   SIDEREAL_HOST_BIND_ADDRESS=127.0.0.1
    ```
 
    The app then listens only on the machine itself, and the proxy is the only way in from outside.
@@ -139,10 +198,10 @@ A signed-in page also holds a WebSocket open to `/api/events`. Caddy passes WebS
    docker compose up -d --wait
    ```
 
-The app believes forwarded headers only from an address in `SIDEREAL_TRUSTED_PROXIES`. A request that carries `X-Forwarded-For` or `X-Forwarded-Proto` from any other address is refused with status 400 and this answer:
+The app believes forwarded headers only from an address in `SIDEREAL_HTTP_TRUSTED_PROXIES`. A request that carries `X-Forwarded-For` or `X-Forwarded-Proto` from any other address is refused with status 400 and this answer:
 
 ```json
-{"error":"untrusted proxy: set SIDEREAL_TRUSTED_PROXIES"}
+{"error":"untrusted proxy: set SIDEREAL_HTTP_TRUSTED_PROXIES"}
 ```
 
 If every page answers that, the address in step 3 is wrong or missing. The app writes nothing to its log for these requests. Check the address again with step 2. A device on your network that adds forwarded headers itself, such as a forwarding proxy, is refused the same way.
@@ -150,7 +209,7 @@ If every page answers that, the address in step 3 is wrong or missing. The app w
 Caddy keeps the browser's `Host` header, so the app accepts sign-in from the proxy's address without more settings. A proxy that rewrites `Host` also needs the public origin:
 
 ```dotenv
-SIDEREAL_ALLOWED_ORIGINS=https://photos.example.com
+SIDEREAL_HTTP_ALLOWED_ORIGINS=https://photos.example.com
 ```
 
 ## Sign-in limits
@@ -185,11 +244,11 @@ Copy `.env.example` to `.env` if you have not already done so, then set:
 ```dotenv
 COMPOSE_FILE=compose.external-db.yml
 COMPOSE_PROJECT_NAME=sidereal-external
-DATABASE_URL='postgres://sidereal:encoded-password@postgres.example.net:5432/sidereal?sslmode=verify-full'
+SIDEREAL_DATABASE_URL='postgres://sidereal:encoded-password@postgres.example.net:5432/sidereal?sslmode=verify-full'
 ```
 
 Replace the example address and credentials. External mode does not need `POSTGRES_PASSWORD`.
-It refuses a missing or empty `DATABASE_URL` before creating containers.
+It refuses a missing or empty `SIDEREAL_DATABASE_URL` before creating containers.
 Start with the usual command:
 
 ```sh
@@ -228,8 +287,8 @@ Append overrides to the selected entry in `.env`, for example:
 
 ```dotenv
 COMPOSE_FILE=compose.external-db.yml:compose.storage-bind.yml:compose.database-tls.yml
-SIDEREAL_STORAGE_PATH=/mnt/photos/sidereal-external-storage
-SIDEREAL_DATABASE_TLS_PATH=/srv/sidereal-database-tls
+SIDEREAL_HOST_STORAGE_PATH=/mnt/photos/sidereal-external-storage
+SIDEREAL_HOST_DATABASE_TLS_PATH=/srv/sidereal-database-tls
 ```
 
 Prepare each directory before starting. Storage preparation follows [Give the app access](#give-the-app-access).
@@ -264,8 +323,8 @@ For another CA, select `compose.database-tls.yml` and name its file explicitly:
 
 ```dotenv
 COMPOSE_FILE=compose.external-db.yml:compose.database-tls.yml
-SIDEREAL_DATABASE_TLS_PATH=/srv/sidereal-database-tls
-DATABASE_URL='postgres://sidereal:encoded-password@postgres.example.net:5432/sidereal?sslmode=verify-full&sslrootcert=/etc/sidereal/postgres/ca.crt'
+SIDEREAL_HOST_DATABASE_TLS_PATH=/srv/sidereal-database-tls
+SIDEREAL_DATABASE_URL='postgres://sidereal:encoded-password@postgres.example.net:5432/sidereal?sslmode=verify-full&sslrootcert=/etc/sidereal/postgres/ca.crt'
 ```
 
 The override mounts the existing dedicated directory read-only at `/etc/sidereal/postgres`.
@@ -303,7 +362,7 @@ An outage after startup leaves `/healthz` available while `/readyz` fails.
 Readiness recovers without restarting the app once PostgreSQL is usable again.
 Logs report readiness loss and recovery; see [Troubleshoot a failed start or an unhealthy app](#troubleshoot-a-failed-start-or-an-unhealthy-app).
 
-To rotate external credentials, change the password in PostgreSQL, update `DATABASE_URL` in `.env`, then recreate the app:
+To rotate external credentials, change the password in PostgreSQL, update `SIDEREAL_DATABASE_URL` in `.env`, then recreate the app:
 
 ```sh
 docker compose up -d --force-recreate --wait
@@ -373,16 +432,16 @@ Add the settings to `.env`, so every later command uses them. This example keeps
 
 ```sh
 COMPOSE_FILE=compose.yml:compose.storage-bind.yml:compose.database-bind.yml
-SIDEREAL_STORAGE_PATH=/mnt/photos/sidereal-storage
-SIDEREAL_DATABASE_PATH=/srv/sidereal-database
+SIDEREAL_HOST_STORAGE_PATH=/mnt/photos/sidereal-storage
+SIDEREAL_HOST_DATABASE_PATH=/srv/sidereal-database
 ```
 
 To move only one location, list only its file after `compose.yml`:
 
 | Keep in a host directory | `COMPOSE_FILE` | Path setting |
 |---|---|---|
-| Storage only | `compose.yml:compose.storage-bind.yml` | `SIDEREAL_STORAGE_PATH` |
-| Database only | `compose.yml:compose.database-bind.yml` | `SIDEREAL_DATABASE_PATH` |
+| Storage only | `compose.yml:compose.storage-bind.yml` | `SIDEREAL_HOST_STORAGE_PATH` |
+| Database only | `compose.yml:compose.database-bind.yml` | `SIDEREAL_HOST_DATABASE_PATH` |
 | Both | `compose.yml:compose.storage-bind.yml:compose.database-bind.yml` | Both |
 
 On Windows, separate the files with `;` instead of `:`, for example `compose.yml;compose.storage-bind.yml`.
@@ -407,7 +466,7 @@ Compose stops with an error that names the setting when a selected path is empty
 
 ### Host paths and container paths
 
-The app sees storage at `/var/lib/sidereal/storage`, whichever location you chose. Its error messages name that container path. It maps to `SIDEREAL_STORAGE_PATH` when you use the storage override, and to the `storage` volume otherwise.
+The app sees storage at `/var/lib/sidereal/storage`, whichever location you chose. Its error messages name that container path. It maps to `SIDEREAL_HOST_STORAGE_PATH` when you use the storage override, and to the `storage` volume otherwise.
 
 ### Stop before you change a mount
 
@@ -463,8 +522,8 @@ In external mode these commands manage only the app; the database service remain
 | Item | Where it lives | After `docker compose down --volumes` |
 |---|---|---|
 | `.env`, with your password and mount settings | The repository root | Kept |
-| Storage, with the storage marker | The `storage` volume, or `SIDEREAL_STORAGE_PATH` | Deleted from the volume. Kept in a host directory |
-| Bundled database, with the storage pairing | The `database` volume, or `SIDEREAL_DATABASE_PATH` | Deleted from the volume. Kept in a host directory |
+| Storage, with the storage marker | The `storage` volume, or `SIDEREAL_HOST_STORAGE_PATH` | Deleted from the volume. Kept in a host directory |
+| Bundled database, with the storage pairing | The `database` volume, or `SIDEREAL_HOST_DATABASE_PATH` | Deleted from the volume. Kept in a host directory |
 | External database, with the storage pairing | Your separate PostgreSQL service | Kept; managed by its administrator |
 
 Back up `.env` and both data locations together. The marker and the pairing must match when you restore them.
@@ -572,17 +631,17 @@ After an update, the database holds a newer migration history. An older app refu
 
 ### Give each instance its own project name
 
-Compose names an instance after the folder that holds `compose.yml`. Two clones in folders with the same name share their containers, volumes, and image. To run a second instance, set a different `COMPOSE_PROJECT_NAME` and a different `SIDEREAL_PORT` for it.
+Compose names an instance after the folder that holds `compose.yml`. Two clones in folders with the same name share their containers, volumes, and image. To run a second instance, set a different `COMPOSE_PROJECT_NAME` and a different `SIDEREAL_HOST_PORT` for it.
 
 ### Running the server outside the image
 
-The image sets `WEB_ROOT` to the folder that holds the built web pages. The app user cannot write to that folder.
+The image sets `SIDEREAL_HTTP_WEB_ROOT` to the folder that holds the built web pages. The app user cannot write to that folder.
 
-If you run the server without the image and set `WEB_ROOT` yourself, make sure only people you trust can write to that folder. The server serves whatever the folder holds, and it follows symbolic links.
+If you run the server without the image and set `SIDEREAL_HTTP_WEB_ROOT` yourself, make sure only people you trust can write to that folder. The server serves whatever the folder holds, and it follows symbolic links.
 
-Keep `STORAGE_ROOT` and `WEB_ROOT` apart. Anyone can read what the web folder serves, without signing in, so your originals must never be inside it. The server refuses to start when the two settings name the same folder, or when one folder holds the other, after it follows symbolic links. It cannot see a link or a mount that someone makes inside `WEB_ROOT` later. So make sure that no mount and no symbolic link exposes `STORAGE_ROOT` inside `WEB_ROOT`.
+Keep `SIDEREAL_STORAGE_ROOT` and `SIDEREAL_HTTP_WEB_ROOT` apart. Anyone can read what the web folder serves, without signing in, so your originals must never be inside it. The server refuses to start when the two settings name the same folder, or when one folder holds the other, after it follows symbolic links. It cannot see a link or a mount that someone makes inside `SIDEREAL_HTTP_WEB_ROOT` later. So make sure that no mount and no symbolic link exposes `SIDEREAL_STORAGE_ROOT` inside `SIDEREAL_HTTP_WEB_ROOT`.
 
-The server resolves `WEB_ROOT` once, when it starts. If `WEB_ROOT` is a symbolic link and you point it at a new build, the server keeps serving the old folder until you restart it.
+The server resolves `SIDEREAL_HTTP_WEB_ROOT` once, when it starts. If `SIDEREAL_HTTP_WEB_ROOT` is a symbolic link and you point it at a new build, the server keeps serving the old folder until you restart it.
 
 ## Troubleshoot a failed start or an unhealthy app
 
@@ -600,7 +659,7 @@ After correcting `.env`, run `docker compose up -d --wait` to apply the settings
 
 | Message starts with | Likely cause | Recovery step |
 |---|---|---|
-| `missing database configuration` | `DATABASE_URL` is absent | Set the dedicated PostgreSQL database URL |
+| `missing database configuration` | `SIDEREAL_DATABASE_URL` is absent | Set the dedicated PostgreSQL database URL |
 | `invalid database configuration` | Invalid URL, TLS mode, or timeout | Correct the named setting; timeout seconds must be positive |
 | `database TLS certificate file unreadable` | A certificate path is missing, unreadable, not a regular file, or larger than 1 MiB | Check `sslrootcert`, `sslcert`, and `sslkey` paths and read access inside the container |
 | `database unreachable` | DNS, a refused connection, a silent host, or PostgreSQL starting or shutting down | Start PostgreSQL or wait for it to become available |
@@ -613,8 +672,8 @@ After correcting `.env`, run `docker compose up -d --wait` to apply the settings
 | `database is not an empty or owned Sidereal database` | The URL names unrelated data or an unrecognized identity | Correct the URL to use this instance's dedicated database |
 | `incompatible migration history` | A newer release or damaged migration records | Use that newer release or a later one; investigate damaged or unexplained records while keeping all data as it is |
 | `incompatible database schema` | The schema differs from the expected Sidereal schema | Investigate the difference before restoring a known compatible copy of both data locations |
-| `database startup deadline exceeded` | A startup lock or later startup query stalled | Check competing starts and database locks before increasing `DATABASE_STARTUP_TIMEOUT_SECONDS` |
-| `database migration failed` | Migration permissions, a lock, or the migration deadline | Correct the reported cause in PostgreSQL's logs and restart; adjust `DATABASE_MIGRATION_TIMEOUT_SECONDS` if needed |
+| `database startup deadline exceeded` | A startup lock or later startup query stalled | Check competing starts and database locks before increasing `SIDEREAL_DATABASE_STARTUP_TIMEOUT_SECONDS` |
+| `database migration failed` | Migration permissions, a lock, or the migration deadline | Correct the reported cause in PostgreSQL's logs and restart; adjust `SIDEREAL_DATABASE_MIGRATION_TIMEOUT_SECONDS` if needed |
 | `storage` or `invalid storage configuration` | A missing mount, damaged or mismatched marker, or denied storage operation | Stop the instance and restore the matching mount and app-user access; follow [Startup checks your storage](#startup-checks-your-storage) |
 
 Deleting volumes or data directories is never a recovery step: it destroys the library.
