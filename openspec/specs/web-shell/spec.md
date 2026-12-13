@@ -117,7 +117,7 @@ In development, the web shell SHALL request the server's health at `/healthz` an
 #### Scenario: The end-to-end runner names another server
 
 - **GIVEN** nothing listens on port 5000
-- **WHEN** a tester starts the server with `PORT=5901` and the web shell with `SIDEREAL_DEV_PROXY_TARGET=http://localhost:5901` and `--port 5902`
+- **WHEN** a tester starts the server with `SIDEREAL_HTTP_PORT=5901` and the web shell with `SIDEREAL_DEV_PROXY_TARGET=http://localhost:5901` and `--port 5902`
 - **AND** runs `curl -s http://localhost:5902/healthz`
 - **THEN** the output is `{"status":"ok"}`
 

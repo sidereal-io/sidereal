@@ -8,11 +8,11 @@ Sam can start Sidereal against a dedicated PostgreSQL database and retain its mi
 
 ### Requirement: Explicit database configuration
 
-The server SHALL require `DATABASE_URL` for a dedicated PostgreSQL 18 database. It SHALL reject missing, malformed, or unsupported configuration before database writes.
+The server SHALL require `SIDEREAL_DATABASE_URL` for a dedicated PostgreSQL 18 database. It SHALL reject missing, malformed, or unsupported configuration before database writes.
 Errors SHALL identify the failure category without exposing credentials, connection strings, or raw database errors.
 
 #### Scenario: Missing configuration
-- **WHEN** Sam starts the server without `DATABASE_URL`
+- **WHEN** Sam starts the server without `SIDEREAL_DATABASE_URL`
 - **THEN** the process exits unsuccessfully and reports missing database configuration
 
 #### Scenario: Unsupported PostgreSQL
@@ -26,7 +26,7 @@ Errors SHALL identify the failure category without exposing credentials, connect
 ### Requirement: Database deadlines are configurable and bounded
 
 The server SHALL exit unsuccessfully when startup exceeds its configured connection deadline, defaulting to 30 seconds.
-`DATABASE_STARTUP_TIMEOUT_SECONDS` and `DATABASE_MIGRATION_TIMEOUT_SECONDS` SHALL accept positive seconds and default to 30.
+`SIDEREAL_DATABASE_STARTUP_TIMEOUT_SECONDS` and `SIDEREAL_DATABASE_MIGRATION_TIMEOUT_SECONDS` SHALL accept positive seconds and default to 30.
 Invalid timeout values SHALL fail before connecting.
 
 #### Scenario: Unavailable database
@@ -251,13 +251,13 @@ When startup cannot open its database connection, the server SHALL report which 
 
 #### Scenario: PostgreSQL is not running
 
-- **WHEN** Sam starts the server with `DATABASE_URL` naming a loopback port where nothing listens
+- **WHEN** Sam starts the server with `SIDEREAL_DATABASE_URL` naming a loopback port where nothing listens
 - **THEN** the process exits unsuccessfully
 - **AND** its output starts with `database unreachable`
 
 #### Scenario: The host name does not resolve
 
-- **WHEN** Sam starts the server with a `DATABASE_URL` host under the `.invalid` domain
+- **WHEN** Sam starts the server with a `SIDEREAL_DATABASE_URL` host under the `.invalid` domain
 - **THEN** the process exits unsuccessfully and its output starts with `database unreachable`
 
 #### Scenario: The host never answers
@@ -325,7 +325,7 @@ A failed connection SHALL leave database objects and rows unchanged.
 ### Requirement: Certificate files are checked before connecting
 
 Before it connects, startup SHALL read every certificate or key file that the configuration names.
-That includes `sslrootcert`, `sslcert`, and `sslkey` in `DATABASE_URL`, and the `PGSSLROOTCERT`, `PGSSLCERT`, and `PGSSLKEY` environment variables.
+That includes `sslrootcert`, `sslcert`, and `sslkey` in `SIDEREAL_DATABASE_URL`, and the `PGSSLROOTCERT`, `PGSSLCERT`, and `PGSSLKEY` environment variables.
 A certificate given inline as PEM text needs no file.
 When a named file is missing, cannot be read, is not a regular file, or is too large, startup SHALL fail without opening a database connection.
 

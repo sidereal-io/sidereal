@@ -39,7 +39,7 @@ The `db` service SHALL report healthy only when PostgreSQL accepts TCP connectio
 
 ### Requirement: The app connects and migrates through the foundation's startup path
 
-The `app` service SHALL connect to the `db` service with the foundation's `DATABASE_URL` setting and `sslmode=disable`.
+The `app` service SHALL connect to the `db` service with the foundation's `SIDEREAL_DATABASE_URL` setting and `sslmode=disable`.
 The app SHALL apply migrations through the foundation's startup path. The Compose file SHALL run no other migration step.
 Storage initialization SHALL run during app startup without a separate command.
 
@@ -47,7 +47,7 @@ Storage initialization SHALL run during app startup without a separate command.
 
 - **WHEN** a first start has reached readiness
 - **AND** a tester counts the rows of `_sqlx_migrations` where `success` is true, through `docker compose exec db psql`
-- **THEN** the count is 5
+- **THEN** the count is 6
 
 ### Requirement: The operator supplies the database password
 
@@ -124,21 +124,21 @@ The logs of both services SHALL NOT contain the database password or the connect
 
 ### Requirement: The server serves the built web shell from a configured folder
 
-The server SHALL read the optional `WEB_ROOT` setting, which names a folder of built web shell files.
-With `WEB_ROOT` set, the server SHALL answer `GET` and `HEAD` requests with the matching file under that folder, except at an asset page address, which the requirement "An asset page address is reserved in the web root" covers. It SHALL answer `/` with `index.html`.
-Without `WEB_ROOT`, the server SHALL serve no files and SHALL answer as it did before this change.
+The server SHALL read the optional `SIDEREAL_HTTP_WEB_ROOT` setting, which names a folder of built web shell files.
+With `SIDEREAL_HTTP_WEB_ROOT` set, the server SHALL answer `GET` and `HEAD` requests with the matching file under that folder, except at an asset page address (see "An asset page address is reserved in the web root"). It SHALL answer `/` with `index.html`.
+Without `SIDEREAL_HTTP_WEB_ROOT`, the server SHALL serve no files and SHALL answer as it did before this change.
 
 #### Scenario: The home page loads
 
-- **GIVEN** a server running with `WEB_ROOT` set to a built web shell
+- **GIVEN** a server running with `SIDEREAL_HTTP_WEB_ROOT` set to a built web shell
 - **WHEN** a tester runs `curl -si http://localhost:5000/`
 - **THEN** the status is 200
 - **AND** the `Content-Type` header starts with `text/html`
-- **AND** the body equals the `index.html` file in `WEB_ROOT`
+- **AND** the body equals the `index.html` file in `SIDEREAL_HTTP_WEB_ROOT`
 
 #### Scenario: The setting is absent
 
-- **WHEN** Sam starts the server without `WEB_ROOT` and a tester requests `GET /`
+- **WHEN** Sam starts the server without `SIDEREAL_HTTP_WEB_ROOT` and a tester requests `GET /`
 - **THEN** the status is 404
 - **AND** `GET /healthz` still returns `200 {"status":"ok"}`
 
@@ -149,14 +149,14 @@ The server SHALL answer 404 for a path that matches no file, except an asset pag
 
 #### Scenario: An unknown path is not found
 
-- **GIVEN** a server running with `WEB_ROOT` set to a built web shell
+- **GIVEN** a server running with `SIDEREAL_HTTP_WEB_ROOT` set to a built web shell
 - **WHEN** a tester requests `GET /no-such-page`
 - **THEN** the status is 404
 - **AND** the body does not equal `index.html`
 
 #### Scenario: A request names a folder
 
-- **GIVEN** a server running with `WEB_ROOT` set to a built web shell that holds an `assets` folder
+- **GIVEN** a server running with `SIDEREAL_HTTP_WEB_ROOT` set to a built web shell that holds an `assets` folder
 - **AND** a tester has added the file `assets/index.html` to it
 - **WHEN** a tester runs `curl -si http://localhost:5000/assets` and `curl -si http://localhost:5000/assets/`
 - **THEN** both statuses are 404
@@ -165,61 +165,61 @@ The server SHALL answer 404 for a path that matches no file, except an asset pag
 
 ### Requirement: An API path is never a web shell path
 
-A path under `/api` is not a web shell path. The API SHALL answer it, as the requirement "The app exposes only static files and health probes" says, and never with a file from `WEB_ROOT`.
+A path under `/api` is not a web shell path. The API SHALL answer it, as the requirement "The app exposes only static files and health probes" says, and never with a file from `SIDEREAL_HTTP_WEB_ROOT`.
 
 #### Scenario: An API path does not fall back to the web shell
 
-- **GIVEN** a server running with `WEB_ROOT` set to a built web shell
+- **GIVEN** a server running with `SIDEREAL_HTTP_WEB_ROOT` set to a built web shell
 - **WHEN** a tester requests `GET /api/assets` with no cookie
 - **THEN** the status is 401
 - **AND** the body does not equal `index.html`
 
-### Requirement: A request path stays inside WEB_ROOT
+### Requirement: A request path stays inside the web root
 
-The server SHALL NOT let a request path leave `WEB_ROOT`, for example with `..` segments. It SHALL NOT list a folder's contents.
+The server SHALL NOT let a request path leave `SIDEREAL_HTTP_WEB_ROOT`, for example with `..` segments. It SHALL NOT list a folder's contents.
 
 #### Scenario: A path tries to leave the folder
 
-- **GIVEN** a file named `secret.txt` in the parent folder of `WEB_ROOT`
+- **GIVEN** a file named `secret.txt` in the parent folder of `SIDEREAL_HTTP_WEB_ROOT`
 - **WHEN** a tester runs `curl -si --path-as-is http://localhost:5000/../secret.txt` and `curl -si http://localhost:5000/%2e%2e/secret.txt`
 - **THEN** neither status is 200
 - **AND** neither body contains the contents of `secret.txt`
 
 ### Requirement: The web shell folder is trusted and read-only to the app
 
-The server SHALL treat the contents of `WEB_ROOT` as trusted. Whoever can write to that folder decides what the server serves.
+The server SHALL treat the contents of `SIDEREAL_HTTP_WEB_ROOT` as trusted. Whoever can write to that folder decides what the server serves.
 The app image SHALL hold the web shell in a folder that the app user cannot write.
 
 #### Scenario: The app user cannot change the web shell
 
 - **GIVEN** a running instance
-- **WHEN** a tester runs `docker compose exec app sh -c 'touch "$WEB_ROOT/probe"'`
+- **WHEN** a tester runs `docker compose exec app sh -c 'touch "$SIDEREAL_HTTP_WEB_ROOT/probe"'`
 - **THEN** the command exits with a non-zero status
 
 ### Requirement: The health probes win over web shell files
 
-`/healthz` and `/readyz` SHALL keep their documented answers, whatever files `WEB_ROOT` holds.
+`/healthz` and `/readyz` SHALL keep their documented answers, whatever files `SIDEREAL_HTTP_WEB_ROOT` holds.
 
 #### Scenario: A file shadows a health probe
 
-- **GIVEN** `WEB_ROOT` holds files named `healthz` and `readyz`
+- **GIVEN** `SIDEREAL_HTTP_WEB_ROOT` holds files named `healthz` and `readyz`
 - **WHEN** a tester requests `GET /healthz` and `GET /readyz` on a ready server
 - **THEN** the bodies are `{"status":"ok"}` and `{"status":"ready"}`
 
-### Requirement: The server checks WEB_ROOT before it connects to the database
+### Requirement: The server checks the web root before it connects to the database
 
-With `WEB_ROOT` set, the server SHALL check the folder before it connects to the database. It SHALL exit unsuccessfully when the folder is missing or holds no `index.html`.
+With `SIDEREAL_HTTP_WEB_ROOT` set, the server SHALL check the folder before it connects to the database. It SHALL exit unsuccessfully when the folder is missing or holds no `index.html`.
 
 #### Scenario: The folder is missing
 
 - **GIVEN** an empty dedicated database
-- **WHEN** Sam starts the server with `WEB_ROOT` set to a path that does not exist
-- **THEN** the process exits with a non-zero status, and its output names `WEB_ROOT`
+- **WHEN** Sam starts the server with `SIDEREAL_HTTP_WEB_ROOT` set to a path that does not exist
+- **THEN** the process exits with a non-zero status, and its output names `SIDEREAL_HTTP_WEB_ROOT`
 - **AND** the database still holds no application table
 
 ### Requirement: The app image serves the web shell and the health probes on one origin
 
-The app image SHALL hold the server binary, the `siderealctl` binary and the built web shell. It SHALL set `WEB_ROOT` to the web shell's folder.
+The app image SHALL hold the server binary, the `siderealctl` binary and the built web shell. It SHALL set `SIDEREAL_HTTP_WEB_ROOT` to the web shell's folder.
 The browser SHALL reach the home screen and the health probes on the app's own origin. The app SHALL send no `Access-Control-Allow-Origin` header.
 
 #### Scenario: The browser shows the server's health
@@ -295,9 +295,9 @@ Every route under `/api` other than the claim and sign-in routes SHALL answer 40
 
 ### Requirement: Only the app port is published
 
-The `app` service SHALL publish container port 5000 on host port 5000, on the host address `SIDEREAL_BIND_ADDRESS`, which defaults to `0.0.0.0`, every host interface.
-`SIDEREAL_PORT` SHALL change the host port.
-`SIDEREAL_BIND_ADDRESS` SHALL change the host address, so that `127.0.0.1` publishes the port to the host alone.
+The `app` service SHALL publish container port 5000 on host port 5000, on the host address `SIDEREAL_HOST_BIND_ADDRESS`, which defaults to `0.0.0.0`, every host interface.
+`SIDEREAL_HOST_PORT` SHALL change the host port.
+`SIDEREAL_HOST_BIND_ADDRESS` SHALL change the host address, so that `127.0.0.1` publishes the port to the host alone.
 The `db` service SHALL publish no host port. Only the `app` service SHALL reach the database, over the Compose network.
 
 #### Scenario: The database has no host port
@@ -308,20 +308,20 @@ The `db` service SHALL publish no host port. Only the `app` service SHALL reach 
 
 #### Scenario: The app listens on the default port
 
-- **GIVEN** a running instance with `SIDEREAL_PORT` and `SIDEREAL_BIND_ADDRESS` unset
+- **GIVEN** a running instance with `SIDEREAL_HOST_PORT` and `SIDEREAL_HOST_BIND_ADDRESS` unset
 - **WHEN** a tester runs `docker compose port app 5000`
 - **THEN** the output is `0.0.0.0:5000`
 
 #### Scenario: The operator changes the host port
 
-- **GIVEN** a `.env` file that sets `SIDEREAL_PORT=5080`
+- **GIVEN** a `.env` file that sets `SIDEREAL_HOST_PORT=5080`
 - **WHEN** Sam starts the instance and runs `curl -s http://localhost:5080/healthz`
 - **THEN** the output is `{"status":"ok"}`
 - **AND** nothing that the instance started listens on host port 5000
 
 #### Scenario: The operator binds to the host alone
 
-- **GIVEN** a `.env` file that sets `SIDEREAL_BIND_ADDRESS=127.0.0.1`
+- **GIVEN** a `.env` file that sets `SIDEREAL_HOST_BIND_ADDRESS=127.0.0.1`
 - **WHEN** a tester runs `docker compose config` and reads the `app` service's `ports`
 - **THEN** the one published port has `host_ip` `127.0.0.1` and `published` `5000`
 
@@ -368,7 +368,7 @@ This retention contract SHALL hold for named volumes and supported bind mounts.
 
 The `app` service SHALL mount a named volume at `/var/lib/sidereal/storage` by default.
 The storage bind override SHALL mount the selected host directory at that same target.
-Compose SHALL set `STORAGE_ROOT` to that target.
+Compose SHALL set `SIDEREAL_STORAGE_ROOT` to that target.
 The app user SHALL be able to create, sync, and delete files there.
 
 #### Scenario: The app user can write to storage
@@ -432,7 +432,7 @@ The guide SHALL cover these points:
 
 The installation guide `docs/install.md` SHALL cover these points:
 
-- that Sam claims the instance right after the first start, by opening the web page or by running `siderealctl reset-admin-password` first, because the claim is open to the first visitor until then, and how to keep the first start private for the terminal route: set `SIDEREAL_BIND_ADDRESS=127.0.0.1` and keep any reverse-proxy route off until the administrator exists.
+- that Sam claims the instance right after the first start, by opening the web page or by running `siderealctl reset-admin-password` first, because the claim is open to the first visitor until then, and how to keep the first start private for the terminal route: set `SIDEREAL_HOST_BIND_ADDRESS=127.0.0.1` and keep any reverse-proxy route off until the administrator exists.
 
 #### Scenario: The guide warns about open access
 
@@ -444,26 +444,26 @@ The installation guide `docs/install.md` SHALL cover these points:
 The installation guide `docs/install.md` SHALL cover these points:
 
 - how to put the instance behind a reverse proxy that terminates TLS, with a Caddy example;
-- that the proxy's address, as the app sees it, must be listed in `SIDEREAL_TRUSTED_PROXIES`, and how to find that one address for a proxy on the same machine and for one elsewhere;
+- that the proxy's address, as the app sees it, must be listed in `SIDEREAL_HTTP_TRUSTED_PROXIES`, and how to find that one address for a proxy on the same machine and for one elsewhere;
 - that requests carrying forwarded headers from an unlisted address are refused.
 
 #### Scenario: The guide shows a reverse proxy
 
 - **WHEN** a reviewer reads `docs/install.md`
-- **THEN** it has a section whose heading contains `reverse proxy`, which holds a Caddyfile example and names `SIDEREAL_TRUSTED_PROXIES` and `SIDEREAL_BIND_ADDRESS`
+- **THEN** it has a section whose heading contains `reverse proxy`, which holds a Caddyfile example and names `SIDEREAL_HTTP_TRUSTED_PROXIES` and `SIDEREAL_HOST_BIND_ADDRESS`
 
 ### Requirement: The guide explains the bind address and allowed origins behind a proxy
 
 The installation guide `docs/install.md` SHALL cover these points:
 
-- that `SIDEREAL_BIND_ADDRESS=127.0.0.1` keeps the plain-HTTP port off the network when the proxy runs on the same machine;
-- that `SIDEREAL_ALLOWED_ORIGINS` is optional and needed only when a proxy rewrites the `Host` header.
+- that `SIDEREAL_HOST_BIND_ADDRESS=127.0.0.1` keeps the plain-HTTP port off the network when the proxy runs on the same machine;
+- that `SIDEREAL_HTTP_ALLOWED_ORIGINS` is optional and needed only when a proxy rewrites the `Host` header.
 
 #### Scenario: The guide explains when allowed origins are needed
 
 - **WHEN** a reviewer reads the reverse-proxy section of `docs/install.md`
-- **THEN** it says that `SIDEREAL_BIND_ADDRESS=127.0.0.1` keeps the plain-HTTP port off the network when the proxy runs on the same machine
-- **AND** it names `SIDEREAL_ALLOWED_ORIGINS` as optional, needed only when a proxy rewrites the `Host` header
+- **THEN** it says that `SIDEREAL_HOST_BIND_ADDRESS=127.0.0.1` keeps the plain-HTTP port off the network when the proxy runs on the same machine
+- **AND** it names `SIDEREAL_HTTP_ALLOWED_ORIGINS` as optional, needed only when a proxy rewrites the `Host` header
 
 ### Requirement: The guide states the sign-in limits
 
@@ -495,13 +495,13 @@ The installation guide `docs/install.md` SHALL cover these points:
 
 The installation guide `docs/install.md` SHALL cover these points:
 
-- that a server run outside the image needs a `WEB_ROOT` folder that only trusted users can write;
+- that a server run outside the image needs a `SIDEREAL_HTTP_WEB_ROOT` folder that only trusted users can write;
 - that changing `POSTGRES_PASSWORD` after the first start does not change the database's password.
 
 #### Scenario: The guide states the two warnings
 
 - **WHEN** a reviewer reads `docs/install.md`
-- **THEN** it says that a server run outside the image needs a `WEB_ROOT` folder that only trusted users can write
+- **THEN** it says that a server run outside the image needs a `SIDEREAL_HTTP_WEB_ROOT` folder that only trusted users can write
 - **AND** it says that changing `POSTGRES_PASSWORD` after the first start does not change the database's password
 
 ### Requirement: The guide tells the operator how to prepare host directories
@@ -551,8 +551,8 @@ The installation guide `docs/install.md` SHALL cover these points:
 ### Requirement: Operators can select persistent host directories independently
 
 The repo SHALL provide `compose.storage-bind.yml` and `compose.database-bind.yml` beside `compose.yml`.
-The storage override SHALL require a nonempty `SIDEREAL_STORAGE_PATH`.
-The database override SHALL require a nonempty `SIDEREAL_DATABASE_PATH`.
+The storage override SHALL require a nonempty `SIDEREAL_HOST_STORAGE_PATH`.
+The database override SHALL require a nonempty `SIDEREAL_HOST_DATABASE_PATH`.
 The operator SHALL select overrides through retained `COMPOSE_FILE` configuration or equivalent explicit `-f` arguments.
 Both overrides SHALL work independently and together without changing the other service's selected mount.
 
@@ -570,7 +570,7 @@ The app SHALL retain UID/GID `10001:10001` and existing capability restrictions.
 
 #### Scenario: A relative storage path
 
-- **GIVEN** `SIDEREAL_STORAGE_PATH` set to a relative path
+- **GIVEN** `SIDEREAL_HOST_STORAGE_PATH` set to a relative path
 - **WHEN** a tester resolves Compose with the storage override
 - **THEN** the bind source is that path resolved against the Compose project directory
 - **AND** the `app` service's environment names no host path
@@ -715,68 +715,68 @@ It SHALL confirm that the successful migration records and the storage pairing a
 
 ### Requirement: Compose passes the access settings to the app
 
-The `app` service SHALL pass `SIDEREAL_TRUSTED_PROXIES` and `SIDEREAL_ALLOWED_ORIGINS` from the Compose environment to the container, each unset in the container when it is unset in `.env` and the shell. Compose SHALL set no default for either. `.env.example` SHALL show both, commented out, with `SIDEREAL_BIND_ADDRESS`.
+The `app` service SHALL pass `SIDEREAL_HTTP_TRUSTED_PROXIES` and `SIDEREAL_HTTP_ALLOWED_ORIGINS` from the Compose environment to the container, each unset in the container when it is unset in `.env` and the shell. Compose SHALL set no default for either. `.env.example` SHALL show both, commented out, with `SIDEREAL_HOST_BIND_ADDRESS`.
 
 #### Scenario: Unset stays unset
 
 - **WHEN** a tester runs `docker compose config` with neither variable set
-- **THEN** the `app` service's `environment` holds neither `SIDEREAL_TRUSTED_PROXIES` nor `SIDEREAL_ALLOWED_ORIGINS` with a value
+- **THEN** the `app` service's `environment` holds neither `SIDEREAL_HTTP_TRUSTED_PROXIES` nor `SIDEREAL_HTTP_ALLOWED_ORIGINS` with a value
 
 #### Scenario: A value passes through
 
-- **GIVEN** a `.env` file that sets `SIDEREAL_TRUSTED_PROXIES=172.18.0.1` and `SIDEREAL_ALLOWED_ORIGINS=https://photos.example`
+- **GIVEN** a `.env` file that sets `SIDEREAL_HTTP_TRUSTED_PROXIES=172.18.0.1` and `SIDEREAL_HTTP_ALLOWED_ORIGINS=https://photos.example`
 - **WHEN** a tester runs `docker compose config`
-- **THEN** the `app` service's `environment` holds `SIDEREAL_TRUSTED_PROXIES: 172.18.0.1` and `SIDEREAL_ALLOWED_ORIGINS: https://photos.example`
+- **THEN** the `app` service's `environment` holds `SIDEREAL_HTTP_TRUSTED_PROXIES: 172.18.0.1` and `SIDEREAL_HTTP_ALLOWED_ORIGINS: https://photos.example`
 
 ### Requirement: The web shell answers an asset page address with index.html
 
-With `WEB_ROOT` set, the server SHALL answer `GET` and `HEAD` requests for
-`/assets/<id>` with status 200 and the `index.html` file in `WEB_ROOT`, where
+With `SIDEREAL_HTTP_WEB_ROOT` set, the server SHALL answer `GET` and `HEAD` requests for
+`/assets/<id>` with status 200 and the `index.html` file in `SIDEREAL_HTTP_WEB_ROOT`, where
 `<id>` is 36 characters: lowercase hexadecimal digits in groups of 8, 4, 4, 4
 and 12, separated by hyphens. It SHALL do so whether or not an Asset has that
 id, and without a session. The answer SHALL hold no library data.
 
 #### Scenario: The asset page address loads the web shell
-- **GIVEN** a server running with `WEB_ROOT` set to a built web shell
+- **GIVEN** a server running with `SIDEREAL_HTTP_WEB_ROOT` set to a built web shell
 - **WHEN** a tester runs `curl -si http://localhost:5000/assets/0b6f3c2e-8d1a-4f7b-9c3e-2a5d6e7f8091` with no cookie
 - **THEN** the status is 200
 - **AND** the `Content-Type` header starts with `text/html`
-- **AND** the body equals the `index.html` file in `WEB_ROOT`
+- **AND** the body equals the `index.html` file in `SIDEREAL_HTTP_WEB_ROOT`
 
 #### Scenario: A HEAD request for the asset page address
-- **GIVEN** a server running with `WEB_ROOT` set to a built web shell
+- **GIVEN** a server running with `SIDEREAL_HTTP_WEB_ROOT` set to a built web shell
 - **WHEN** a tester runs `curl -sI http://localhost:5000/assets/0b6f3c2e-8d1a-4f7b-9c3e-2a5d6e7f8091` with no cookie
 - **THEN** the status is 200, the `Content-Type` header starts with `text/html`, and the response has no body
 
 ### Requirement: An asset page address is reserved in the web root
 
-A file or folder in `WEB_ROOT` whose path is an asset page address SHALL NOT
+A file or folder in `SIDEREAL_HTTP_WEB_ROOT` whose path is an asset page address SHALL NOT
 be served; the address SHALL answer with `index.html`. A request path that
 is not an asset page address as written, but becomes one once its
 percent-encoding is decoded and its empty and `.` segments are dropped, as
 the file service does, SHALL answer 404. Every other file in
-`WEB_ROOT` SHALL still be served at its own path.
+`SIDEREAL_HTTP_WEB_ROOT` SHALL still be served at its own path.
 
 #### Scenario: The web shell's own files still load
-- **GIVEN** a server running with `WEB_ROOT` set to a built web shell
+- **GIVEN** a server running with `SIDEREAL_HTTP_WEB_ROOT` set to a built web shell
 - **WHEN** a tester requests each script and stylesheet path that `index.html` names, with `GET` and with `HEAD`
-- **THEN** each status is 200 and each `GET` body equals the file at that path in `WEB_ROOT`
+- **THEN** each status is 200 and each `GET` body equals the file at that path in `SIDEREAL_HTTP_WEB_ROOT`
 
 #### Scenario: A file at an asset page address is not served
-- **GIVEN** a server running with `WEB_ROOT` set to a built web shell
+- **GIVEN** a server running with `SIDEREAL_HTTP_WEB_ROOT` set to a built web shell
 - **AND** a tester has added a file at `assets/0b6f3c2e-8d1a-4f7b-9c3e-2a5d6e7f8091` in it
 - **WHEN** a tester requests `/assets/0b6f3c2e-8d1a-4f7b-9c3e-2a5d6e7f8091`
-- **THEN** the status is 200 and the body equals the `index.html` file in `WEB_ROOT`, not the added file
+- **THEN** the status is 200 and the body equals the `index.html` file in `SIDEREAL_HTTP_WEB_ROOT`, not the added file
 
 #### Scenario: An encoded spelling of an asset page address
-- **GIVEN** a server running with `WEB_ROOT` set to a built web shell
+- **GIVEN** a server running with `SIDEREAL_HTTP_WEB_ROOT` set to a built web shell
 - **AND** a tester has added a file at `assets/0b6f3c2e-8d1a-4f7b-9c3e-2a5d6e7f8091` in it
 - **WHEN** a tester runs `curl -si --path-as-is http://localhost:5000/assets/%30b6f3c2e-8d1a-4f7b-9c3e-2a5d6e7f8091`
 - **THEN** the status is 404
 - **AND** the body is neither the added file nor `index.html`
 
 #### Scenario: Other paths under /assets are not asset pages
-- **GIVEN** a server running with `WEB_ROOT` set to a built web shell
+- **GIVEN** a server running with `SIDEREAL_HTTP_WEB_ROOT` set to a built web shell
 - **WHEN** a tester requests `/assets/not-an-id`, `/assets/0B6F3C2E-8D1A-4F7B-9C3E-2A5D6E7F8091` and `/assets/0b6f3c2e-8d1a-4f7b-9c3e-2a5d6e7f8091/original`
 - **THEN** each status is 404
 - **AND** no body equals `index.html`

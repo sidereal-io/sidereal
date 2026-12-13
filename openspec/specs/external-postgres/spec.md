@@ -18,7 +18,7 @@ It SHALL use the image's readiness health check without a database service depen
 
 #### Scenario: Only external credentials are present
 
-- **GIVEN** a valid external `DATABASE_URL` and no `POSTGRES_PASSWORD`
+- **GIVEN** a valid external `SIDEREAL_DATABASE_URL` and no `POSTGRES_PASSWORD`
 - **WHEN** Sam resolves the external entry with `docker compose config`
 - **THEN** the command exits successfully and the services list contains only `app`
 - **AND** the volumes list contains only `storage`
@@ -27,29 +27,29 @@ It SHALL use the image's readiness health check without a database service depen
 ### Requirement: Both entries share one app definition
 
 Both entries SHALL extend the shared app definition in `compose.app.yml`.
-Except for `DATABASE_URL` and the bundled database dependency, their resolved app settings SHALL match.
+Except for `SIDEREAL_DATABASE_URL` and the bundled database dependency, their resolved app settings SHALL match.
 
 #### Scenario: App settings match
 
 - **WHEN** a tester resolves bundled and external configurations with valid settings
-- **THEN** their complete app configurations match after excluding `DATABASE_URL` and the bundled database dependency
+- **THEN** their complete app configurations match after excluding `SIDEREAL_DATABASE_URL` and the bundled database dependency
 
 ### Requirement: Compose requires and forwards the external connection URL
 
-External mode SHALL require a nonempty `DATABASE_URL` during Compose configuration validation, before creating containers.
+External mode SHALL require a nonempty `SIDEREAL_DATABASE_URL` during Compose configuration validation, before creating containers.
 It SHALL forward the configured URL unchanged, including encoded credentials and query parameters.
 It SHALL NOT add or override transport settings in that URL.
 
 #### Scenario: External credentials are missing or empty
 
-- **WHEN** Sam resolves external mode with `DATABASE_URL` unset or empty
-- **THEN** `docker compose config` exits unsuccessfully and names `DATABASE_URL`
+- **WHEN** Sam resolves external mode with `SIDEREAL_DATABASE_URL` unset or empty
+- **THEN** `docker compose config` exits unsuccessfully and names `SIDEREAL_DATABASE_URL`
 
 #### Scenario: The URL contains encoded credentials and TLS settings
 
-- **GIVEN** a `DATABASE_URL` containing encoded credentials and certificate query parameters
+- **GIVEN** a `SIDEREAL_DATABASE_URL` containing encoded credentials and certificate query parameters
 - **WHEN** Sam resolves the external entry
-- **THEN** the app's resolved `DATABASE_URL` equals the supplied value
+- **THEN** the app's resolved `SIDEREAL_DATABASE_URL` equals the supplied value
 
 ### Requirement: External mode permits the existing storage override
 
@@ -60,7 +60,7 @@ Combining that override with the external entry SHALL fail Compose configuration
 
 #### Scenario: Choose managed storage independently
 
-- **GIVEN** a directory selected through `SIDEREAL_STORAGE_PATH`
+- **GIVEN** a directory selected through `SIDEREAL_HOST_STORAGE_PATH`
 - **WHEN** Sam resolves external mode with the storage and TLS overrides
 - **THEN** the app's storage mount resolves to that host directory at `/var/lib/sidereal/storage`
 - **AND** its bind settings disable source-directory creation
@@ -74,14 +74,14 @@ Combining that override with the external entry SHALL fail Compose configuration
 ### Requirement: Operators can mount database certificates read-only
 
 The repo SHALL provide the optional override `compose.database-tls.yml`.
-It SHALL require a nonempty `SIDEREAL_DATABASE_TLS_PATH` and mount that host directory read-only at `/etc/sidereal/postgres`.
+It SHALL require a nonempty `SIDEREAL_HOST_DATABASE_TLS_PATH` and mount that host directory read-only at `/etc/sidereal/postgres`.
 It SHALL disable source-directory creation and refuse a missing host directory.
 Without this override, the app SHALL NOT require a certificate directory setting.
 
 #### Scenario: The certificate directory setting is missing or empty
 
-- **WHEN** Sam resolves the TLS override with `SIDEREAL_DATABASE_TLS_PATH` unset or empty
-- **THEN** `docker compose config` exits unsuccessfully and names `SIDEREAL_DATABASE_TLS_PATH`
+- **WHEN** Sam resolves the TLS override with `SIDEREAL_HOST_DATABASE_TLS_PATH` unset or empty
+- **THEN** `docker compose config` exits unsuccessfully and names `SIDEREAL_HOST_DATABASE_TLS_PATH`
 
 #### Scenario: The host certificate directory is absent
 
@@ -91,7 +91,7 @@ Without this override, the app SHALL NOT require a certificate directory setting
 
 ### Requirement: Certificate paths are container paths
 
-Sam SHALL name certificate files using container-visible paths in `DATABASE_URL`.
+Sam SHALL name certificate files using container-visible paths in `SIDEREAL_DATABASE_URL`.
 The override SHALL NOT change the TLS mode, elevate privileges, or modify certificate permissions.
 
 #### Scenario: A private CA is available to the app
@@ -121,7 +121,7 @@ Compose SHALL run no separate database-provisioning or migration command.
 
 `docs/install.md` SHALL explain entry-file selection, `.env` settings, and network access from the app container.
 It SHALL describe URL encoding, literal `.env` quoting, shell-variable precedence, and credential exposure in `docker compose config` output.
-It SHALL explain the optional certificate mount and use of container-visible paths in `DATABASE_URL`.
+It SHALL explain the optional certificate mount and use of container-visible paths in `SIDEREAL_DATABASE_URL`.
 
 #### Scenario: Select the external entry and its overrides
 
@@ -173,4 +173,3 @@ Cleanup SHALL remove only resources created by that verification run.
 - **WHEN** the external verification recipe runs
 - **THEN** no verification container uses those connection URLs or mounts those paths
 - **AND** operator services, settings files, and data remain unchanged
-
