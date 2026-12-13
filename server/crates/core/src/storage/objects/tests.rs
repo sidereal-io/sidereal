@@ -204,7 +204,10 @@ mod ingest_staging {
             .unwrap();
         let error = ObjectStore::open(&root, id).unwrap_err();
         assert_eq!(error.problem(), &Problem::Replaced);
-        assert!(error.to_string().contains("STORAGE_ROOT"), "{error}");
+        assert!(
+            error.to_string().contains("SIDEREAL_STORAGE_ROOT"),
+            "{error}"
+        );
         assert_eq!(names(&current), [MARKER]);
         assert_eq!(names(&moved), [MARKER]);
     }

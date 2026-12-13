@@ -13,7 +13,7 @@ mod test_support;
 use test_support::TestDatabase;
 
 mod common;
-use common::WebRoot;
+use common::{WebRoot, WithoutOldNames};
 
 #[tokio::test]
 async fn health_routes_are_fixed_and_methods_do_not_mutate() {
@@ -103,12 +103,13 @@ fn startup_errors_do_not_disclose_credentials_or_bind_http() {
         ),
     ] {
         let mut command = Command::new(env!("CARGO_BIN_EXE_sidereal-server"));
+        command.without_old_names();
         command
-            .env_remove("DATABASE_URL")
+            .env_remove("SIDEREAL_DATABASE_URL")
             .env("SIDEREAL_HTTP_PORT", port.to_string())
-            .env("DATABASE_STARTUP_TIMEOUT_SECONDS", "1");
+            .env("SIDEREAL_DATABASE_STARTUP_TIMEOUT_SECONDS", "1");
         if let Some(value) = value {
-            command.env("DATABASE_URL", value);
+            command.env("SIDEREAL_DATABASE_URL", value);
         }
         let output = command.output().unwrap();
         assert!(!output.status.success());
@@ -128,8 +129,9 @@ fn startup_errors_do_not_disclose_credentials_or_bind_http() {
         assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
     }
     let mut command = Command::new(env!("CARGO_BIN_EXE_sidereal-server"));
+    command.without_old_names();
     command.env(
-        "DATABASE_URL",
+        "SIDEREAL_DATABASE_URL",
         "postgres://distinctive-user:distinctive-password@localhost/database?sslmode=prefer",
     );
     let output = command.output().unwrap();
@@ -147,8 +149,9 @@ fn authentication_errors_are_safe() {
         .password("distinctive-authentication-secret");
     let url = options.to_url_lossy().to_string();
     let output = Command::new(env!("CARGO_BIN_EXE_sidereal-server"))
-        .env("DATABASE_URL", &url)
-        .env("DATABASE_STARTUP_TIMEOUT_SECONDS", "2")
+        .without_old_names()
+        .env("SIDEREAL_DATABASE_URL", &url)
+        .env("SIDEREAL_DATABASE_STARTUP_TIMEOUT_SECONDS", "2")
         .output()
         .unwrap();
     assert!(!output.status.success());
@@ -264,7 +267,8 @@ async fn bad_web_root_fails_before_the_database_changes() {
     std::fs::remove_file(root.path.join("index.html")).unwrap();
     for web_root in [root.path.join("no-such-folder"), root.path.clone()] {
         let output = Command::new(env!("CARGO_BIN_EXE_sidereal-server"))
-            .env("DATABASE_URL", &url)
+            .without_old_names()
+            .env("SIDEREAL_DATABASE_URL", &url)
             .env("SIDEREAL_HTTP_WEB_ROOT", &web_root)
             .output()
             .unwrap();
@@ -297,10 +301,11 @@ fn assert_startup_cause(options: sqlx::postgres::PgConnectOptions, phrase: &str)
     url.query_pairs_mut().clear().extend_pairs(pairs);
     let url = url.to_string();
     let output = Command::new(env!("CARGO_BIN_EXE_sidereal-server"))
-        .env("DATABASE_URL", &url)
-        .env("DATABASE_STARTUP_TIMEOUT_SECONDS", "1")
+        .without_old_names()
+        .env("SIDEREAL_DATABASE_URL", &url)
+        .env("SIDEREAL_DATABASE_STARTUP_TIMEOUT_SECONDS", "1")
         .env_remove("SIDEREAL_HTTP_WEB_ROOT")
-        .env_remove("STORAGE_ROOT")
+        .env_remove("SIDEREAL_STORAGE_ROOT")
         .output()
         .unwrap();
     assert!(!output.status.success());

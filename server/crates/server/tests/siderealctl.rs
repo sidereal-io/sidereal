@@ -869,7 +869,7 @@ mod spawned {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         if let Some(url) = url {
-            command.env("DATABASE_URL", url);
+            command.env("SIDEREAL_DATABASE_URL", url);
         }
         command.spawn().unwrap()
     }

@@ -24,7 +24,7 @@ pub enum DatabaseError {
 impl fmt::Display for DatabaseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let action = match self {
-            Self::MissingConfiguration => "set DATABASE_URL to a dedicated PostgreSQL 18 database",
+            Self::MissingConfiguration => "set SIDEREAL_DATABASE_URL to a dedicated PostgreSQL 18 database",
             Self::Configuration => "check PostgreSQL URL, verified TLS mode, and positive timeout seconds",
             Self::Connection => "check service availability, credentials, and TLS certificate settings",
             Self::Unreachable => "start the PostgreSQL service or wait for it to become available",
@@ -37,8 +37,8 @@ impl fmt::Display for DatabaseError {
             Self::Ownership => "use a dedicated database; existing data was not adopted",
             Self::History => "use a compatible Sidereal binary; do not reset existing data",
             Self::Schema => "restore the expected dedicated Sidereal schema",
-            Self::StartupDeadline => "check connectivity and competing startup locks or increase DATABASE_STARTUP_TIMEOUT_SECONDS",
-            Self::Migration => "check permissions and database locks or increase DATABASE_MIGRATION_TIMEOUT_SECONDS; restart after correcting the cause",
+            Self::StartupDeadline => "check connectivity and competing startup locks or increase SIDEREAL_DATABASE_STARTUP_TIMEOUT_SECONDS",
+            Self::Migration => "check permissions and database locks or increase SIDEREAL_DATABASE_MIGRATION_TIMEOUT_SECONDS; restart after correcting the cause",
             Self::Pending => "start the server first; it applies the migrations",
         };
         write!(f, "{}: {action}", self.label())

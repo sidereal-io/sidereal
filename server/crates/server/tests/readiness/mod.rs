@@ -19,10 +19,11 @@ struct Server {
 impl Server {
     async fn start(options: sqlx::postgres::PgConnectOptions) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_sidereal-server"))
-            .env("DATABASE_URL", options.to_url_lossy().as_str())
+            .without_old_names()
+            .env("SIDEREAL_DATABASE_URL", options.to_url_lossy().as_str())
             .env("SIDEREAL_HTTP_PORT", "0")
             .env_remove("SIDEREAL_HTTP_WEB_ROOT")
-            .env_remove("STORAGE_ROOT")
+            .env_remove("SIDEREAL_STORAGE_ROOT")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()

@@ -1,5 +1,7 @@
 //! Parse configuration before connecting. Never retain URLs in error values.
-use crate::settings::{HTTP_ALLOWED_ORIGINS, HTTP_TRUSTED_PROXIES, HTTP_WEB_ROOT};
+use crate::settings::{
+    self, HTTP_ALLOWED_ORIGINS, HTTP_TRUSTED_PROXIES, HTTP_WEB_ROOT, STORAGE_ROOT,
+};
 use sidereal_core::{
     database::DatabaseError,
     storage::{StorageError, StorageRoot},
@@ -28,11 +30,11 @@ pub struct DatabaseConfig {
 impl DatabaseConfig {
     pub fn from_env() -> Result<Self, DatabaseError> {
         Self::parse(
-            std::env::var("DATABASE_URL").ok().as_deref(),
-            std::env::var("DATABASE_STARTUP_TIMEOUT_SECONDS")
+            std::env::var(settings::DATABASE_URL).ok().as_deref(),
+            std::env::var(settings::DATABASE_STARTUP_TIMEOUT_SECONDS)
                 .ok()
                 .as_deref(),
-            std::env::var("DATABASE_MIGRATION_TIMEOUT_SECONDS")
+            std::env::var(settings::DATABASE_MIGRATION_TIMEOUT_SECONDS)
                 .ok()
                 .as_deref(),
         )
@@ -172,14 +174,15 @@ pub fn web_root(value: Option<&OsStr>) -> Result<Option<PathBuf>, WebRootError> 
     Ok(Some(root))
 }
 
-/// `STORAGE_ROOT` and `SIDEREAL_HTTP_WEB_ROOT` name the same folder, or one holds the other.
+/// `SIDEREAL_STORAGE_ROOT` and `SIDEREAL_HTTP_WEB_ROOT` name the same folder, or one holds the other.
 #[derive(Debug, PartialEq, Eq)]
 pub struct OverlapError;
 
 impl fmt::Display for OverlapError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(
-            "STORAGE_ROOT and SIDEREAL_HTTP_WEB_ROOT must not overlap: the web root serves its files to anyone, so managed storage must be neither the web root, inside it, nor the folder that holds it; move one of them, then restart",
+        write!(
+            f,
+            "{STORAGE_ROOT} and {HTTP_WEB_ROOT} must not overlap: the web root serves its files to anyone, so managed storage must be neither the web root, inside it, nor the folder that holds it; move one of them, then restart",
         )
     }
 }
@@ -199,9 +202,9 @@ pub fn check_overlap(storage: &StorageRoot, web_root: &Path) -> Result<(), Overl
     }
 }
 
-/// The managed storage root, when `STORAGE_ROOT` is set.
+/// The managed storage root, when `SIDEREAL_STORAGE_ROOT` is set.
 pub fn storage_root_from_env() -> Result<Option<StorageRoot>, StorageError> {
-    storage_root(std::env::var_os("STORAGE_ROOT").as_deref())
+    storage_root(std::env::var_os(STORAGE_ROOT).as_deref())
 }
 
 /// Unset runs database-only. Set but empty or relative is an error, unlike
@@ -903,7 +906,10 @@ mod tests {
     fn web_root_overlap_refuses_the_same_folder() {
         overlap_case("same", |parent| {
             let error = overlap(parent, parent).unwrap_err();
-            assert!(error.to_string().contains("STORAGE_ROOT"), "{error}");
+            assert!(
+                error.to_string().contains("SIDEREAL_STORAGE_ROOT"),
+                "{error}"
+            );
             assert!(
                 error.to_string().contains("SIDEREAL_HTTP_WEB_ROOT"),
                 "{error}"

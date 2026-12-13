@@ -1,5 +1,5 @@
-//! The server binary validates STORAGE_ROOT before PostgreSQL, pairs storage
-//! before binding HTTP, and serves database-only when STORAGE_ROOT is unset.
+//! The server binary validates SIDEREAL_STORAGE_ROOT before PostgreSQL, pairs storage
+//! before binding HTTP, and serves database-only when SIDEREAL_STORAGE_ROOT is unset.
 use sqlx::{ConnectOptions, Connection, PgConnection};
 use std::{
     io::{Read, Write},
@@ -12,6 +12,9 @@ use std::{
 #[path = "../../core/src/database/test_support.rs"]
 mod test_support;
 use test_support::TestDatabase;
+
+mod common;
+use common::WithoutOldNames;
 
 const MARKER: &str = ".sidereal-storage.json";
 
@@ -59,14 +62,18 @@ fn free_port() -> u16 {
 
 fn server(db: &TestDatabase, port: u16, storage: Option<&Path>) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_sidereal-server"));
+    command.without_old_names();
     command
-        .env("DATABASE_URL", db.options.to_url_lossy().to_string())
+        .env(
+            "SIDEREAL_DATABASE_URL",
+            db.options.to_url_lossy().to_string(),
+        )
         .env("SIDEREAL_HTTP_PORT", port.to_string())
-        .env("DATABASE_STARTUP_TIMEOUT_SECONDS", "3")
+        .env("SIDEREAL_DATABASE_STARTUP_TIMEOUT_SECONDS", "3")
         .env_remove("SIDEREAL_HTTP_WEB_ROOT")
-        .env_remove("STORAGE_ROOT");
+        .env_remove("SIDEREAL_STORAGE_ROOT");
     if let Some(storage) = storage {
-        command.env("STORAGE_ROOT", storage);
+        command.env("SIDEREAL_STORAGE_ROOT", storage);
     }
     command
 }
@@ -228,7 +235,7 @@ async fn storage_pairs_before_serving_and_missing_markers_refuse() {
     assert_eq!(stored_id(&db).await.as_deref(), Some(id.as_str()));
 }
 
-/// Run the server with `STORAGE_ROOT` and `SIDEREAL_HTTP_WEB_ROOT` set to a failed exit,
+/// Run the server with `SIDEREAL_STORAGE_ROOT` and `SIDEREAL_HTTP_WEB_ROOT` set to a failed exit,
 /// and check it never bound HTTP.
 fn refused_with_web_root(db: &TestDatabase, storage: &Path, web_root: &Path) -> String {
     let port = free_port();
@@ -248,7 +255,7 @@ fn web_folder(path: &Path) {
 }
 
 fn assert_overlap_refused(stderr: &str) {
-    assert!(stderr.contains("STORAGE_ROOT"), "{stderr}");
+    assert!(stderr.contains("SIDEREAL_STORAGE_ROOT"), "{stderr}");
     assert!(stderr.contains("SIDEREAL_HTTP_WEB_ROOT"), "{stderr}");
 }
 

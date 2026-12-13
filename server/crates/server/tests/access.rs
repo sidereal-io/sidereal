@@ -25,7 +25,7 @@ mod test_support;
 use test_support::TestDatabase;
 
 mod common;
-use common::WebRoot;
+use common::{WebRoot, WithoutOldNames};
 
 const PASSWORD: &str = "correct-horse-battery";
 
@@ -1065,7 +1065,7 @@ mod secure_cookie {
 
 /// A running server binary, killed when the test ends.
 mod spawned {
-    use super::TestDatabase;
+    use super::{TestDatabase, WithoutOldNames};
     use sqlx::ConnectOptions;
     use std::{
         io::{Read, Write},
@@ -1094,11 +1094,15 @@ mod spawned {
                 .unwrap()
                 .port();
             let child = Command::new(env!("CARGO_BIN_EXE_sidereal-server"))
-                .env("DATABASE_URL", db.options.to_url_lossy().to_string())
+                .without_old_names()
+                .env(
+                    "SIDEREAL_DATABASE_URL",
+                    db.options.to_url_lossy().to_string(),
+                )
                 .env("SIDEREAL_HTTP_PORT", port.to_string())
-                .env("DATABASE_STARTUP_TIMEOUT_SECONDS", "10")
+                .env("SIDEREAL_DATABASE_STARTUP_TIMEOUT_SECONDS", "10")
                 .env_remove("SIDEREAL_HTTP_WEB_ROOT")
-                .env_remove("STORAGE_ROOT")
+                .env_remove("SIDEREAL_STORAGE_ROOT")
                 .env_remove("SIDEREAL_HTTP_ALLOWED_ORIGINS")
                 .env_remove("SIDEREAL_HTTP_TRUSTED_PROXIES")
                 .envs(env.iter().copied())
@@ -1302,10 +1306,14 @@ mod allowed_origins_at_start {
     async fn a_malformed_item_stops_the_server_before_the_database() {
         let db = TestDatabase::new();
         let mut child = Command::new(env!("CARGO_BIN_EXE_sidereal-server"))
-            .env("DATABASE_URL", db.options.to_url_lossy().to_string())
+            .without_old_names()
+            .env(
+                "SIDEREAL_DATABASE_URL",
+                db.options.to_url_lossy().to_string(),
+            )
             .env("SIDEREAL_HTTP_PORT", "0")
             .env_remove("SIDEREAL_HTTP_WEB_ROOT")
-            .env_remove("STORAGE_ROOT")
+            .env_remove("SIDEREAL_STORAGE_ROOT")
             .env(
                 "SIDEREAL_HTTP_ALLOWED_ORIGINS",
                 "https://distinctive.example/",
@@ -1368,10 +1376,14 @@ mod spawned_trusted_proxy {
     async fn spawned_trusted_proxy_malformed_item_stops_the_server_before_the_database() {
         let db = TestDatabase::new();
         let mut child = Command::new(env!("CARGO_BIN_EXE_sidereal-server"))
-            .env("DATABASE_URL", db.options.to_url_lossy().to_string())
+            .without_old_names()
+            .env(
+                "SIDEREAL_DATABASE_URL",
+                db.options.to_url_lossy().to_string(),
+            )
             .env("SIDEREAL_HTTP_PORT", "0")
             .env_remove("SIDEREAL_HTTP_WEB_ROOT")
-            .env_remove("STORAGE_ROOT")
+            .env_remove("SIDEREAL_STORAGE_ROOT")
             .env_remove("SIDEREAL_HTTP_ALLOWED_ORIGINS")
             .env("SIDEREAL_HTTP_TRUSTED_PROXIES", "proxy.example")
             .stdout(Stdio::null())

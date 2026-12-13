@@ -42,3 +42,36 @@ impl Drop for WebRoot {
         let _ = std::fs::remove_dir_all(&self.parent);
     }
 }
+
+/// The thirteen setting names from before `SIDEREAL_<SECTION>_<NAME>`,
+/// from the `settings` spec's table.
+pub const OLD_NAMES: [&str; 13] = [
+    "PORT",
+    "WEB_ROOT",
+    "SIDEREAL_ALLOWED_ORIGINS",
+    "SIDEREAL_TRUSTED_PROXIES",
+    "DATABASE_URL",
+    "DATABASE_STARTUP_TIMEOUT_SECONDS",
+    "DATABASE_MIGRATION_TIMEOUT_SECONDS",
+    "STORAGE_ROOT",
+    "SIDEREAL_PORT",
+    "SIDEREAL_BIND_ADDRESS",
+    "SIDEREAL_STORAGE_PATH",
+    "SIDEREAL_DATABASE_PATH",
+    "SIDEREAL_DATABASE_TLS_PATH",
+];
+
+/// Removes every old name from a test server's environment, so a
+/// contributor's exported `DATABASE_URL` or `PORT` cannot reach it.
+pub trait WithoutOldNames {
+    fn without_old_names(&mut self) -> &mut Self;
+}
+
+impl WithoutOldNames for std::process::Command {
+    fn without_old_names(&mut self) -> &mut Self {
+        for name in OLD_NAMES {
+            self.env_remove(name);
+        }
+        self
+    }
+}

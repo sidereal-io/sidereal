@@ -131,7 +131,7 @@ impl Instance {
         self.lines.lock().unwrap().clone()
     }
 
-    /// A server started without `STORAGE_ROOT`.
+    /// A server started without `SIDEREAL_STORAGE_ROOT`.
     async fn without_storage() -> Self {
         let db = TestDatabase::new();
         let database = initialize(db.options.clone(), SECONDS, SECONDS)
@@ -1480,7 +1480,7 @@ mod original {
         let instance = Instance::new().await;
         let (id, _) = instance.uploaded("nebula.png", PNG).await;
         // The same database and session, served by a server started
-        // without STORAGE_ROOT.
+        // without SIDEREAL_STORAGE_ROOT.
         let database =
             sidereal_core::database::Database::open(instance.db.options.clone(), SECONDS)
                 .await
