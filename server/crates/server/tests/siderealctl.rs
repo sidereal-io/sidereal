@@ -1364,8 +1364,14 @@ mod spawned {
     fn spawned_siderealctl_refuses_an_old_name() {
         let run = with_old_database_url(&["reset-admin-password"]);
         assert_ne!(run.status, 0);
-        assert!(run.err.contains("DATABASE_URL"), "{}", run.err);
-        assert!(run.err.contains("SIDEREAL_DATABASE_URL"), "{}", run.err);
+        // The missing-configuration error names SIDEREAL_DATABASE_URL too,
+        // so only the pair proves the old name was refused.
+        assert!(
+            run.err
+                .contains("DATABASE_URL is now SIDEREAL_DATABASE_URL"),
+            "{}",
+            run.err
+        );
         assert!(!run.err.contains("secret"), "{}", run.err);
         assert!(run.out.is_empty(), "{}", run.out);
     }
