@@ -13,6 +13,16 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 cd "$root"
 . "$root/scripts/e2e-lib.sh"
 
+# The caller's settings, old names included, must not reach the throwaway
+# server: an old name would stop it at start.
+unset SIDEREAL_HTTP_PORT SIDEREAL_HTTP_WEB_ROOT SIDEREAL_HTTP_ALLOWED_ORIGINS \
+  SIDEREAL_HTTP_TRUSTED_PROXIES SIDEREAL_DATABASE_URL SIDEREAL_DATABASE_STARTUP_TIMEOUT_SECONDS \
+  SIDEREAL_DATABASE_MIGRATION_TIMEOUT_SECONDS SIDEREAL_STORAGE_ROOT \
+  PORT WEB_ROOT SIDEREAL_ALLOWED_ORIGINS SIDEREAL_TRUSTED_PROXIES DATABASE_URL \
+  DATABASE_STARTUP_TIMEOUT_SECONDS DATABASE_MIGRATION_TIMEOUT_SECONDS STORAGE_ROOT \
+  SIDEREAL_PORT SIDEREAL_BIND_ADDRESS SIDEREAL_STORAGE_PATH SIDEREAL_DATABASE_PATH \
+  SIDEREAL_DATABASE_TLS_PATH
+
 for port in 5000 5901 5902; do
   if port_busy "$port"; then
     echo "dev-proxy-check: something listens on port $port; the check needs it idle" >&2
