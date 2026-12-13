@@ -279,6 +279,23 @@ async fn an_old_server_name_is_still_set() {
     assert_eq!(tables(&db).await, 0);
 }
 
+/// The startup timeout in `server` is valid, so only the migration
+/// setting can make this start fail.
+#[tokio::test]
+async fn the_migration_timeout_setting_is_read() {
+    let db = TestDatabase::new();
+    let mut command = server(&db);
+    command.env("SIDEREAL_DATABASE_MIGRATION_TIMEOUT_SECONDS", "0");
+    let (status, stdout, stderr) = exit_of(command);
+    assert!(!status.success());
+    assert!(!stdout.contains("listening"), "{stdout}");
+    assert!(
+        stderr.contains("invalid database configuration"),
+        "{stderr}"
+    );
+    assert_eq!(tables(&db).await, 0);
+}
+
 #[tokio::test]
 async fn several_old_names_are_set() {
     let db = TestDatabase::new();
