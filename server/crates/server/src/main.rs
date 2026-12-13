@@ -29,6 +29,9 @@ async fn main() {
 }
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
+    // A name from before the setting scheme stops the start before any
+    // setting is read, so it is never silently ignored.
+    settings::refuse_old_names(|name| std::env::var_os(name))?;
     // A start that cannot serve its web shell or reach its storage directory
     // must not change the database first.
     // Both folders are resolved once, here, and only the resolved folders
