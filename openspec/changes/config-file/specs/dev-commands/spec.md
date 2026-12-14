@@ -41,7 +41,7 @@
 
 ### Requirement: The development server ignores exported settings
 
-Before it starts the server, `mise run server` SHALL remove the eight override variables from the server's environment: `SIDEREAL_HTTP_PORT`, `SIDEREAL_HTTP_WEB_ROOT`, `SIDEREAL_HTTP_ALLOWED_ORIGINS`, `SIDEREAL_HTTP_TRUSTED_PROXIES`, `SIDEREAL_DATABASE_URL`, `SIDEREAL_DATABASE_STARTUP_TIMEOUT_SECONDS`, `SIDEREAL_DATABASE_MIGRATION_TIMEOUT_SECONDS` and `SIDEREAL_STORAGE_ROOT`. A setting the shell exports, under an old name or an override name, never reaches the development server.
+Before it starts the server, `mise run server` SHALL remove the eight override variables from the server's environment: `SIDEREAL_HTTP_PORT`, `SIDEREAL_HTTP_WEB_ROOT`, `SIDEREAL_HTTP_ALLOWED_ORIGINS`, `SIDEREAL_HTTP_TRUSTED_PROXIES`, `SIDEREAL_DATABASE_URL`, `SIDEREAL_DATABASE_STARTUP_TIMEOUT_SECONDS`, `SIDEREAL_DATABASE_MIGRATION_TIMEOUT_SECONDS` and `SIDEREAL_STORAGE_ROOT`. A setting the shell exports under an override name never reaches the development server.
 
 #### Scenario: Exported settings do not reach the development server
 
@@ -49,6 +49,17 @@ Before it starts the server, `mise run server` SHALL remove the eight override v
 - **WHEN** a contributor runs `mise run server` in a shell that exports `DATABASE_URL` and `SIDEREAL_DATABASE_URL`, both set to `postgresql://nobody:wrong@127.0.0.1:1/none`, and `SIDEREAL_HTTP_PORT=5906`
 - **THEN** `curl -s http://localhost:5000/readyz` answers with status 200 once the server has built, because the server uses the fixture's runtime database from the config file
 - **AND** nothing listens on port 5906
+
+### Requirement: The development server ignores old setting names
+
+`mise run server` SHALL also remove the eight old names from the server's environment: `DATABASE_URL`, `WEB_ROOT`, `STORAGE_ROOT`, `PORT`, `DATABASE_STARTUP_TIMEOUT_SECONDS`, `DATABASE_MIGRATION_TIMEOUT_SECONDS`, `SIDEREAL_TRUSTED_PROXIES` and `SIDEREAL_ALLOWED_ORIGINS`, so an edited dev file that references one cannot reach the caller's value.
+
+#### Scenario: An edited dev file cannot reach an exported old name
+
+- **GIVEN** a `.workspace/dev/sidereal.toml` whose `database.url` is `"${DATABASE_URL}"`
+- **WHEN** a contributor runs `mise run server` in a shell that exports `DATABASE_URL` naming another database
+- **THEN** the server exits with a non-zero status, and stderr names `DATABASE_URL` as a missing variable
+- **AND** the other database is never connected to
 
 ### Requirement: The instance check mounts its own config file
 

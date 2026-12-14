@@ -154,6 +154,16 @@ The installation guide `docs/install.md` SHALL cover these points:
 - **THEN** it says `sidereal.toml` must stay readable by user `10001`
 - **AND** its external-database section keeps the password in `.env` as `DATABASE_PASSWORD` and shows `${DATABASE_PASSWORD}` inside `database.url`
 
+### Requirement: The guide backs up the config file
+
+`docs/install.md` SHALL say that `sidereal.toml` is kept with `.env` and is backed up with it and both data locations, and that a secret file it references is backed up and restored with owner-only permissions.
+
+#### Scenario: The guide backs up the config file
+
+- **WHEN** a reviewer reads the backup advice in the installation guide
+- **THEN** it says to back up `.env`, `sidereal.toml` and both data locations together
+- **AND** it says that an external install restored without its `sidereal.toml` loses its database address, certificate settings, trusted proxies and allowed origins
+
 ## MODIFIED Requirements
 
 ### Requirement: One command starts the app and PostgreSQL
@@ -436,7 +446,7 @@ Both overrides SHALL work independently and together without changing the other 
 
 - **WHEN** a tester resolves Compose with each override separately and then both together
 - **THEN** each selected target has type `bind` and the configured source
-- **AND** every unselected target remains a named volume
+- **AND** each unselected persistent data target (`storage` or `database`) remains a named volume
 
 #### Scenario: An old host setting name is not read
 
@@ -553,6 +563,21 @@ dropped, as the file service does, SHALL answer 404. Every other file in the
 - **WHEN** a reviewer reads the recovery section of `docs/install.md`
 - **THEN** it gives `docker compose run --rm --no-deps app siderealctl reset-admin-password` for when the app container cannot start
 - **AND** every command in it that holds `--password-stdin` also holds `-T` and reads the password from a pipe
+
+### Requirement: The guide explains what removing the instance keeps
+
+The installation guide `docs/install.md` SHALL cover these points:
+
+- that `down --volumes` with one bind override deletes only the named-volume data location;
+- that retained database pairing with deleted storage refuses startup;
+- that an unpaired database adopts retained marker-only storage, but refuses storage containing other files;
+- that permanent paired-store loss requires restoring both locations together, or deliberately removing both locations to start fresh.
+
+#### Scenario: The guide distinguishes retained data
+
+- **WHEN** a reviewer reads the installation guide
+- **THEN** it names `.env`, the storage marker, the PostgreSQL pairing, and both persistent data locations
+- **AND** it states which remain after `docker compose down --volumes`
 
 ## REMOVED Requirements
 

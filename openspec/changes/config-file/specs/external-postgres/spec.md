@@ -37,7 +37,7 @@ Sam SHALL keep the external password in `.env` as `DATABASE_PASSWORD`, percent-e
 - **GIVEN** external mode, a `.env` whose `DATABASE_PASSWORD` is a distinctive 64-character hex password that the external PostgreSQL service rejects, and a `sidereal.toml` whose `database.url` references `${DATABASE_PASSWORD}`
 - **WHEN** Sam runs `docker compose up -d`
 - **THEN** the `app` container exits with a non-zero status
-- **AND** a line of the output of `docker compose logs app` starts with `database login rejected`
+- **AND** a line of the output of `docker compose logs --no-color --no-log-prefix app` starts with `database login rejected`
 - **AND** that output contains neither the password nor `postgres://`
 
 ### Requirement: The external recipe mounts its own config file

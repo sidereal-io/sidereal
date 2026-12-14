@@ -366,6 +366,7 @@ The Compose files SHALL read the host settings `SIDEREAL_HOST_PORT`, `SIDEREAL_H
 - **WHEN** a reviewer reads the migration steps in `CONTRIBUTING.md`
 - **THEN** they name the key in `sidereal.toml` for each of `PORT`, `WEB_ROOT`, `STORAGE_ROOT`, `DATABASE_URL`, `DATABASE_STARTUP_TIMEOUT_SECONDS`, `DATABASE_MIGRATION_TIMEOUT_SECONDS`, `SIDEREAL_TRUSTED_PROXIES` and `SIDEREAL_ALLOWED_ORIGINS`
 - **AND** they say how a server run without Compose is given the file, with `--config <path>` or the default `/etc/sidereal/sidereal.toml`
+- **AND** they say that such a server does not read `.env`, and gets its password from a `${file:...}` reference or its process manager's environment
 
 #### Scenario: The steps keep the copy of .env private
 - **WHEN** a reviewer reads the migration steps in `CONTRIBUTING.md`
