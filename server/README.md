@@ -67,8 +67,15 @@ Build the preview helper, `sidereal-preview-worker`, before the server runs:
 the server starts it from its own folder to make each image's preview, and an
 upload's preview run fails without it. `mise run server` builds both.
 
+The server reads `.workspace/dev/sidereal.toml`, which `mise run server` writes
+on its first run. Without that task, write the file yourself first, with the
+fixture's runtime database from `mise run db-url`.
+
 ```sh
 export TEST_DATABASE_URL=$(mise run db-test-url)
+mkdir -p .workspace/dev
+test -e .workspace/dev/sidereal.toml ||
+  printf '[database]\nurl = "%s"\n' "$(mise run db-url)" >.workspace/dev/sidereal.toml
 cd server
 cargo build -p sidereal-server --bin sidereal-server --bin sidereal-preview-worker
 cargo run -p sidereal-server -- --config ../.workspace/dev/sidereal.toml
