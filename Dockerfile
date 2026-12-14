@@ -30,8 +30,11 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 # Unprivileged user. It owns the storage folder, so a new named volume
 # mounted there starts out writable.
+# /etc/sidereal is made here: COPY --chmod would give a folder it creates
+# the file's mode 644, which the app user cannot enter.
 RUN useradd --uid 10001 --user-group --no-create-home app \
-    && install -d -o app -g app /var/lib/sidereal/storage
+    && install -d -o app -g app /var/lib/sidereal/storage \
+    && install -d -m 755 /etc/sidereal
 COPY --from=server /build/target/release/sidereal-server /usr/local/bin/sidereal-server
 # The operator's recovery command runs beside the server with its settings.
 COPY --from=server /build/target/release/siderealctl /usr/local/bin/siderealctl
