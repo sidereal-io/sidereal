@@ -462,13 +462,13 @@ After an edit to `sidereal.toml`, which Compose does not treat as a change, the 
 - **WHEN** a reviewer reads the troubleshooting section
 - **THEN** it names `docker compose up -d --wait` as the restart after fixing `.env`
 - **AND** it names `docker compose up -d --force-recreate --wait app` as the restart after editing `sidereal.toml`
+- **AND** it says that a database that starts late needs no action
 
 #### Scenario: A removed trusted proxy stops being trusted
 
 - **GIVEN** a running Compose instance whose `sidereal.toml` lists `127.0.0.1` in `http.trusted_proxies`
 - **WHEN** a tester removes that item from `sidereal.toml`, runs `docker compose up -d --force-recreate --wait app`, and sends `GET /healthz` from inside the app container with `X-Forwarded-For: 203.0.113.9`
 - **THEN** the status is 400
-- **AND** it says that a database that starts late needs no action
 
 ### Requirement: The web shell answers an asset page address with index.html
 
@@ -522,6 +522,29 @@ dropped, as the file service does, SHALL answer 404. Every other file in the
 - **WHEN** a tester requests `/assets/not-an-id`, `/assets/0B6F3C2E-8D1A-4F7B-9C3E-2A5D6E7F8091` and `/assets/0b6f3c2e-8d1a-4f7b-9c3e-2a5d6e7f8091/original`
 - **THEN** each status is 404
 - **AND** no body equals `index.html`
+
+### Requirement: The recovery command runs inside the app container
+
+`siderealctl` SHALL be on the `PATH` of the app user, so `docker compose exec app siderealctl reset-admin-password` runs it with the same database settings as the server.
+When the app container cannot start, `docker compose run --rm --no-deps app siderealctl reset-admin-password` SHALL run it in a one-off app container with the same mounts, environment and network. `docs/install.md` SHALL give this command for that case.
+
+#### Scenario: The recovery command is in the image
+
+- **GIVEN** a ready instance
+- **WHEN** a tester runs `docker compose exec -T app siderealctl --help`
+- **THEN** the exit status is 0 and the output names `reset-admin-password`
+
+#### Scenario: Recovery while the app is stopped
+
+- **GIVEN** a ready instance whose database holds the current schema, and the `app` container then stopped with `docker compose stop app`
+- **WHEN** a tester runs `docker compose run --rm --no-deps -T app siderealctl reset-admin-password --username sam --password-stdin` with a valid password on stdin, where `sam` is the administrator or no administrator exists
+- **THEN** the exit status is 0
+- **AND** `docker compose ps app` still shows no running `app` container
+
+#### Scenario: The guide gives the command for a stopped app
+
+- **WHEN** a reviewer reads the recovery section of `docs/install.md`
+- **THEN** it gives `docker compose run --rm --no-deps app siderealctl reset-admin-password` for when the app container cannot start
 
 ## REMOVED Requirements
 

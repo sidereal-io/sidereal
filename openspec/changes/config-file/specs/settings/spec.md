@@ -69,6 +69,20 @@ When the config file does not exist or cannot be read, `sidereal-server` and `si
 - **WHEN** a tester runs `sidereal-server --config /tmp/a/sidereal.toml`
 - **THEN** it exits with a non-zero status, and stderr names `/tmp/a/sidereal.toml`
 
+### Requirement: The config file is a regular file
+
+The config file's path SHALL name a regular file once symbolic links are followed. When it names a folder, a named pipe or a device, `sidereal-server` and `siderealctl` SHALL exit with a non-zero status without waiting on it and before they touch the database, with an error that names the path.
+
+#### Scenario: A named pipe given as the config file
+- **GIVEN** a named pipe `/tmp/a/sidereal.toml` with no writer
+- **WHEN** a tester runs `sidereal-server --config /tmp/a/sidereal.toml`
+- **THEN** it exits with a non-zero status within 5 seconds, and stderr names `/tmp/a/sidereal.toml`
+
+#### Scenario: A folder given as the config file
+- **GIVEN** a folder `/tmp/a/conf`
+- **WHEN** a tester runs `siderealctl --config /tmp/a/conf reset-admin-password --password-stdin`
+- **THEN** it exits with a non-zero status, stderr names `/tmp/a/conf`, and the command touches no database
+
 ### Requirement: The config file has three sections and eight settings
 
 The config file SHALL hold at most the sections `http`, `database` and `storage`, and at most these settings, with these types and defaults:
@@ -122,7 +136,7 @@ A section or key in the config file that is not in the list of settings SHALL st
 
 ### Requirement: A malformed file or a wrong type stops start-up without showing values
 
-A config file that is not valid TOML, or a setting whose value has the wrong type or is out of range, SHALL stop start-up before the server touches the database or any folder. The error SHALL name the file's path, and the setting when there is one, or the line and column when the file is not valid TOML. It SHALL NOT show any value from the file. A wrong type in the file SHALL stop start-up even when an override variable sets that setting, because the file is checked before overrides are applied.
+A config file that is not valid TOML, or a setting whose value has the wrong type, SHALL stop start-up before the server touches the database or any folder. The error SHALL name the file's path, and the setting when there is one, or the line and column when the file is not valid TOML. It SHALL NOT show any value from the file. A wrong type in the file SHALL stop start-up even when an override variable sets that setting, because types are checked on the file before overrides are applied.
 
 #### Scenario: Invalid TOML on a line that holds a password
 - **GIVEN** a config file whose line 2 is `url = "postgres://u:hunter2secret@db/sidereal` with no closing quote
@@ -139,14 +153,28 @@ A config file that is not valid TOML, or a setting whose value has the wrong typ
 - **WHEN** a tester starts the server with it
 - **THEN** it exits with a non-zero status, and stderr names `http.port`
 
+### Requirement: Ranges are checked on the value the server uses
+
+A range, such as a port from 0 to 65535 or a timeout of at least 1, SHALL be checked only on the value the server will use, after overrides are applied. An out-of-range value in the file SHALL stop start-up before the server touches the database, naming the setting, unless an override variable sets that setting. An out-of-range override SHALL stop start-up, naming the variable and not its value.
+
 #### Scenario: A timeout of zero
 - **GIVEN** a config file whose `[database]` section holds `startup_timeout_seconds = 0`
 - **WHEN** a tester starts the server with it
 - **THEN** it exits with a non-zero status before touching the database, and stderr names `database.startup_timeout_seconds`
 
+#### Scenario: A valid override hides an out-of-range value in the file
+- **GIVEN** a config file whose `[database]` section holds a reachable `url` and `startup_timeout_seconds = 0`, and `SIDEREAL_DATABASE_STARTUP_TIMEOUT_SECONDS=30` in the environment
+- **WHEN** a tester starts the server with it
+- **THEN** the server connects to the database and becomes ready
+
+#### Scenario: An out-of-range override
+- **GIVEN** a valid config file, and `SIDEREAL_DATABASE_STARTUP_TIMEOUT_SECONDS=0` in the environment
+- **WHEN** a tester starts the server with it
+- **THEN** it exits with a non-zero status before touching the database, and stderr names `SIDEREAL_DATABASE_STARTUP_TIMEOUT_SECONDS`
+
 ### Requirement: The config file stays outside the web root
 
-When `http.web_root` is set, the server SHALL resolve the config file's path and the web root with symbolic links followed. When the config file lies inside the web root, the server SHALL stop start-up before it touches the database, with an error that names the config file's path and `http.web_root`. The server cannot check a file that a `${file:...}` reference names in the same way, so `docs/install.md` SHALL warn against keeping a referenced secret file inside `http.web_root`.
+When `http.web_root` is set, the server SHALL resolve the config file's path and the web root with symbolic links followed. When the config file lies inside the web root, the server SHALL stop start-up before it touches the database, with an error that names the config file's path and `http.web_root`. The server cannot check a file that a `${file:...}` reference names, or a link or mount inside the web root, so `docs/install.md` SHALL warn about both.
 
 #### Scenario: A config file inside the web root
 - **GIVEN** a built web folder `/tmp/a/web` with `index.html`, and a config file `/tmp/a/web/sidereal.toml` that sets `web_root = "/tmp/a/web"` in `[http]` and a reachable `database.url`
@@ -161,6 +189,7 @@ When `http.web_root` is set, the server SHALL resolve the config file's path and
 #### Scenario: The guide warns about secret files in the web root
 - **WHEN** a reviewer reads the settings section of `docs/install.md`
 - **THEN** it says not to keep `sidereal.toml`, or a file that a `${file:...}` reference names, inside `http.web_root`
+- **AND** it says that no symbolic link or mount may expose either kind of file inside `http.web_root`, because the server cannot see one
 
 ### Requirement: A string value can reference an environment variable
 
@@ -319,3 +348,13 @@ The Compose files SHALL read the host settings `SIDEREAL_HOST_PORT`, `SIDEREAL_H
 #### Scenario: The example file names every setting
 - **WHEN** a reviewer searches `sidereal.example.toml` for `port`, `web_root`, `allowed_origins`, `trusted_proxies`, `url`, `startup_timeout_seconds`, `migration_timeout_seconds` and `root`
 - **THEN** every one is found, as a setting or a commented-out example
+
+### Requirement: The contributor guide says how to move an instance to the config file
+
+`CONTRIBUTING.md` SHALL give the steps that move an existing instance from environment settings to `sidereal.toml`. The steps SHALL find the old names in shell exports and launch scripts as well as in `.env`, move or rename each one, check the published address and port before the first start, and keep a copy of the old `.env` for a rollback.
+
+#### Scenario: The steps cover settings outside .env
+- **WHEN** a reviewer reads the migration steps in `CONTRIBUTING.md`
+- **THEN** they say to look for the old names in shell exports and launch scripts as well as in `.env`
+- **AND** they say to run `docker compose config` and check the `app` service's published address and port before the first start
+- **AND** they say that a rollback restores the copy of the old `.env`

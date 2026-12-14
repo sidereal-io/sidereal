@@ -6,7 +6,7 @@
 
 `mise run server`, and `sh scripts/dev.sh server` that it runs, SHALL start the server with `--config .workspace/dev/sidereal.toml`. When that config file is missing, the task SHALL first write it, with `database.url` set to the fixture's runtime URL that `sh server/scripts/db-fixture.sh url` prints. When the file exists, the task SHALL leave it unchanged, so a contributor can edit it to use another database. When the file's `database.url` differs from the fixture's runtime URL, for example after `SIDEREAL_DB_PORT` changed, the task SHALL print a note that says the file names another database and that deleting the file makes the task write a new one. The note SHALL NOT show either URL. The task SHALL print the file's path before it starts the server.
 
-`mise run dev` runs the web shell's dev server, which forwards API requests to port 5000. A contributor who sets `http.port` in the file SHALL therefore get a working server only from `mise run server`. `CONTRIBUTING.md` SHALL say so.
+`mise run dev` runs the web shell's dev server, which forwards API requests to `SIDEREAL_DEV_PROXY_TARGET`, or to `http://localhost:5000` when that is unset. `CONTRIBUTING.md` SHALL say that port 5000 is the default proxy target, and that a contributor who changes `http.port` in the file must set `SIDEREAL_DEV_PROXY_TARGET` to match.
 
 The task SHALL remove the eight override variables from the server's environment before it starts the server: `SIDEREAL_HTTP_PORT`, `SIDEREAL_HTTP_WEB_ROOT`, `SIDEREAL_HTTP_ALLOWED_ORIGINS`, `SIDEREAL_HTTP_TRUSTED_PROXIES`, `SIDEREAL_DATABASE_URL`, `SIDEREAL_DATABASE_STARTUP_TIMEOUT_SECONDS`, `SIDEREAL_DATABASE_MIGRATION_TIMEOUT_SECONDS` and `SIDEREAL_STORAGE_ROOT`. A setting the contributor's shell exports, under an old name or an override name, therefore never reaches the development server.
 
@@ -33,10 +33,11 @@ The task SHALL remove the eight override variables from the server's environment
 - **AND** the task's output says the file names another database and that deleting `.workspace/dev/sidereal.toml` writes a new one
 - **AND** the task's output holds neither the file's `database.url` nor the fixture's URL
 
-#### Scenario: The contributor guide says where http.port works
+#### Scenario: The contributor guide says how the proxy follows http.port
 
 - **WHEN** a reviewer reads the development section of `CONTRIBUTING.md`
-- **THEN** it says that `mise run dev` forwards to port 5000, so a changed `http.port` in `.workspace/dev/sidereal.toml` works only with `mise run server`
+- **THEN** it says that port 5000 is the default proxy target of `mise run dev`
+- **AND** it says that a changed `http.port` in `.workspace/dev/sidereal.toml` needs `SIDEREAL_DEV_PROXY_TARGET` set to match, such as `http://localhost:5905`
 
 #### Scenario: Exported settings do not reach the development server
 
