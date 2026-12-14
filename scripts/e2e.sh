@@ -147,6 +147,14 @@ if ! db_name=$(sh server/scripts/db-fixture.sh e2e-db-create); then
   finish 1
 fi
 database_url=$(sh server/scripts/db-fixture.sh e2e-db-url "$db_name")
+# The run folder goes into a TOML string as written, where a quote or a
+# backslash would break it and a dollar sign could start a reference.
+case "$run_dir" in
+  *'"'* | *'\'* | *'$'*)
+    echo "e2e: the run folder $run_dir holds a quote, a backslash or a dollar sign; set TMPDIR to a plainer folder" >&2
+    finish 1
+    ;;
+esac
 cat >"$run_dir/sidereal.toml" <<EOF || finish 1
 [http]
 port = $server_port
