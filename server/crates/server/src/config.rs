@@ -1,4 +1,6 @@
 //! Parse configuration before connecting. Never retain URLs in error values.
+pub mod settings;
+
 use sidereal_core::{
     database::DatabaseError,
     storage::{StorageError, StorageRoot},

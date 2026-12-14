@@ -37,6 +37,8 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time",
 sqlx = { version = "0.9", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls", "migrate", "macros", "uuid", "json"] }
 rustls = { version = "0.23", default-features = false }
 url = "2"
+# Reads sidereal.toml into a generic table; the loader checks every key itself.
+toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
 serde_json = "1"
 uuid = { version = "1", features = ["v4"] }
 libc = "0.2"
