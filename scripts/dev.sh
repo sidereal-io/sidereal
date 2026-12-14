@@ -94,7 +94,8 @@ supervise() {
 # fixture's runtime database and never rewritten after that.
 dev_config=.workspace/dev/sidereal.toml
 
-# Prints the first database.url value in the dev config file, if any.
+# Prints the first database.url value in the dev config file, if it is
+# written as a plain quoted string alone on its line.
 dev_url() {
   sed -n 's/^[[:space:]]*url[[:space:]]*=[[:space:]]*"\(.*\)"[[:space:]]*$/\1/p' "$dev_config" | head -n 1
 }
@@ -112,7 +113,9 @@ serve() {
 # The runtime database of the PostgreSQL fixture (\`mise run db-up\`).
 url = "$fixture_url"
 EOF
-  elif [ "$(dev_url)" != "$fixture_url" ]; then
+  elif url=$(dev_url) && [ -n "$url" ] && [ "$url" != "$fixture_url" ]; then
+    # A url line the pattern cannot read, such as one with a trailing
+    # comment, gives no warning rather than a wrong one.
     echo "dev.sh: $dev_config names a database other than the fixture's; delete the file to write a new one" >&2
   fi
   echo "dev.sh: config file: $dev_config"
