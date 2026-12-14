@@ -109,7 +109,7 @@
     "@tailwindcss/vite": "^4.3.5",
     "@types/better-sqlite3": "^9.6.0",
     "@types/leaflet": "^1.9.23",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "@types/openseadragon": "^6.0.0",
     "@types/pg": "^8.23.1",
     "@types/react": "^19.3.3",
