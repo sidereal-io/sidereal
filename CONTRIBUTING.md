@@ -63,10 +63,9 @@ and the gate. Run each one as `mise run <task>` from the repo root.
 
 ```bash
 mise run db-up          # Start the isolated PostgreSQL fixture (Docker, Compose and OpenSSL required)
-export DATABASE_URL=$(mise run db-url)
 export TEST_DATABASE_URL=$(mise run db-test-url)
 mise run dev            # Run the server and the web interface together; Ctrl-C stops both
-mise run server         # Run the server only
+mise run server         # Run the server only, from .workspace/dev/sidereal.toml
 mise run web            # Run the web interface only
 mise run e2e            # Run the Playwright end-to-end suite on its own throwaway stack (the fixture must be up)
 mise run db-schema      # Regenerate the normalized schema descriptions
@@ -83,6 +82,20 @@ mise run instance-verify     # Build the app image and check a disposable Compos
 mise run external-db-verify  # Check external TLS startup and retained state after recreation (Docker required; not part of the gate)
 mise run target-clean        # Delete this worktree's server/target/ when it is over a size limit (not part of the gate)
 ```
+
+`mise run server`, and so `mise run dev`, runs the server with
+`--config .workspace/dev/sidereal.toml`. When the file is missing, the task
+first writes it, with `database.url` set to the fixture's runtime URL. It
+never rewrites the file, so edit it as you like, or delete it to get a new
+one. It notes when the file names another database than the fixture, such as
+after you change `SIDEREAL_DB_PORT`. The server takes no setting from your
+shell: the task removes the override variables and the old setting names.
+
+`mise run dev` forwards the web interface's API requests to
+`SIDEREAL_DEV_PROXY_TARGET`. Port 5000 is the default proxy target,
+`http://localhost:5000`. If you change `http.port` in
+`.workspace/dev/sidereal.toml`, set `SIDEREAL_DEV_PROXY_TARGET` to match, such
+as `http://localhost:5905`.
 
 `mise run target-clean` keeps each worktree's Rust build output under a size
 limit, 4096 MiB unless you set `SIDEREAL_TARGET_LIMIT_MIB`. See
@@ -101,14 +114,21 @@ change a development task's body, change its row in step 7 of
 [Without mise](#without-mise) to match.
 
 `mise run check-compose` compares the resolved app services, checks the external entry's
-services and volumes, and verifies URL requirements and mount settings. It needs
-Docker Compose and `jq`, but no running Docker daemon. CI runs it on every pull request.
+services and volumes, and verifies the `sidereal.toml` mount, the one password variable
+each entry passes to the app, and mount settings. It needs Docker Compose and `jq`, but
+no running Docker daemon. CI runs it on every pull request.
+
+`mise run instance-verify` and `mise run external-db-verify` mount their own scratch
+`sidereal.toml`, never the one at the repository root, and stop before starting a
+container unless Compose resolves that mount.
 
 `mise run external-db-verify` builds the app and uses one disposable PostgreSQL fixture
 in a separate Compose project. It checks an absent certificate directory is refused,
 starts through the read-only CA mount against a TLS-only database, then recreates
 the app and compares migration rows, pairing, the storage marker, and a stored file.
-The fixture container and its network must survive app removal.
+The fixture container and its network must survive app removal. It also checks three
+starts that must fail: an unchanged copy of `sidereal.example.toml`, a file with no
+`database.url`, and a `DATABASE_PASSWORD` the database rejects.
 
 Server safeguards run in the Rust gate: [startup tests](server/crates/core/src/database/startup/tests.rs)
 cover unrelated data, incompatible migration history, and TLS rejection without writes;
@@ -263,13 +283,12 @@ branch's hook without asking. After you read the branch's changes, run
 
    ```
    sh server/scripts/db-fixture.sh up
-   export DATABASE_URL=$(sh server/scripts/db-fixture.sh url)
    sh scripts/dev.sh
    ```
 
 Every route passes the same gate: `mise run check`, or its four commands by hand.
-Before you run it, prepare the PostgreSQL fixture and export `DATABASE_URL` and
-`TEST_DATABASE_URL` using the commands under Development Commands.
+Before you run it, prepare the PostgreSQL fixture and export `TEST_DATABASE_URL`
+using the commands under Development Commands.
 
 On both routes, some tasks need tools that mise does not install. Install them
 from your system's package manager:
@@ -438,6 +457,103 @@ once, in the repo root:
    for the end-to-end tests has the same need: see
    [End-to-end tests](web/README.md#end-to-end-tests).
 
+### Moving an instance to sidereal.toml
+
+The server and `siderealctl` read their settings from `sidereal.toml`, not
+from environment variables, and the Compose host settings have new names.
+Neither binary reads an old name any more. These are the renames:
+
+| Old name | Now |
+|---|---|
+| `PORT` | `http.port` in `sidereal.toml` |
+| `WEB_ROOT` | `http.web_root` in `sidereal.toml` |
+| `SIDEREAL_ALLOWED_ORIGINS` | `http.allowed_origins` in `sidereal.toml`, as a TOML array |
+| `SIDEREAL_TRUSTED_PROXIES` | `http.trusted_proxies` in `sidereal.toml`, as a TOML array |
+| `DATABASE_URL` | `database.url` in `sidereal.toml` |
+| `DATABASE_STARTUP_TIMEOUT_SECONDS` | `database.startup_timeout_seconds` in `sidereal.toml` |
+| `DATABASE_MIGRATION_TIMEOUT_SECONDS` | `database.migration_timeout_seconds` in `sidereal.toml` |
+| `STORAGE_ROOT` | `storage.root` in `sidereal.toml` |
+| `SIDEREAL_PORT` | `SIDEREAL_HOST_PORT` in `.env` |
+| `SIDEREAL_BIND_ADDRESS` | `SIDEREAL_HOST_BIND_ADDRESS` in `.env` |
+| `SIDEREAL_STORAGE_PATH` | `SIDEREAL_HOST_STORAGE_PATH` in `.env` |
+| `SIDEREAL_DATABASE_PATH` | `SIDEREAL_HOST_DATABASE_PATH` in `.env` |
+| `SIDEREAL_DATABASE_TLS_PATH` | `SIDEREAL_HOST_DATABASE_TLS_PATH` in `.env` |
+
+Each setting in `sidereal.toml` also has an override variable, such as
+`SIDEREAL_DATABASE_URL`, which wins over the file. The
+[installation guide](docs/install.md#settings-in-siderealtoml) lists them.
+
+Move each contributor or test instance once. The change adds no database
+migration.
+
+1. Make `.env` private and keep a private copy of it for a rollback:
+
+   ```sh
+   chmod 600 .env && cp -p .env .env.bak
+   ```
+
+   Git ignores `*.bak`, so the copy, which holds the password, is never
+   committed. `-p` keeps its mode at 600. For a server run without Compose,
+   also keep private copies, mode 600, of the launch script or unit file of
+   each binary and of any environment file it loads.
+2. Find every old name the instance used, not only those in `.env`: the shell
+   can override `.env`. List names only, so no password is printed:
+
+   ```sh
+   env | cut -d= -f1 | grep -E '^(SIDEREAL_.*|DATABASE_URL|DATABASE_STARTUP_TIMEOUT_SECONDS|DATABASE_MIGRATION_TIMEOUT_SECONDS|STORAGE_ROOT|WEB_ROOT|PORT)$'
+   ```
+
+   Search your launch scripts and unit files, including any that run
+   `docker compose`, for the same names. If the search finds one of the eight
+   override names (`SIDEREAL_HTTP_PORT`, `SIDEREAL_HTTP_WEB_ROOT`,
+   `SIDEREAL_HTTP_ALLOWED_ORIGINS`, `SIDEREAL_HTTP_TRUSTED_PROXIES`,
+   `SIDEREAL_DATABASE_URL`, `SIDEREAL_DATABASE_STARTUP_TIMEOUT_SECONDS`,
+   `SIDEREAL_DATABASE_MIGRATION_TIMEOUT_SECONDS`, `SIDEREAL_STORAGE_ROOT`),
+   which no earlier version read, decide before the first start. Keep it only
+   if it holds the value you mean, because it will win over the file for both
+   binaries. Otherwise remove it from every export, environment file and
+   launch script that sets it.
+3. In a Compose install, copy the example file: `cp sidereal.example.toml
+   sidereal.toml`. For a server run without Compose, write the file where its
+   launch script will name it. Move each old server setting that step 2 found
+   into it, as the table above maps it. In a Compose install, leave
+   `http.port`, `http.web_root` and `storage.root` as the example sets them.
+   - A server run without Compose reads `/etc/sidereal/sidereal.toml`, or the
+     file that `--config <path>` names, so add that flag to the launch script
+     of each binary. Neither binary reads `.env`, which only Compose loads.
+     Give the password another way: a `${file:/path}` reference to a file that
+     only the server's user can read, or `${DATABASE_PASSWORD}` set by the
+     process manager, such as a systemd `EnvironmentFile=` with mode 600.
+     `siderealctl` needs the same source.
+   - For an external database in a Compose install, write `${DATABASE_PASSWORD}`
+     in `database.url` in place of the password, and move the password, still
+     percent-encoded, into `.env` as `DATABASE_PASSWORD`.
+   - Never write a password into `sidereal.toml`. It stays readable by every
+     local user, as the container's user 10001 needs.
+4. Rename the host settings to their `SIDEREAL_HOST_*` names, in `.env` and in
+   every export or launch script that step 2 found.
+5. Before the first start, run `docker compose config`. Check that the `app`
+   service's published port has the `host_ip` and `published` values the old
+   instance used. Its output shows the bundled `POSTGRES_PASSWORD` and an
+   external `DATABASE_PASSWORD`, so do not paste or share it.
+6. Rebuild the image and recreate the containers:
+
+   ```sh
+   docker compose up -d --build --force-recreate --wait
+   ```
+
+To roll back, revert the change's pull request, then restore what step 1 kept:
+
+- **A Compose install:** restore the old `.env` with `cp .env.bak .env`, undo
+  any renamed exports, and rebuild. The restore matters: the old Compose files
+  read `SIDEREAL_BIND_ADDRESS`, and with only `SIDEREAL_HOST_BIND_ADDRESS` in
+  `.env` they bind `0.0.0.0`.
+- **A server run without Compose:** restore the copies of the launch scripts,
+  unit files and environment files. That brings back the old environment
+  variables and drops `--config` from both binaries' commands, which the old
+  `siderealctl` rejects. Rebuild and restart the old server, and check that
+  `/readyz` answers 200.
+
 ### Where versions are set
 
 Change a version only where the table below says it is set.
@@ -545,7 +661,6 @@ test: add unit tests for image processing
 ```bash
 # Prepare the database prerequisite, then run every check
 mise run db-up
-export DATABASE_URL=$(mise run db-url)
 export TEST_DATABASE_URL=$(mise run db-test-url)
 mise run check
 

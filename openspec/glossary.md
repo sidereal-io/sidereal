@@ -21,7 +21,7 @@ Shared vocabulary for Sidereal. A spec folder under `openspec/specs/` may hold i
   peer is a trusted proxy, the nearest address in `X-Forwarded-For` that is not a trusted
   proxy.
 - **Allowed origin** — an origin whose state-changing requests the server accepts: the
-  request's own host and port, plus any listed in `SIDEREAL_ALLOWED_ORIGINS`.
+  request's own host and port, plus any listed in `http.allowed_origins`.
 - **Security event** — one trust-relevant act on access, written as one line in the
   server's log: an instance claim, a sign-in that succeeds or fails, a sign-out, or an
   access recovery.

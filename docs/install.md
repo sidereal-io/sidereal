@@ -25,53 +25,126 @@ Claim it yourself before anyone else can. Choose one:
 - Open the web page right after the first start. It shows `healthy` and a form to claim the instance. Choose a username and a password.
 - Create the administrator at the terminal while only this machine can reach the instance:
 
-  1. When you [create your settings file](#create-your-settings-file), add `SIDEREAL_BIND_ADDRESS=127.0.0.1` to `.env`. The app then listens only on this machine.
+  1. When you [create your settings file](#create-your-settings-file), add `SIDEREAL_HOST_BIND_ADDRESS=127.0.0.1` to `.env`. The app then listens only on this machine.
   2. If a reverse proxy will serve the instance, keep its route to Sidereal off for now. Binding to `127.0.0.1` does not stop a proxy on this machine from passing visitors on.
   3. [Start the instance](#start-the-instance), then run `docker compose exec app siderealctl reset-admin-password`. See [Recover access](#recover-access).
-  4. Open access. Remove `SIDEREAL_BIND_ADDRESS` from `.env`, or keep it if a proxy on this machine will serve the instance. Run `docker compose up -d --wait`, then turn the proxy route on.
+  4. Open access. Remove `SIDEREAL_HOST_BIND_ADDRESS` from `.env`, or keep it if a proxy on this machine will serve the instance. Run `docker compose up -d --wait`, then turn the proxy route on.
 
 Do not publish the port to the internet. To reach the instance from outside your network, [put it behind a reverse proxy](#put-sidereal-behind-a-reverse-proxy).
 
 ## Create your settings file
 
-1. Copy the example file:
+An instance has two settings files, both at the repository root:
+
+- `.env` holds Compose's host settings, such as the port on your machine, and the database password.
+- `sidereal.toml` holds the app's own settings, such as the database address and the reverse proxy's address. The app reads it as `/etc/sidereal/sidereal.toml` inside its container.
+
+1. Copy both example files:
 
    ```sh
    cp .env.example .env
+   cp sidereal.example.toml sidereal.toml
    ```
 
-2. Generate a database password:
+2. Make `.env` private before you put a password in it. A copy is readable by every user of your machine until you do:
+
+   ```sh
+   chmod 600 .env
+   ```
+
+3. Generate a database password:
 
    ```sh
    openssl rand -hex 32
    ```
 
-3. Open `.env` and paste the password after `POSTGRES_PASSWORD=`.
+4. Open `.env` and paste the password after `POSTGRES_PASSWORD=`.
 
 The password must hold only letters and digits. Other characters can break the database address, and the app will not start.
 
-Git ignores `.env`. Keep it private: it holds your password.
+A bundled installation needs no edits to `sidereal.toml`. Its `database.url` reads `${POSTGRES_PASSWORD}`, so the password stays in `.env`. Compose passes the app only that one variable.
+
+Git ignores `.env` and `sidereal.toml`. Keep `.env` private: it holds your password. Keep `sidereal.toml` readable by user `10001`, the user the app runs as, so it holds no secret. See [Settings in sidereal.toml](#settings-in-siderealtoml).
+
+These are the settings in `.env`:
 
 | Setting | Default | Purpose |
 |---|---|---|
 | `POSTGRES_PASSWORD` | None | Required only by bundled mode; the database password |
-| `SIDEREAL_PORT` | `5000` | The port on your machine that the app listens on |
-| `SIDEREAL_BIND_ADDRESS` | `0.0.0.0` | The address on your machine that the app listens on. `127.0.0.1` keeps it off the network |
-| `SIDEREAL_TRUSTED_PROXIES` | Not set | Required behind a reverse proxy: the proxy's address as the app sees it |
-| `SIDEREAL_ALLOWED_ORIGINS` | Not set | Only for a proxy that rewrites the `Host` header: the public origin |
+| `DATABASE_PASSWORD` | Empty | Only for external mode; the external database's password |
+| `SIDEREAL_HOST_PORT` | `5000` | The port on your machine that the app listens on |
+| `SIDEREAL_HOST_BIND_ADDRESS` | `0.0.0.0` | The address on your machine that the app listens on. `127.0.0.1` keeps it off the network |
 | `COMPOSE_FILE` | `compose.yml` | Installation entry and optional overrides |
 | `COMPOSE_PROJECT_NAME` | The folder name | Instance name; also separates named volumes |
-| `DATABASE_URL` | None | Required only by the external entry file |
-| `SIDEREAL_STORAGE_PATH` | Not set | The host directory for managed storage, with `compose.storage-bind.yml` |
-| `SIDEREAL_DATABASE_PATH` | Not set | The host directory for PostgreSQL data, with `compose.database-bind.yml` |
-| `SIDEREAL_DATABASE_TLS_PATH` | Not set | Dedicated certificate directory, with `compose.database-tls.yml` |
+| `SIDEREAL_HOST_STORAGE_PATH` | Not set | The host directory for managed storage, with `compose.storage-bind.yml` |
+| `SIDEREAL_HOST_DATABASE_PATH` | Not set | The host directory for PostgreSQL data, with `compose.database-bind.yml` |
+| `SIDEREAL_HOST_DATABASE_TLS_PATH` | Not set | Dedicated certificate directory, with `compose.database-tls.yml` |
 
 For the default bundled installation, leave optional settings unset to use Docker volumes.
 To choose host directories, see [Choose where your data lives](#choose-where-your-data-lives).
 
-Exported shell variables override `.env`, including `DATABASE_URL` and `COMPOSE_FILE`.
+Exported shell variables override `.env`, including `POSTGRES_PASSWORD`, `DATABASE_PASSWORD` and `COMPOSE_FILE`.
 Unset any development settings that should no longer apply before running Compose.
 See Docker's [variable precedence guidance](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/).
+
+## Settings in sidereal.toml
+
+`sidereal.toml` is a [TOML](https://toml.io/) file with three sections. The app reads it once, when it starts. After every edit, recreate the app container:
+
+```sh
+docker compose up -d --force-recreate --wait app
+```
+
+| Setting | Type | Default | Override variable |
+|---|---|---|---|
+| `http.port` | Whole number, 0 to 65535 | `5000` | `SIDEREAL_HTTP_PORT` |
+| `http.web_root` | Absolute path | Not set: the app serves no web pages | `SIDEREAL_HTTP_WEB_ROOT` |
+| `http.allowed_origins` | List of origins | Empty | `SIDEREAL_HTTP_ALLOWED_ORIGINS` |
+| `http.trusted_proxies` | List of IP addresses and CIDR ranges | Empty | `SIDEREAL_HTTP_TRUSTED_PROXIES` |
+| `database.url` | PostgreSQL URL | None; required | `SIDEREAL_DATABASE_URL` |
+| `database.startup_timeout_seconds` | Whole number, at least 1 | `30` | `SIDEREAL_DATABASE_STARTUP_TIMEOUT_SECONDS` |
+| `database.migration_timeout_seconds` | Whole number, at least 1 | `30` | `SIDEREAL_DATABASE_MIGRATION_TIMEOUT_SECONDS` |
+| `storage.root` | Absolute path | Not set: the app keeps no files | `SIDEREAL_STORAGE_ROOT` |
+
+A setting named `http.port` is the key `port` in the `[http]` section. A list is a TOML array, such as `trusted_proxies = ["172.18.0.1"]`.
+
+The app stops at start, before it serves any page, when the file has an unknown section or key, a value of the wrong type, a value out of range or a line that is not valid TOML. The error names the file and the key, or the line and column. It never shows a value from the file.
+
+In a Compose installation:
+
+- Leave `http.port`, `http.web_root` and `storage.root` as the example file sets them. Do not set `http.port`: Compose publishes container port 5000. To use another port on your machine, change `SIDEREAL_HOST_PORT` in `.env`.
+- Keep `sidereal.toml` readable by user `10001`, and write no password into it. Each mode's password stays in `.env`: `database.url` references it.
+
+### Take a value from a variable or a file
+
+Any string in the file, including an item of a list, can hold a reference. The app replaces it when it starts:
+
+| You write | The app uses |
+|---|---|
+| `${NAME}` | The value of the environment variable `NAME`. A missing variable stops the start, with an error that names it |
+| `${file:/run/secrets/db-password}` | The contents of that file, without one trailing line ending. The path must be absolute, and the file a regular, UTF-8 text file of at most 64 KiB |
+| `$${` | A literal `${` |
+
+For example, the bundled installation's address reads its password from `.env`, through Compose:
+
+```toml
+[database]
+url = "postgres://sidereal:${POSTGRES_PASSWORD}@db:5432/sidereal?sslmode=disable"
+```
+
+The app never expands a replaced value again. In a Compose installation, the app's environment holds only `POSTGRES_PASSWORD`, or `DATABASE_PASSWORD` in external mode. A `${file:...}` path names a file inside the container, so you mount that file yourself. Give a secret file owner-only permissions, readable by user `10001`.
+
+### Override a setting from the environment
+
+Each setting has an override variable, listed in the table above. When an override variable is present, even empty, its value wins over the file, and the file's value, with any reference in it, is not read. An override value is used as written, with no references. A list is comma-separated, such as `SIDEREAL_HTTP_TRUSTED_PROXIES=172.18.0.1,10.0.0.5`. When the app uses an override, it prints one line that starts with `settings from the environment:` and names the variables, never their values.
+
+In a Compose installation, Compose passes the app no override variable. Overrides are for a server run outside the image.
+
+### Keep secret files out of the web folder
+
+Anyone can read what `http.web_root` serves, without signing in. Never keep `sidereal.toml`, or a file that a `${file:...}` reference names, inside `http.web_root`. The app refuses to start when `sidereal.toml` lies inside it, after it follows symbolic links. It cannot check a referenced file, or a symbolic link or mount that exposes either kind of file inside `http.web_root`, so make sure no link or mount does.
+
+Keep both kinds of file outside `storage.root` too. The app empties the storage folder's `tmp` folder each time it starts.
 
 ## Start the instance
 
@@ -83,7 +156,7 @@ The first run builds the app image, which takes several minutes. The command ret
 
 Open `http://localhost:5000/`. The page shows `healthy`.
 
-Compose stops with an error that names `POSTGRES_PASSWORD` when `.env` is missing or the password is empty.
+Compose stops with an error that names `POSTGRES_PASSWORD` when `.env` is missing or the password is empty. It stops with `bind source path does not exist` and the path of `sidereal.toml` when that file is missing; run `cp sidereal.example.toml sidereal.toml`.
 
 The first start also prepares storage. The app writes one small file, `.sidereal-storage.json`, into the empty storage location. It records the same identity in the database. This pairing lets later starts tell the right storage from an empty substitute. See [Startup checks your storage](#startup-checks-your-storage).
 
@@ -117,18 +190,19 @@ A signed-in page also holds a WebSocket open to `/api/events`. Caddy passes WebS
 
    List that one address. Do not list a whole private range such as `172.16.0.0/12`: it would trust every container on the machine.
 
-3. Add the address to `.env`. This step is required:
+3. Add the address to `http.trusted_proxies` in `sidereal.toml`. This step is required. The example file has the line, commented out, in its `[http]` section:
 
-   ```dotenv
-   SIDEREAL_TRUSTED_PROXIES=172.18.0.1
+   ```toml
+   [http]
+   trusted_proxies = ["172.18.0.1"]
    ```
 
-   The setting takes a comma-separated list of IPv4 and IPv6 addresses and CIDR ranges. The app refuses to start when an item is not one of those.
+   The setting takes a list of IPv4 and IPv6 addresses and CIDR ranges. The app refuses to start when an item is not one of those.
 
-4. When Caddy runs on the same machine, keep plain HTTP off your network:
+4. When Caddy runs on the same machine, keep plain HTTP off your network. Add this to `.env`:
 
    ```dotenv
-   SIDEREAL_BIND_ADDRESS=127.0.0.1
+   SIDEREAL_HOST_BIND_ADDRESS=127.0.0.1
    ```
 
    The app then listens only on the machine itself, and the proxy is the only way in from outside.
@@ -136,22 +210,24 @@ A signed-in page also holds a WebSocket open to `/api/events`. Caddy passes WebS
 5. Apply the settings:
 
    ```sh
-   docker compose up -d --wait
+   docker compose up -d --force-recreate --wait app
    ```
 
-The app believes forwarded headers only from an address in `SIDEREAL_TRUSTED_PROXIES`. A request that carries `X-Forwarded-For` or `X-Forwarded-Proto` from any other address is refused with status 400 and this answer:
+The app believes forwarded headers only from an address in `http.trusted_proxies`. A request that carries `X-Forwarded-For` or `X-Forwarded-Proto` from any other address is refused with status 400 and this answer:
 
 ```json
-{"error":"untrusted proxy: set SIDEREAL_TRUSTED_PROXIES"}
+{"error":"untrusted proxy: set http.trusted_proxies"}
 ```
 
 If every page answers that, the address in step 3 is wrong or missing. The app writes nothing to its log for these requests. Check the address again with step 2. A device on your network that adds forwarded headers itself, such as a forwarding proxy, is refused the same way.
 
-Caddy keeps the browser's `Host` header, so the app accepts sign-in from the proxy's address without more settings. A proxy that rewrites `Host` also needs the public origin:
+Caddy keeps the browser's `Host` header, so the app accepts sign-in from the proxy's address without more settings. `http.allowed_origins` is optional: only a proxy that rewrites `Host` needs it, set to the public origin in the `[http]` section of `sidereal.toml`:
 
-```dotenv
-SIDEREAL_ALLOWED_ORIGINS=https://photos.example.com
+```toml
+allowed_origins = ["https://photos.example.com"]
 ```
+
+Then run `docker compose up -d --force-recreate --wait app` again.
 
 ## Sign-in limits
 
@@ -180,29 +256,39 @@ Behind a reverse proxy, the app counts the address in `X-Forwarded-For`. A proxy
 ## Use an existing PostgreSQL service
 
 This entry starts only the app. You prepare and operate PostgreSQL separately.
-Copy `.env.example` to `.env` if you have not already done so, then set:
+Copy the example files and make `.env` private, as in [Create your settings file](#create-your-settings-file), if you have not already done so. Then set, in `.env`:
 
 ```dotenv
 COMPOSE_FILE=compose.external-db.yml
 COMPOSE_PROJECT_NAME=sidereal-external
-DATABASE_URL='postgres://sidereal:encoded-password@postgres.example.net:5432/sidereal?sslmode=verify-full'
+DATABASE_PASSWORD='encoded-password'
 ```
 
-Replace the example address and credentials. External mode does not need `POSTGRES_PASSWORD`.
-It refuses a missing or empty `DATABASE_URL` before creating containers.
+And replace the `url` line in the `[database]` section of `sidereal.toml`:
+
+```toml
+[database]
+url = "postgres://sidereal:${DATABASE_PASSWORD}@postgres.example.net:5432/sidereal?sslmode=verify-full"
+```
+
+Replace the example address, user name and password. External mode does not need `POSTGRES_PASSWORD`.
+The password stays in `.env` as `DATABASE_PASSWORD`, and `database.url` references it as `${DATABASE_PASSWORD}`. Never write a password into `sidereal.toml`: it stays readable by every local user, as user `10001` needs. For a database that authenticates by certificate, leave `DATABASE_PASSWORD` empty and leave the reference out of the URL.
 Start with the usual command:
 
 ```sh
 docker compose up -d --build --wait
 ```
 
+Compose does not check `database.url`. When it is missing, the app stops at start, before it serves any page, with an error that names `database.url`. When you kept the example file's URL, the error also names `POSTGRES_PASSWORD`, which external mode does not set.
+
 The address must be reachable from the app container and match the database certificate.
 Inside that container, `localhost` and loopback addresses refer to the app itself.
 Use your service's reachable DNS name; your database administrator must permit the connection.
 
-Percent-encode reserved characters in URL usernames and passwords, such as `@` as `%40`, `/` as `%2F`, and `#` as `%23`.
+Percent-encode reserved characters in the user name and the password, such as `@` as `%40`, `/` as `%2F`, and `#` as `%23`. Put the password in `.env` already encoded.
 Single-quote the `.env` value so dollar signs stay literal.
-Keep the file private and out of Git. `docker compose config` can print the whole URL, including credentials; keep its output private too.
+In `sidereal.toml`, write the URL in double quotes. Write a `\` in it as `\\`, a `"` as `\"`, and a literal `${` as `$${`.
+Keep `.env` private and out of Git. `docker compose config` prints `DATABASE_PASSWORD`; keep its output private too.
 
 ### Prepare the dedicated database
 
@@ -228,8 +314,8 @@ Append overrides to the selected entry in `.env`, for example:
 
 ```dotenv
 COMPOSE_FILE=compose.external-db.yml:compose.storage-bind.yml:compose.database-tls.yml
-SIDEREAL_STORAGE_PATH=/mnt/photos/sidereal-external-storage
-SIDEREAL_DATABASE_TLS_PATH=/srv/sidereal-database-tls
+SIDEREAL_HOST_STORAGE_PATH=/mnt/photos/sidereal-external-storage
+SIDEREAL_HOST_DATABASE_TLS_PATH=/srv/sidereal-database-tls
 ```
 
 Prepare each directory before starting. Storage preparation follows [Give the app access](#give-the-app-access).
@@ -260,12 +346,18 @@ Literal loopback, `localhost`, and Unix sockets keep their local plaintext defau
 The app's database TLS library trusts public roots compiled into the binary.
 They update only when the image is rebuilt with updated dependencies.
 The host trust store and additions to the image's `/etc/ssl/certs` do not change database trust.
-For another CA, select `compose.database-tls.yml` and name its file explicitly:
+For another CA, select `compose.database-tls.yml` in `.env`:
 
 ```dotenv
 COMPOSE_FILE=compose.external-db.yml:compose.database-tls.yml
-SIDEREAL_DATABASE_TLS_PATH=/srv/sidereal-database-tls
-DATABASE_URL='postgres://sidereal:encoded-password@postgres.example.net:5432/sidereal?sslmode=verify-full&sslrootcert=/etc/sidereal/postgres/ca.crt'
+SIDEREAL_HOST_DATABASE_TLS_PATH=/srv/sidereal-database-tls
+```
+
+Then name the CA's file in `database.url`, by its path inside the container:
+
+```toml
+[database]
+url = "postgres://sidereal:${DATABASE_PASSWORD}@postgres.example.net:5432/sidereal?sslmode=verify-full&sslrootcert=/etc/sidereal/postgres/ca.crt"
 ```
 
 The override mounts the existing dedicated directory read-only at `/etc/sidereal/postgres`.
@@ -303,13 +395,13 @@ An outage after startup leaves `/healthz` available while `/readyz` fails.
 Readiness recovers without restarting the app once PostgreSQL is usable again.
 Logs report readiness loss and recovery; see [Troubleshoot a failed start or an unhealthy app](#troubleshoot-a-failed-start-or-an-unhealthy-app).
 
-To rotate external credentials, change the password in PostgreSQL, update `DATABASE_URL` in `.env`, then recreate the app:
+To rotate external credentials, change the password in PostgreSQL, update `DATABASE_PASSWORD` in `.env`, then recreate the app:
 
 ```sh
-docker compose up -d --force-recreate --wait
+docker compose up -d --force-recreate --wait app
 ```
 
-Existing exported shell settings override the file. Check them before applying the new URL.
+Existing exported shell settings override `.env`. Check them before applying the new password.
 Changing `.env` alone never changes PostgreSQL's password.
 
 ## Choose where your data lives
@@ -373,16 +465,16 @@ Add the settings to `.env`, so every later command uses them. This example keeps
 
 ```sh
 COMPOSE_FILE=compose.yml:compose.storage-bind.yml:compose.database-bind.yml
-SIDEREAL_STORAGE_PATH=/mnt/photos/sidereal-storage
-SIDEREAL_DATABASE_PATH=/srv/sidereal-database
+SIDEREAL_HOST_STORAGE_PATH=/mnt/photos/sidereal-storage
+SIDEREAL_HOST_DATABASE_PATH=/srv/sidereal-database
 ```
 
 To move only one location, list only its file after `compose.yml`:
 
 | Keep in a host directory | `COMPOSE_FILE` | Path setting |
 |---|---|---|
-| Storage only | `compose.yml:compose.storage-bind.yml` | `SIDEREAL_STORAGE_PATH` |
-| Database only | `compose.yml:compose.database-bind.yml` | `SIDEREAL_DATABASE_PATH` |
+| Storage only | `compose.yml:compose.storage-bind.yml` | `SIDEREAL_HOST_STORAGE_PATH` |
+| Database only | `compose.yml:compose.database-bind.yml` | `SIDEREAL_HOST_DATABASE_PATH` |
 | Both | `compose.yml:compose.storage-bind.yml:compose.database-bind.yml` | Both |
 
 On Windows, separate the files with `;` instead of `:`, for example `compose.yml;compose.storage-bind.yml`.
@@ -407,7 +499,7 @@ Compose stops with an error that names the setting when a selected path is empty
 
 ### Host paths and container paths
 
-The app sees storage at `/var/lib/sidereal/storage`, whichever location you chose. Its error messages name that container path. It maps to `SIDEREAL_STORAGE_PATH` when you use the storage override, and to the `storage` volume otherwise.
+The app sees storage at `/var/lib/sidereal/storage`, the `storage.root` that the example file sets, whichever location you chose. Its error messages name that container path. It maps to `SIDEREAL_HOST_STORAGE_PATH` when you use the storage override, and to the `storage` volume otherwise. Keep `storage.root` as the example sets it.
 
 ### Stop before you change a mount
 
@@ -463,11 +555,12 @@ In external mode these commands manage only the app; the database service remain
 | Item | Where it lives | After `docker compose down --volumes` |
 |---|---|---|
 | `.env`, with your password and mount settings | The repository root | Kept |
-| Storage, with the storage marker | The `storage` volume, or `SIDEREAL_STORAGE_PATH` | Deleted from the volume. Kept in a host directory |
-| Bundled database, with the storage pairing | The `database` volume, or `SIDEREAL_DATABASE_PATH` | Deleted from the volume. Kept in a host directory |
+| `sidereal.toml`, with the app's settings | The repository root | Kept |
+| Storage, with the storage marker | The `storage` volume, or `SIDEREAL_HOST_STORAGE_PATH` | Deleted from the volume. Kept in a host directory |
+| Bundled database, with the storage pairing | The `database` volume, or `SIDEREAL_HOST_DATABASE_PATH` | Deleted from the volume. Kept in a host directory |
 | External database, with the storage pairing | Your separate PostgreSQL service | Kept; managed by its administrator |
 
-Back up `.env` and both data locations together. The marker and the pairing must match when you restore them.
+Back up `.env`, `sidereal.toml` and both data locations together. The marker and the pairing must match when you restore them. An external installation restored without its `sidereal.toml` loses its database address, certificate settings, trusted proxies and allowed origins. Back up a secret file that a `${file:...}` reference names with them, and restore it with owner-only permissions.
 
 ## Delete the data
 
@@ -505,12 +598,18 @@ Use `siderealctl reset-admin-password` when you need administrator access from t
 - You forgot the administrator's password.
 - You think someone else has signed in, and you want to sign out every browser.
 
-The instance must be running. The command reads the same database settings as the app, and it never changes the database's structure.
+The command reads the same `sidereal.toml` and password as the app, and it never changes the database's structure. It needs only the database settings, so a mistake elsewhere in the file does not stop it.
 
 ### Run it at the terminal
 
 ```sh
 docker compose exec app siderealctl reset-admin-password
+```
+
+When the app container cannot start, run the command in a one-off app container instead. It has the app's mounts, environment and network. In bundled mode the database must be running, so start it first with `docker compose up -d db`:
+
+```sh
+docker compose run --rm --no-deps app siderealctl reset-admin-password
 ```
 
 The command first says what it will do:
@@ -526,7 +625,7 @@ If you press Enter without typing a password, the command makes one up. It print
 
 ### Run it from a script
 
-Add `-T` to `docker compose exec`, and give the password on the command's input with `--password-stdin`. The command reads the first line and removes its line ending:
+Add `-T` to `docker compose exec` or `docker compose run`, and pipe the password to the command's input with `--password-stdin`. The command reads the first line and removes its line ending:
 
 ```sh
 printf '%s\n' "$NEW_PASSWORD" | docker compose exec -T app siderealctl reset-admin-password --username sam --password-stdin
@@ -572,17 +671,17 @@ After an update, the database holds a newer migration history. An older app refu
 
 ### Give each instance its own project name
 
-Compose names an instance after the folder that holds `compose.yml`. Two clones in folders with the same name share their containers, volumes, and image. To run a second instance, set a different `COMPOSE_PROJECT_NAME` and a different `SIDEREAL_PORT` for it.
+Compose names an instance after the folder that holds `compose.yml`. Two clones in folders with the same name share their containers, volumes, and image. To run a second instance, set a different `COMPOSE_PROJECT_NAME` and a different `SIDEREAL_HOST_PORT` for it.
 
 ### Running the server outside the image
 
-The image sets `WEB_ROOT` to the folder that holds the built web pages. The app user cannot write to that folder.
+`sidereal-server` and `siderealctl` read `/etc/sidereal/sidereal.toml`, or the file that `--config <path>` names. Neither reads `.env`, which only Compose loads. Give the password another way: a `${file:/path}` reference to a file only the server's user can read, or a variable that the process manager sets, such as a systemd `EnvironmentFile=` with mode 600, referenced as `${DATABASE_PASSWORD}`. `siderealctl` needs the same source.
 
-If you run the server without the image and set `WEB_ROOT` yourself, make sure only people you trust can write to that folder. The server serves whatever the folder holds, and it follows symbolic links.
+The example file sets `http.web_root` to the image's folder of built web pages, which the app user cannot write. If you set `http.web_root` yourself, make sure only people you trust can write to that folder. The server serves whatever the folder holds, and it follows symbolic links.
 
-Keep `STORAGE_ROOT` and `WEB_ROOT` apart. Anyone can read what the web folder serves, without signing in, so your originals must never be inside it. The server refuses to start when the two settings name the same folder, or when one folder holds the other, after it follows symbolic links. It cannot see a link or a mount that someone makes inside `WEB_ROOT` later. So make sure that no mount and no symbolic link exposes `STORAGE_ROOT` inside `WEB_ROOT`.
+Keep `storage.root` and `http.web_root` apart: they must not overlap. Anyone can read what the web folder serves, without signing in, so your originals must never be inside it. The server refuses to start when the two settings name the same folder, or when one folder holds the other, after it follows symbolic links. It cannot see a link or a mount that someone makes inside `http.web_root` later. So make sure that no mount and no symbolic link exposes `storage.root` inside `http.web_root`.
 
-The server resolves `WEB_ROOT` once, when it starts. If `WEB_ROOT` is a symbolic link and you point it at a new build, the server keeps serving the old folder until you restart it.
+The server resolves `http.web_root` once, when it starts. If `http.web_root` is a symbolic link and you point it at a new build, the server keeps serving the old folder until you restart it.
 
 ## Troubleshoot a failed start or an unhealthy app
 
@@ -596,12 +695,15 @@ The logs report each change once, for example `readiness: not ready (database un
 Repeated checks with the same result add no line. A stalled schema check reports `readiness: not ready (timed out)`.
 
 A failed startup exits. Docker's restart policy starts the app again, so a database that starts late needs no action.
-After correcting `.env`, run `docker compose up -d --wait` to apply the settings and retry.
+After correcting `.env` or `sidereal.toml`, run `docker compose up -d --force-recreate --wait app` to apply the settings and retry.
+
+When `docker compose up` stops with `bind source path does not exist` and the path of `sidereal.toml`, the file is missing. Run `cp sidereal.example.toml sidereal.toml`, then start again.
 
 | Message starts with | Likely cause | Recovery step |
 |---|---|---|
-| `missing database configuration` | `DATABASE_URL` is absent | Set the dedicated PostgreSQL database URL |
-| `invalid database configuration` | Invalid URL, TLS mode, or timeout | Correct the named setting; timeout seconds must be positive |
+| `/etc/sidereal/sidereal.toml:` | A wrong key, type, value, line or reference in `sidereal.toml` | Correct the key, line or variable that the message names |
+| `missing database configuration` | `database.url` is absent | Set the dedicated PostgreSQL database URL as `database.url` in `sidereal.toml` |
+| `invalid database configuration` | Invalid URL or TLS mode | Correct `database.url` |
 | `database TLS certificate file unreadable` | A certificate path is missing, unreadable, not a regular file, or larger than 1 MiB | Check `sslrootcert`, `sslcert`, and `sslkey` paths and read access inside the container |
 | `database unreachable` | DNS, a refused connection, a silent host, or PostgreSQL starting or shutting down | Start PostgreSQL or wait for it to become available |
 | `database login rejected` | Wrong credentials or a PostgreSQL client access rule | Correct the configured credentials or access rule; changing `.env` does not change an existing database's password |
@@ -613,8 +715,8 @@ After correcting `.env`, run `docker compose up -d --wait` to apply the settings
 | `database is not an empty or owned Sidereal database` | The URL names unrelated data or an unrecognized identity | Correct the URL to use this instance's dedicated database |
 | `incompatible migration history` | A newer release or damaged migration records | Use that newer release or a later one; investigate damaged or unexplained records while keeping all data as it is |
 | `incompatible database schema` | The schema differs from the expected Sidereal schema | Investigate the difference before restoring a known compatible copy of both data locations |
-| `database startup deadline exceeded` | A startup lock or later startup query stalled | Check competing starts and database locks before increasing `DATABASE_STARTUP_TIMEOUT_SECONDS` |
-| `database migration failed` | Migration permissions, a lock, or the migration deadline | Correct the reported cause in PostgreSQL's logs and restart; adjust `DATABASE_MIGRATION_TIMEOUT_SECONDS` if needed |
+| `database startup deadline exceeded` | A startup lock or later startup query stalled | Check competing starts and database locks before increasing `database.startup_timeout_seconds` |
+| `database migration failed` | Migration permissions, a lock, or the migration deadline | Correct the reported cause in PostgreSQL's logs and restart; adjust `database.migration_timeout_seconds` if needed |
 | `storage` or `invalid storage configuration` | A missing mount, damaged or mismatched marker, or denied storage operation | Stop the instance and restore the matching mount and app-user access; follow [Startup checks your storage](#startup-checks-your-storage) |
 
 Deleting volumes or data directories is never a recovery step: it destroys the library.
