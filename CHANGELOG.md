@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.6] - 2026-12-13
+
+### Security
+- **brace-expansion**: Raised past the high-severity denial-of-service advisories, including GHSA-3jxr-9vmj-r5cp and GHSA-mh99-v99m-4gvg.
+- **postcss-selector-parser**: Override to `^6.1.5` to fix quadratic selector parsing (GHSA-rj75-hqrm-r3gf). `@tailwindcss/typography` pins the vulnerable 6.0.10.
+- **Docker image**: Rebuilt on the current Alpine packages, including zlib 1.3.2-r1 (CVE-2026-85091).
+
+### Changed
+- **Dependencies**: Brought in the dependency updates made since 0.10.5. Hono stays on 4.x and framer-motion on 14.x.
+
 ## [0.10.5] - 2026-10-06
 
 ### Fixed
