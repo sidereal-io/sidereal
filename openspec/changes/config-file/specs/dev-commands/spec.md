@@ -1,0 +1,182 @@
+<!-- Plain language: Name the actor, condition and observable result. Explain necessary domain terms using the agreed glossary. Keep requirement and scenario headings and WHEN/THEN syntax exactly as required. -->
+
+## ADDED Requirements
+
+### Requirement: The development server runs from its own config file
+
+`mise run server`, and `sh scripts/dev.sh server` that it runs, SHALL start the server with `--config .workspace/dev/sidereal.toml`. When that config file is missing, the task SHALL first write it, with `database.url` set to the fixture's runtime URL that `sh server/scripts/db-fixture.sh url` prints. When the file exists, the task SHALL leave it unchanged, so a contributor can edit it to use another database. The task SHALL print the file's path before it starts the server.
+
+The task SHALL remove the eight override variables from the server's environment before it starts the server: `SIDEREAL_HTTP_PORT`, `SIDEREAL_HTTP_WEB_ROOT`, `SIDEREAL_HTTP_ALLOWED_ORIGINS`, `SIDEREAL_HTTP_TRUSTED_PROXIES`, `SIDEREAL_DATABASE_URL`, `SIDEREAL_DATABASE_STARTUP_TIMEOUT_SECONDS`, `SIDEREAL_DATABASE_MIGRATION_TIMEOUT_SECONDS` and `SIDEREAL_STORAGE_ROOT`. A setting the contributor's shell exports, under an old name or an override name, therefore never reaches the development server.
+
+#### Scenario: A fresh checkout gets a config file
+
+- **GIVEN** a prepared PostgreSQL fixture and no `.workspace/dev/sidereal.toml`
+- **WHEN** a contributor runs `mise run server` at the repo root
+- **THEN** `.workspace/dev/sidereal.toml` exists, and its `database.url` equals the output of `sh server/scripts/db-fixture.sh url`
+- **AND** the task's output names the path `.workspace/dev/sidereal.toml`
+- **AND** `curl -s http://localhost:5000/readyz` answers with status 200 once the server has built
+
+#### Scenario: A contributor's edited config file is kept
+
+- **GIVEN** a `.workspace/dev/sidereal.toml` that a contributor edited to set `http.port = 5905`
+- **WHEN** the contributor runs `mise run server`
+- **THEN** the file's contents are the same as before the run
+- **AND** the server listens on port 5905
+
+#### Scenario: Exported settings do not reach the development server
+
+- **GIVEN** a prepared PostgreSQL fixture and the `.workspace/dev/sidereal.toml` that `mise run server` wrote
+- **WHEN** a contributor runs `mise run server` in a shell that exports `DATABASE_URL` and `SIDEREAL_DATABASE_URL`, both set to `postgresql://nobody:wrong@127.0.0.1:1/none`, and `SIDEREAL_HTTP_PORT=5906`
+- **THEN** `curl -s http://localhost:5000/readyz` answers with status 200 once the server has built, because the server uses the fixture's runtime database from the config file
+- **AND** nothing listens on port 5906
+
+## MODIFIED Requirements
+
+### Requirement: One command runs the server and the web shell
+
+`mise run dev` SHALL start the server and the web shell together against the prepared fixture database, through `.workspace/dev/sidereal.toml`. It SHALL start the server as `mise run server` does. One interrupt, such as Ctrl-C, SHALL stop both. When either one exits, `mise run dev` SHALL stop the other and exit. It SHALL exit with a non-zero status when either one failed. `mise run dev` SHALL NOT clear the terminal, so earlier output, such as a cargo error, stays visible.
+
+#### Scenario: A fresh clone runs the stack
+
+- **WHEN** a contributor clones the repo and prepares PostgreSQL with `mise run db-up`
+- **AND** runs `mise run dev` at the repo root, with no other setup
+- **AND** opens `http://localhost:5173` once the server has built
+- **THEN** the page shows `healthy`
+- **AND** the repo root still has no `node_modules` folder
+
+#### Scenario: Ctrl-C stops the whole stack
+
+- **GIVEN** a prepared compatible database and the `.workspace/dev/sidereal.toml` that `mise run server` writes
+- **WHEN** `mise run dev` is running and the contributor presses Ctrl-C
+- **THEN** `mise run dev` exits with status 130
+- **AND** within 5 seconds nothing listens on port 5000 or port 5173
+- **AND** nothing that `mise run dev` started is still running, including a process whose parent exited before the interrupt
+
+#### Scenario: The terminal keeps earlier output
+
+- **GIVEN** a prepared compatible database and the `.workspace/dev/sidereal.toml` that `mise run server` writes
+- **WHEN** a tester runs `script -qc 'mise run dev' dev.log` at the repo root on Linux
+- **AND** stops it with Ctrl-C after the web shell's dev server listens on port 5173
+- **THEN** `dev.log` contains none of these escape sequences: `ESC [ 2 J`, `ESC [ 0 J`, `ESC [ J`, or `ESC c`
+
+#### Scenario: The web shell fails to start
+
+- **GIVEN** a prepared compatible database and the `.workspace/dev/sidereal.toml` that `mise run server` writes
+- **WHEN** another process listens on port 5173, and a contributor runs `mise run dev`
+- **THEN** `mise run dev` exits with a non-zero status within 10 seconds
+- **AND** nothing that `mise run dev` started is still running
+
+#### Scenario: The web shell fails just before the server stops
+
+- **WHEN** the web shell exits with status 23, and the server exits with status 0 less than a second later
+- **THEN** `mise run dev` exits with status 23
+
+#### Scenario: The web shell fails just after the server stops
+
+- **WHEN** the server exits with status 0, and the web shell exits with status 23 less than a second later
+- **THEN** `mise run dev` exits with status 23
+
+#### Scenario: A service exits and leaves a child running
+
+- **WHEN** the web shell starts a child process and then exits with status 23, while the server keeps running
+- **THEN** `mise run dev` exits with status 23
+- **AND** the web shell's child process is no longer running
+
+### Requirement: Root tasks report fixture connection settings
+
+`mise run db-url` SHALL report the runtime fixture connection URL for the selected worktree project and loopback port.
+`mise run db-test-url` SHALL report its separate test-role URL.
+Both tasks SHALL use only fixture credentials. They SHALL NOT read or print a production database URL, whether it is in `DATABASE_URL`, in `SIDEREAL_DATABASE_URL` or in a `sidereal.toml`.
+Operator guidance SHALL show exporting the test URL as `TEST_DATABASE_URL` before running the server tests. It SHALL say that `mise run server` puts the runtime URL in `.workspace/dev/sidereal.toml` itself.
+
+#### Scenario: Fixture URLs match the selected port
+- **WHEN** a contributor selects a fixture port and runs `mise run db-url` and `mise run db-test-url`
+- **THEN** both URLs use that port, their distinct documented roles, and explicit `sslmode=disable`
+
+#### Scenario: Production configuration stays private
+- **WHEN** a contributor runs either URL task with the same distinctive production database URL in `DATABASE_URL` and `SIDEREAL_DATABASE_URL`, and as `database.url` in a `sidereal.toml` at the repo root
+- **THEN** the output contains only the fixture URL and no part of that production connection string
+
+### Requirement: The instance check covers the password, storage, retention and logs
+
+`mise run instance-verify` SHALL also run these checks, and SHALL exit with a non-zero status when any one fails:
+
+- Compose refuses to start without `POSTGRES_PASSWORD`;
+- the app user can write to the storage volume;
+- the `db` container keeps its data in the project's named database volume;
+- the migration records are identical after `docker compose down` and a new start;
+- the container logs do not contain a generated password, after a successful start and after a failed database login.
+
+#### Scenario: The app logs its connection URL
+
+- **WHEN** a tester changes the app so that it writes its `database.url` value to the log when it starts, then runs `mise run instance-verify`
+- **THEN** the command exits with a non-zero status
+
+### Requirement: The instance check keeps to its own project and settings
+
+`mise run instance-verify` SHALL use its own Compose project name, its own image tag, its own generated password, its own host port and its own copy of `sidereal.example.toml`.
+It SHALL NOT read or change the `.env` file or the `sidereal.toml` file at the repo root. `POSTGRES_PASSWORD` and `SIDEREAL_HOST_PORT` values in the caller's shell SHALL NOT reach the disposable instance.
+
+#### Scenario: The caller's shell holds conflicting settings
+
+- **GIVEN** a shell that exports `POSTGRES_PASSWORD=shellsecret` and `SIDEREAL_HOST_PORT=5000`
+- **WHEN** a contributor runs `mise run instance-verify` and reads the disposable `app` container's environment with `docker inspect`
+- **THEN** its `POSTGRES_PASSWORD` is not `shellsecret`, so the `database.url` that the app builds from its config file does not contain `shellsecret`
+- **AND** the disposable instance publishes a host port other than 5000
+
+#### Scenario: Sam's own instance is running
+
+- **GIVEN** an instance that Sam started from the repo root with their own `.env` file and `sidereal.toml` file
+- **WHEN** a contributor runs `mise run instance-verify`
+- **THEN** the command exits with status 0
+- **AND** Sam's containers keep their container IDs, and Sam's volumes still exist
+- **AND** the image ID that `docker compose images -q app` prints for Sam's project is unchanged
+- **AND** `git status --porcelain` and the contents of `.env` and `sidereal.toml` are unchanged
+
+### Requirement: The development tasks run without mise
+
+Each development task SHALL run one shell command line, or one POSIX `sh` script, that works without mise on `PATH`, once the tools it needs are installed. No script that a task runs SHALL start `mise` or `just`. `CONTRIBUTING.md` SHALL list, for each development task, the command or script that the task runs, for contributors without mise.
+
+#### Scenario: The listed commands match the tasks
+
+- **WHEN** a reviewer compares the command that `CONTRIBUTING.md` lists for each development task with the output of `mise tasks info <task> --json | jq -r '.run[]'`
+- **THEN** each pair is the same command
+
+#### Scenario: A contributor without mise runs the stack
+
+- **GIVEN** a shell with no `mise` and no `just` on `PATH`, the hand-installed tools that `CONTRIBUTING.md` lists, a prepared PostgreSQL fixture, and no `.workspace/dev/sidereal.toml`
+- **WHEN** the contributor runs, from the repo root, the command that `CONTRIBUTING.md` lists for `dev`
+- **AND** opens `http://localhost:5173` once the server has built
+- **THEN** the page shows `healthy`
+
+#### Scenario: A contributor without mise runs the end-to-end suite
+
+- **GIVEN** a shell with no `mise` and no `just` on `PATH`, the hand-installed tools that `CONTRIBUTING.md` lists, a prepared PostgreSQL fixture, and neither `DATABASE_URL` nor `SIDEREAL_DATABASE_URL` set
+- **WHEN** the contributor runs, from the repo root, the command that `CONTRIBUTING.md` lists for `e2e`
+- **THEN** the command exits with status 0
+
+### Requirement: The end-to-end suite runs on its own throwaway stack
+
+`mise run e2e` SHALL run the browser tests against a stack it starts for that
+run only: a new database made through the fixture's test role, named with the
+prefix `sidereal_test_e2e_`, a new temporary storage folder, and its own server
+and web shell on ports other than 5000 and 5173. It SHALL NOT reuse a running
+server or web shell. It SHALL give its server its settings through a
+`sidereal.toml` that it writes in the run folder, passed with `--config`. It
+SHALL ignore an inherited `DATABASE_URL` and `STORAGE_ROOT`, and SHALL remove
+the eight override variables, such as `SIDEREAL_DATABASE_URL` and
+`SIDEREAL_STORAGE_ROOT`, from its server's environment.
+
+#### Scenario: A contributor's running stack is left alone
+
+- **GIVEN** a contributor has `mise run dev` running against the fixture's runtime database, with a claimed instance and one uploaded image
+- **WHEN** the contributor runs `mise run e2e` and it exits with status 0
+- **THEN** the runtime database's users, sessions, Assets and Asset versions are the same as before the run
+- **AND** the `mise run dev` server and web shell are still the processes that answer on ports 5000 and 5173
+
+#### Scenario: An inherited database URL is ignored
+
+- **GIVEN** a folder path outside the run folder that does not exist
+- **WHEN** a contributor runs `mise run e2e` with `DATABASE_URL` and `SIDEREAL_DATABASE_URL` both set to the fixture's runtime URL, and `STORAGE_ROOT` and `SIDEREAL_STORAGE_ROOT` both set to that folder path
+- **THEN** the server that the run starts uses a database whose name starts with `sidereal_test_e2e_`, not the runtime database
+- **AND** that folder path still does not exist after the run

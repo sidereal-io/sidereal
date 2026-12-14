@@ -1,0 +1,163 @@
+<!-- Plain language: Name the actor, condition and observable result. Explain necessary domain terms using the agreed glossary. Keep requirement and scenario headings and WHEN/THEN syntax exactly as required. -->
+
+## ADDED Requirements
+
+### Requirement: External mode takes the connection URL from the config file
+
+In external mode, Sam SHALL set the external database's connection URL as `database.url` in `sidereal.toml`. Compose SHALL NOT require, read or forward a connection URL.
+The server SHALL use the URL exactly as the config file gives it, including encoded credentials and query parameters. Compose SHALL NOT add or override transport settings in that URL.
+Because Compose no longer sees the URL, `docker compose config` SHALL NOT refuse a missing URL. The server SHALL instead stop at start, before it serves HTTP, with an error that names `database.url`.
+When Sam keeps the example file's `database.url`, the server SHALL stop at start with an error that names `database.url` and the unset variable `POSTGRES_PASSWORD`, because external mode passes no variable to the app.
+No error or log line SHALL show the URL or its password.
+
+#### Scenario: Compose resolves external mode without a URL
+
+- **GIVEN** no `DATABASE_URL` and no `POSTGRES_PASSWORD` in the environment or `.env`
+- **WHEN** Sam resolves the external entry with `docker compose config --format json`
+- **THEN** the command exits successfully
+- **AND** the output holds no `postgres://` URL
+
+#### Scenario: Sam kept the example file's URL
+
+- **GIVEN** external mode, and a `sidereal.toml` that is an unchanged copy of `sidereal.example.toml`
+- **WHEN** Sam runs `docker compose up -d`
+- **THEN** the `app` container exits with a non-zero status
+- **AND** the output of `docker compose logs app` names `database.url` and `POSTGRES_PASSWORD`
+- **AND** no app HTTP listener answers `/healthz`
+
+#### Scenario: Sam set no URL
+
+- **GIVEN** external mode, and a `sidereal.toml` that sets no `database.url`
+- **WHEN** Sam runs `docker compose up -d`
+- **THEN** the `app` container exits with a non-zero status
+- **AND** the output of `docker compose logs app` names `database.url`
+
+#### Scenario: The external database rejects the password
+
+- **GIVEN** external mode, and a `sidereal.toml` whose `database.url` holds a distinctive 64-character hex password that the external PostgreSQL service rejects
+- **WHEN** Sam runs `docker compose up -d`
+- **THEN** the `app` container exits with a non-zero status
+- **AND** the output of `docker compose logs app` contains neither the password nor `postgres://`
+
+## MODIFIED Requirements
+
+### Requirement: External mode starts only the app
+
+The repo SHALL provide `compose.external-db.yml` as an alternative entry file to `compose.yml`.
+Sam SHALL select it through `COMPOSE_FILE` or explicit `-f` arguments.
+External mode SHALL NOT require `POSTGRES_PASSWORD`, define a database service, or declare a PostgreSQL data volume.
+It SHALL use the image's readiness health check without a database service dependency and retain Compose 2.20 compatibility.
+
+#### Scenario: Only external credentials are present
+
+- **GIVEN** a `sidereal.toml` whose `database.url` names a valid external database, and no `POSTGRES_PASSWORD`
+- **WHEN** Sam resolves the external entry with `docker compose config`
+- **THEN** the command exits successfully and the services list contains only `app`
+- **AND** the volumes list contains only `storage`
+- **AND** the app has no database service dependency
+
+### Requirement: Both entries share one app definition
+
+Both entries SHALL extend the shared app definition in `compose.app.yml`.
+Except for the `POSTGRES_PASSWORD` variable and the bundled database dependency, their resolved app settings SHALL match.
+
+#### Scenario: App settings match
+
+- **WHEN** a tester resolves bundled and external configurations with valid settings
+- **THEN** their complete app configurations match after excluding the `POSTGRES_PASSWORD` variable and the bundled database dependency
+
+### Requirement: External mode permits the existing storage override
+
+Sam SHALL be able to combine `compose.external-db.yml` with `compose.storage-bind.yml`, including when the TLS override is selected.
+The storage override SHALL mount the selected host directory at `/var/lib/sidereal/storage` without creating a missing source directory.
+External mode SHALL NOT use `compose.database-bind.yml` to manage the separate service's database files.
+Combining that override with the external entry SHALL fail Compose configuration validation.
+
+#### Scenario: Choose managed storage independently
+
+- **GIVEN** a directory selected through `SIDEREAL_HOST_STORAGE_PATH`
+- **WHEN** Sam resolves external mode with the storage and TLS overrides
+- **THEN** the app's storage mount resolves to that host directory at `/var/lib/sidereal/storage`
+- **AND** its bind settings disable source-directory creation
+- **AND** the services list contains only `app`
+
+#### Scenario: An external installation selects the bundled database bind override
+
+- **WHEN** Sam resolves the external entry with `compose.database-bind.yml` and all required variables set
+- **THEN** `docker compose config` exits unsuccessfully because the resulting `db` service has no image or build
+
+### Requirement: Operators can mount database certificates read-only
+
+The repo SHALL provide the optional override `compose.database-tls.yml`.
+It SHALL require a nonempty `SIDEREAL_HOST_DATABASE_TLS_PATH` and mount that host directory read-only at `/etc/sidereal/postgres`.
+It SHALL disable source-directory creation and refuse a missing host directory.
+Without this override, the app SHALL NOT require a certificate directory setting.
+
+#### Scenario: The certificate directory setting is missing or empty
+
+- **WHEN** Sam resolves the TLS override with `SIDEREAL_HOST_DATABASE_TLS_PATH` unset or empty
+- **THEN** `docker compose config` exits unsuccessfully and names `SIDEREAL_HOST_DATABASE_TLS_PATH`
+
+#### Scenario: The host certificate directory is absent
+
+- **WHEN** Sam starts with the TLS override and a nonexistent source directory
+- **THEN** Compose fails and leaves that source directory absent
+- **AND** no app container exists under that new Compose project
+
+### Requirement: Certificate paths are container paths
+
+Sam SHALL name certificate files using container-visible paths in the `sslrootcert`, `sslcert` and `sslkey` parameters of `database.url` in `sidereal.toml`.
+`PGSSLROOTCERT`, `PGSSLCERT` and `PGSSLKEY` remain libpq's own inputs, not settings. Compose SHALL NOT pass them to the app.
+The override SHALL NOT change the TLS mode, elevate privileges, or modify certificate permissions.
+
+#### Scenario: A private CA is available to the app
+
+- **GIVEN** a readable CA file in the selected host directory and a reachable PostgreSQL service with a matching certificate signed by that CA
+- **WHEN** Sam starts external mode with the TLS override and `/etc/sidereal/postgres/ca.crt` in the `sslrootcert` parameter of `database.url`
+- **THEN** the app reaches `/readyz` status 200 against the TLS-only service
+- **AND** container inspection reports the selected directory mounted read-only at `/etc/sidereal/postgres`
+
+### Requirement: The installation guide explains Compose configuration and ownership
+
+`docs/install.md` SHALL explain entry-file selection, the host settings in `.env`, setting `database.url` in `sidereal.toml`, and network access from the app container.
+It SHALL describe URL encoding, TOML string quoting for `database.url`, that exported shell variables override `.env` for host settings, and that `sidereal.toml` then holds the database credential.
+It SHALL explain the optional certificate mount and use of container-visible paths in `database.url`.
+
+#### Scenario: Select the external entry and its overrides
+
+- **WHEN** Sam follows the guide to configure external mode with storage and TLS overrides
+- **THEN** Compose resolves only the app service, the `sidereal.toml` mount, and the documented mount targets
+- **AND** the app reaches readiness against the database named in `database.url`
+- **AND** the guide identifies which resources the app project manages and which remain externally managed
+
+### Requirement: Verification covers the Compose contract safely
+
+The regular check gate and CI SHALL run daemon-free Compose configuration checks for the entry files, the config file mount, the variables Compose passes to the app, and the overrides.
+
+#### Scenario: Configuration checks need no daemon
+
+- **GIVEN** the Compose CLI and `jq`, with no reachable Docker daemon
+- **WHEN** a tester runs `mise run check-compose`
+- **THEN** configuration checks pass without creating containers, networks, or volumes
+
+### Requirement: The deployment recipe uses only its own disposable resources
+
+The external deployment recipe SHALL use generated credentials, isolated project names, locking, and scratch paths under `.workspace/`.
+It SHALL write its own `sidereal.toml` under its scratch path.
+It SHALL ignore operator connection URLs, Compose selections, certificate paths, and storage paths from the caller's environment, root `.env` and root `sidereal.toml`.
+Cleanup SHALL remove only resources created by that verification run.
+
+#### Scenario: Run with operator settings in the environment
+
+- **GIVEN** operator connection URLs, Compose selections, certificate paths, and storage paths in the environment, root `.env` and root `sidereal.toml`
+- **WHEN** the external verification recipe runs
+- **THEN** no verification container uses those connection URLs or mounts those paths
+- **AND** operator services, settings files, and data remain unchanged
+
+## REMOVED Requirements
+
+### Requirement: Compose requires and forwards the external connection URL
+
+**Reason**: Compose no longer passes `DATABASE_URL` to the app, and the server no longer reads it. Sam sets the URL as `database.url` in `sidereal.toml`, so Compose cannot check it. The added requirement "External mode takes the connection URL from the config file" moves the missing-URL refusal to server start and keeps the rule that the URL is used unchanged.
+
+**Migration**: Move the `DATABASE_URL` value from `.env` into `sidereal.toml` as `url = "..."` under `[database]`, keeping its percent-encoding, then delete the `DATABASE_URL` line from `.env`.
