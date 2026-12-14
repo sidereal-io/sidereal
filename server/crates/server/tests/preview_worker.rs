@@ -49,6 +49,17 @@ fn helper(args: &[&str]) -> (Option<i32>, String) {
     )
 }
 
+/// The helper reads no config file: `--config` is an argument it does not
+/// know, so it refuses it as it refuses any other.
+#[test]
+fn the_helper_refuses_config() {
+    let (status, _) = helper(&["--config", "/tmp/a/sidereal.toml"]);
+    assert!(
+        matches!(status, Some(code) if code != 0),
+        "the helper accepted --config: {status:?}"
+    );
+}
+
 #[test]
 fn the_helper_charges_its_whole_stack_and_maps_the_rest_of_512_mib() {
     let (status, out) = helper(&["--self-check", "describe", "image/png"]);
