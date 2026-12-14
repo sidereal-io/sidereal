@@ -7,13 +7,16 @@ use std::{
     io::{Read, Write},
     net::TcpStream,
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, Stdio},
     time::{Duration, Instant},
 };
 
 #[path = "../../core/src/database/test_support.rs"]
 mod test_support;
 use test_support::TestDatabase;
+
+mod common;
+use common::{quote, ConfigFile};
 
 const PNG: &[u8] = include_bytes!("fixtures/nebula.png");
 const JPEG: &[u8] = include_bytes!("fixtures/nebula.jpg");
@@ -41,6 +44,7 @@ impl Drop for Dir {
 struct Server {
     child: Child,
     port: u16,
+    _config: ConfigFile,
 }
 impl Drop for Server {
     fn drop(&mut self) {
@@ -57,21 +61,27 @@ fn free_port() -> u16 {
         .port()
 }
 
-/// Start the server with `STORAGE_ROOT` and no `WEB_ROOT`, and wait until
-/// `/readyz` answers ready.
+/// Start the server with `storage.root` and no `http.web_root`, and wait
+/// until `/readyz` answers ready.
 fn start(db: &TestDatabase, storage: &Path) -> Server {
     let port = free_port();
-    let child = Command::new(env!("CARGO_BIN_EXE_sidereal-server"))
-        .env("DATABASE_URL", db.options.to_url_lossy().to_string())
-        .env("PORT", port.to_string())
-        .env("STORAGE_ROOT", storage)
-        .env("DATABASE_STARTUP_TIMEOUT_SECONDS", "3")
-        .env_remove("WEB_ROOT")
+    let config = ConfigFile::new(&[
+        ("http.port", &port.to_string()),
+        ("database.url", &quote(db.options.to_url_lossy().as_str())),
+        ("database.startup_timeout_seconds", "3"),
+        ("storage.root", &quote(storage.to_str().unwrap())),
+    ]);
+    let child = config
+        .command(env!("CARGO_BIN_EXE_sidereal-server"))
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
-    let mut server = Server { child, port };
+    let mut server = Server {
+        child,
+        port,
+        _config: config,
+    };
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
         let ready = send(&server, "GET", "/readyz", &[], b"")

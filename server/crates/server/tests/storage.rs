@@ -1,5 +1,6 @@
-//! The server binary validates STORAGE_ROOT before PostgreSQL, pairs storage
-//! before binding HTTP, and serves database-only when STORAGE_ROOT is unset.
+//! The server binary validates `storage.root` before PostgreSQL, pairs
+//! storage before binding HTTP, and serves database-only when `storage.root`
+//! is unset.
 use sqlx::{ConnectOptions, Connection, PgConnection};
 use std::{
     io::{Read, Write},
@@ -12,6 +13,9 @@ use std::{
 #[path = "../../core/src/database/test_support.rs"]
 mod test_support;
 use test_support::TestDatabase;
+
+mod common;
+use common::{quote, ConfigFile};
 
 const MARKER: &str = ".sidereal-storage.json";
 
@@ -40,8 +44,12 @@ impl Drop for Dir {
     }
 }
 
-/// A running server, killed when the test ends.
-struct Server(Child);
+/// A running server, killed when the test ends, and its config file.
+struct Server(
+    Child,
+    // Read by nobody: held so the file outlives the server.
+    #[allow(dead_code)] ConfigFile,
+);
 impl Drop for Server {
     fn drop(&mut self) {
         let _ = self.0.kill();
@@ -57,18 +65,32 @@ fn free_port() -> u16 {
         .port()
 }
 
-fn server(db: &TestDatabase, port: u16, storage: Option<&Path>) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_sidereal-server"));
-    command
-        .env("DATABASE_URL", db.options.to_url_lossy().to_string())
-        .env("PORT", port.to_string())
-        .env("DATABASE_STARTUP_TIMEOUT_SECONDS", "3")
-        .env_remove("WEB_ROOT")
-        .env_remove("STORAGE_ROOT");
-    if let Some(storage) = storage {
-        command.env("STORAGE_ROOT", storage);
+/// A config file for the server on `port`, and a command that starts the
+/// server with it. The file must outlive the server.
+fn server(
+    db: &TestDatabase,
+    port: u16,
+    storage: Option<&Path>,
+    web_root: Option<&Path>,
+) -> (ConfigFile, Command) {
+    let port = port.to_string();
+    let url = quote(db.options.to_url_lossy().as_str());
+    let storage = storage.map(|path| quote(path.to_str().unwrap()));
+    let web_root = web_root.map(|path| quote(path.to_str().unwrap()));
+    let mut settings = vec![
+        ("http.port", port.as_str()),
+        ("database.url", url.as_str()),
+        ("database.startup_timeout_seconds", "3"),
+    ];
+    if let Some(storage) = &storage {
+        settings.push(("storage.root", storage));
     }
-    command
+    if let Some(web_root) = &web_root {
+        settings.push(("http.web_root", web_root));
+    }
+    let config = ConfigFile::new(&settings);
+    let command = config.command(env!("CARGO_BIN_EXE_sidereal-server"));
+    (config, command)
 }
 
 fn get(port: u16, path: &str) -> Option<String> {
@@ -111,12 +133,14 @@ fn stderr(mut server: Server) -> String {
 
 fn ready_with(db: &TestDatabase, storage: Option<&Path>, stderr: Stdio) -> Server {
     let port = free_port();
+    let (config, mut command) = server(db, port, storage, None);
     let mut child = Server(
-        server(db, port, storage)
+        command
             .stdout(Stdio::null())
             .stderr(stderr)
             .spawn()
             .unwrap(),
+        config,
     );
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
@@ -138,7 +162,7 @@ fn refused(db: &TestDatabase, storage: &Path) -> String {
         status,
         stdout,
         stderr,
-    } = server(db, port, Some(storage)).output().unwrap();
+    } = server(db, port, Some(storage), None).1.output().unwrap();
     assert!(!status.success());
     assert!(
         String::from_utf8_lossy(&stdout).is_empty(),
@@ -228,12 +252,12 @@ async fn storage_pairs_before_serving_and_missing_markers_refuse() {
     assert_eq!(stored_id(&db).await.as_deref(), Some(id.as_str()));
 }
 
-/// Run the server with `STORAGE_ROOT` and `WEB_ROOT` set to a failed exit,
+/// Run the server with `storage.root` and `http.web_root` set to a failed exit,
 /// and check it never bound HTTP.
 fn refused_with_web_root(db: &TestDatabase, storage: &Path, web_root: &Path) -> String {
     let port = free_port();
-    let Output { status, stderr, .. } = server(db, port, Some(storage))
-        .env("WEB_ROOT", web_root)
+    let Output { status, stderr, .. } = server(db, port, Some(storage), Some(web_root))
+        .1
         .output()
         .unwrap();
     assert!(!status.success());
@@ -248,8 +272,8 @@ fn web_folder(path: &Path) {
 }
 
 fn assert_overlap_refused(stderr: &str) {
-    assert!(stderr.contains("STORAGE_ROOT"), "{stderr}");
-    assert!(stderr.contains("WEB_ROOT"), "{stderr}");
+    assert!(stderr.contains("storage.root"), "{stderr}");
+    assert!(stderr.contains("http.web_root"), "{stderr}");
 }
 
 #[tokio::test]
@@ -296,13 +320,14 @@ async fn web_root_overlap_lets_separate_folders_start() {
     web_folder(&web);
     std::fs::create_dir(&storage).unwrap();
     let port = free_port();
+    let (config, mut command) = server(&db, port, Some(&storage), Some(&web));
     let mut child = Server(
-        server(&db, port, Some(&storage))
-            .env("WEB_ROOT", &web)
+        command
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
             .unwrap(),
+        config,
     );
     let deadline = Instant::now() + Duration::from_secs(20);
     while !get(port, "/readyz").is_some_and(|r| r.ends_with("{\"status\":\"ready\"}")) {

@@ -479,6 +479,12 @@ async fn bad_settings_stop_start_up_before_the_database() {
             vec![big.display().to_string(), "database.url".into()],
             vec![],
         ),
+        (
+            "[http]\nport = 0\n".into(),
+            vec![],
+            vec!["database.url".into()],
+            vec![],
+        ),
     ];
     for (text, vars, named, hidden) in cases {
         let config = ConfigFile::raw(&text);

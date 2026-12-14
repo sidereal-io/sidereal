@@ -172,7 +172,7 @@ impl IntoResponse for AccessError {
             Self::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
             Self::UntrustedProxy => (
                 StatusCode::BAD_REQUEST,
-                "untrusted proxy: set SIDEREAL_TRUSTED_PROXIES",
+                "untrusted proxy: set http.trusted_proxies",
             ),
         };
         (status, Json(json!({ "error": error }))).into_response()

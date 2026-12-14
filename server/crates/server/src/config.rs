@@ -244,7 +244,7 @@ pub fn check_config_outside(config: &Path, web_root: &Path) -> Result<(), Config
     }
 }
 
-/// Why the optional `WEB_ROOT` folder cannot be served.
+/// Why the optional `http.web_root` folder cannot be served.
 #[derive(Debug, PartialEq, Eq)]
 pub enum WebRootError {
     MissingFolder,
@@ -254,8 +254,8 @@ pub enum WebRootError {
 impl fmt::Display for WebRootError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::MissingFolder => "WEB_ROOT must name an existing folder",
-            Self::MissingIndex => "WEB_ROOT must name a folder that holds index.html",
+            Self::MissingFolder => "http.web_root must name an existing folder",
+            Self::MissingIndex => "http.web_root must name a folder that holds index.html",
         })
     }
 }
@@ -266,7 +266,7 @@ impl std::error::Error for WebRootError {}
 ///
 /// The folder is resolved once, with symbolic links followed. The overlap
 /// check, the `index.html` check and the file server all use that resolved
-/// folder, so a `WEB_ROOT` link repointed later changes nothing until the
+/// folder, so a `http.web_root` link repointed later changes nothing until the
 /// server restarts.
 pub fn web_root(value: Option<&OsStr>) -> Result<Option<PathBuf>, WebRootError> {
     let Some(value) = value.filter(|value| !value.is_empty()) else {
@@ -284,14 +284,14 @@ pub fn web_root(value: Option<&OsStr>) -> Result<Option<PathBuf>, WebRootError> 
     Ok(Some(root))
 }
 
-/// `STORAGE_ROOT` and `WEB_ROOT` name the same folder, or one holds the other.
+/// `storage.root` and `http.web_root` name the same folder, or one holds the other.
 #[derive(Debug, PartialEq, Eq)]
 pub struct OverlapError;
 
 impl fmt::Display for OverlapError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(
-            "STORAGE_ROOT and WEB_ROOT must not overlap: the web root serves its files to anyone, so managed storage must be neither the web root, inside it, nor the folder that holds it; move one of them, then restart",
+            "storage.root and http.web_root must not overlap: the web root serves its files to anyone, so managed storage must be neither the web root, inside it, nor the folder that holds it; move one of them, then restart",
         )
     }
 }
@@ -312,7 +312,7 @@ pub fn check_overlap(storage: &StorageRoot, web_root: &Path) -> Result<(), Overl
 }
 
 /// Unset runs database-only. Set but empty or relative is an error, unlike
-/// `WEB_ROOT`, so a blank setting never silently disables storage checks.
+/// `http.web_root`, so a blank setting never silently disables storage checks.
 pub fn storage_root(value: Option<&OsStr>) -> Result<Option<StorageRoot>, StorageError> {
     value
         .map(|value| StorageRoot::new(Path::new(value)))
@@ -328,7 +328,7 @@ pub struct Origin {
     port: Option<u16>,
 }
 
-/// The origins named in `SIDEREAL_ALLOWED_ORIGINS`, beyond the request's own.
+/// The origins named in `http.allowed_origins`, beyond the request's own.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AllowedOrigins(Arc<[Origin]>);
 
@@ -375,7 +375,7 @@ impl Origin {
     }
 }
 
-/// Why `SIDEREAL_ALLOWED_ORIGINS` cannot be used. The text never holds the
+/// Why `http.allowed_origins` cannot be used. The text never holds the
 /// item, which may be a private host name.
 #[derive(Debug, PartialEq, Eq)]
 pub enum AllowedOriginsError {
@@ -386,9 +386,9 @@ pub enum AllowedOriginsError {
 impl fmt::Display for AllowedOriginsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::NotUnicode => "SIDEREAL_ALLOWED_ORIGINS must be text",
+            Self::NotUnicode => "http.allowed_origins must be text",
             Self::Malformed => {
-                "SIDEREAL_ALLOWED_ORIGINS must be a comma-separated list of http or https \
+                "http.allowed_origins must be a list of http or https \
                  origins, each a scheme and host with an optional port, and no path, \
                  trailing slash, wildcard or user name"
             }
@@ -433,7 +433,7 @@ fn listed_origin(item: &str) -> Option<Origin> {
     bare.then(|| Origin::from_url(&url)).flatten()
 }
 
-/// The peers named in `SIDEREAL_TRUSTED_PROXIES`, whose forwarded headers
+/// The peers named in `http.trusted_proxies`, whose forwarded headers
 /// the server believes. Each entry is a canonical address and its prefix
 /// length; a bare address has the full length.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -466,7 +466,7 @@ impl From<Vec<(IpAddr, u8)>> for TrustedProxies {
     }
 }
 
-/// Why `SIDEREAL_TRUSTED_PROXIES` cannot be used. The text never holds the
+/// Why `http.trusted_proxies` cannot be used. The text never holds the
 /// item, which may be a private address.
 #[derive(Debug, PartialEq, Eq)]
 pub enum TrustedProxiesError {
@@ -477,9 +477,9 @@ pub enum TrustedProxiesError {
 impl fmt::Display for TrustedProxiesError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::NotUnicode => "SIDEREAL_TRUSTED_PROXIES must be text",
+            Self::NotUnicode => "http.trusted_proxies must be text",
             Self::Malformed => {
-                "SIDEREAL_TRUSTED_PROXIES must be a comma-separated list of IPv4 or IPv6 \
+                "http.trusted_proxies must be a list of IPv4 or IPv6 \
                  addresses and CIDR ranges"
             }
         })
@@ -803,11 +803,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let missing = web_root(Some(root.as_os_str())).unwrap_err();
         assert_eq!(missing, WebRootError::MissingFolder);
-        assert!(missing.to_string().contains("WEB_ROOT"));
+        assert!(missing.to_string().contains("http.web_root"));
         std::fs::create_dir_all(root.join("index.html")).unwrap();
         let no_index = web_root(Some(root.as_os_str())).unwrap_err();
         assert_eq!(no_index, WebRootError::MissingIndex);
-        assert!(no_index.to_string().contains("WEB_ROOT"));
+        assert!(no_index.to_string().contains("http.web_root"));
         std::fs::remove_dir(root.join("index.html")).unwrap();
         assert_eq!(
             web_root(Some(root.as_os_str())),
@@ -869,7 +869,7 @@ mod tests {
             let error = allowed_origins(Some(OsStr::new(item))).unwrap_err();
             let message = error.to_string();
             assert!(
-                message.contains("SIDEREAL_ALLOWED_ORIGINS"),
+                message.contains("http.allowed_origins"),
                 "{item}: {message}"
             );
             assert!(!message.contains("photos.example"), "{item}: {message}");
@@ -993,7 +993,7 @@ mod tests {
             let error = trusted_proxies(Some(OsStr::new(item))).unwrap_err();
             let message = error.to_string();
             assert!(
-                message.contains("SIDEREAL_TRUSTED_PROXIES"),
+                message.contains("http.trusted_proxies"),
                 "{item}: {message}"
             );
             assert!(!message.contains(item), "{item}: {message}");
@@ -1071,7 +1071,7 @@ mod tests {
         std::fs::remove_dir_all(&parent).unwrap();
     }
 
-    /// Checks `web` resolved once, as startup resolves `WEB_ROOT`.
+    /// Checks `web` resolved once, as startup resolves `http.web_root`.
     fn overlap(storage: &Path, web: &Path) -> Result<(), OverlapError> {
         let web = std::fs::canonicalize(web).unwrap();
         check_overlap(&StorageRoot::new(storage).unwrap(), &web)
@@ -1081,8 +1081,8 @@ mod tests {
     fn web_root_overlap_refuses_the_same_folder() {
         overlap_case("same", |parent| {
             let error = overlap(parent, parent).unwrap_err();
-            assert!(error.to_string().contains("STORAGE_ROOT"), "{error}");
-            assert!(error.to_string().contains("WEB_ROOT"), "{error}");
+            assert!(error.to_string().contains("storage.root"), "{error}");
+            assert!(error.to_string().contains("http.web_root"), "{error}");
         });
     }
 
@@ -1113,7 +1113,7 @@ mod tests {
 
     #[test]
     fn web_root_overlap_compares_the_resolved_root_it_is_given() {
-        // Startup resolves WEB_ROOT once. A folder replaced by a link after
+        // Startup resolves http.web_root once. A folder replaced by a link after
         // that must not change which folder the check compares.
         overlap_case("resolved", |parent| {
             let parent = std::fs::canonicalize(parent).unwrap();

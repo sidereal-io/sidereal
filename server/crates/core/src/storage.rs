@@ -428,7 +428,7 @@ impl fmt::Display for StorageError {
         write!(f, "storage {:?}: ", self.path)?;
         match self.problem {
             Problem::NotAbsolute => f.write_str(
-                "STORAGE_ROOT must be an absolute container path; set it to the directory where storage is mounted, or unset it to run without managed storage",
+                "storage.root must be an absolute container path; set it to the directory where storage is mounted, or remove it to run without managed storage",
             ),
             Problem::Missing => f.write_str(
                 "storage directory does not exist; mount the storage directory at this path (the server never creates it)",
@@ -464,7 +464,7 @@ impl fmt::Display for StorageError {
                 "storage changed while startup was pairing it; stop other servers that use this directory, then restart",
             ),
             Problem::Replaced => f.write_str(
-                "STORAGE_ROOT no longer holds the storage marker that was paired at startup; another folder took its place; mount the storage that belongs to this database, then restart",
+                "storage.root no longer holds the storage marker that was paired at startup; another folder took its place; mount the storage that belongs to this database, then restart",
             ),
             Problem::Unsafe(entry) => write!(
                 f,

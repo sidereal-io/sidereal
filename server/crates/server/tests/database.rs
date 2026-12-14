@@ -155,7 +155,7 @@ fn missing_configuration_names_database_url() {
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        line_starts_with(&stderr, "missing database configuration"),
+        line_starts_with(&stderr, "missing database configuration: set database.url"),
         "{stderr}"
     );
 }
@@ -292,7 +292,7 @@ async fn bad_web_root_fails_before_the_database_changes() {
         ]);
         let output = config.command(SERVER).output().unwrap();
         assert!(!output.status.success());
-        assert!(String::from_utf8_lossy(&output.stderr).contains("WEB_ROOT"));
+        assert!(String::from_utf8_lossy(&output.stderr).contains("http.web_root"));
     }
     let mut conn = PgConnection::connect_with(&db.options).await.unwrap();
     let tables: i64 = sqlx::query_scalar(
