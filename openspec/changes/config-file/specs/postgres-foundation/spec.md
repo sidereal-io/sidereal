@@ -8,7 +8,7 @@ The server SHALL require `database.url` for a dedicated PostgreSQL 18 database. 
 Errors SHALL identify the failure category without exposing credentials, connection strings, or raw database errors.
 
 #### Scenario: Missing configuration
-- **WHEN** Sam starts the server with a config file that has no `database.url`
+- **WHEN** Sam starts the server with a config file that has no `database.url`, and no `SIDEREAL_DATABASE_URL` in the environment
 - **THEN** the process exits unsuccessfully and reports missing database configuration, naming `database.url`
 
 #### Scenario: Unsupported PostgreSQL

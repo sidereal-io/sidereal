@@ -82,7 +82,7 @@ The command SHALL read the database settings, TLS settings included, from the sa
 - **THEN** the exit status is 1, stderr says to start the server first, and the database still holds no `_sqlx_migrations` table
 
 #### Scenario: Missing configuration
-- **WHEN** a script runs the command with a config file that has no `database.url`
+- **WHEN** a script runs the command with a config file that has no `database.url`, and no `SIDEREAL_DATABASE_URL` in the environment
 - **THEN** the exit status is 1, stderr starts with `missing database configuration` and names `database.url`
 
 ### Requirement: The recovery command reports other database faults as the server does
