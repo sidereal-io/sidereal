@@ -1,0 +1,28 @@
+## Story
+
+#574 config-file — Sam configures Sidereal in one sidereal.toml, with secrets pulled in from the environment or files.
+https://github.com/sidereal-io/sidereal/issues/574
+
+## Decisions
+
+| # | Question | Answer | Source |
+|---|---|---|---|
+| D1 | How does the server find `sidereal.toml`? | At the fixed default path `/etc/sidereal/sidereal.toml`, or at the path a `--config <path>` flag gives. The server, `siderealctl` and the preview worker all take the flag. No environment variable names the path. | User |
+| D2 | Does a missing config file stop start-up, or mean "use defaults"? | It always stops start-up, with an error that names the path. This holds for the default path and for a path given with `--config`. | User |
+| D3 | What is the syntax for a reference? | Inline in any string: `${VAR}` for an environment variable and `${file:/path}` for a file. `$${` writes a literal `${`. | User |
+| D4 | What happens when a contributor still exports a name the server used to read, such as `DATABASE_URL`? | The server ignores it. It never reads `DATABASE_URL`, `WEB_ROOT`, `STORAGE_ROOT`, `PORT` or the other names `main` reads today, unless the config file references one. | User |
+| D5 | Keep the section and key names agreed on #572, or change them for TOML? | Keep them: `http.port`, `http.web_root`, `http.allowed_origins`, `http.trusted_proxies`, `database.url`, `database.startup_timeout_seconds`, `database.migration_timeout_seconds` and `storage.root`. | User |
+| D6 | Can an environment variable set a setting that the file does not reference? | Yes, in the style of Backstage's `APP_CONFIG_*`: an environment variable can set any setting. The file is then no longer the whole truth. The design proposes the variable names and their precedence over the file. The `SIDEREAL_<SECTION>_<NAME>` names from #572 are the obvious candidate. | User |
+| D7 | Are `allowed_origins` and `trusted_proxies` TOML arrays, rather than comma-separated strings? | Yes, arrays only, such as `trusted_proxies = ["172.18.0.1", "10.0.0.0/8"]`. Each item is still checked as it is today. | Assumption |
+| D8 | What does the server do with a section or key in `sidereal.toml` it does not know? | It refuses to start, and names the unknown key but never its value. A typo such as `trusted_proxy` would otherwise be ignored without a word, and that is a security setting. | Assumption |
+| D9 | How does the default Compose install get the database password to the app? | Compose passes `POSTGRES_PASSWORD` into the app container as an environment variable, and the image's default `sidereal.toml` references it inside `database.url`. Install stays one command. `.env` keeps `POSTGRES_PASSWORD`. | Assumption |
+| D10 | Do you agree the definitions of setting, section, config file, reference and host setting? | Yes. They are written to `openspec/glossary.md` as the packet's "Tentative terms" proposed them. | User |
+
+## Changes from the story
+
+- **Environment overrides added (D6).** Scope item 3 said the server reads no setting from the environment except through a reference. The user reversed this: an environment variable can now set any setting, as Backstage allows. The design proposes the names and the precedence. The `settings` spec and the new ADR say that the file is no longer the only source.
+- **Compose passes one value through the environment (D9).** Scope item 5 said Compose passes no setting's value through the container's environment. Compose now passes `POSTGRES_PASSWORD` into the app container, and only the default `sidereal.toml` reads it, through a reference. No setting is passed whole.
+
+Nothing was split out. The story stays Size M.
+
+Confirmed by user: yes
