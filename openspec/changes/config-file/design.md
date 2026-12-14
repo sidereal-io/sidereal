@@ -153,6 +153,7 @@ Settings in a TOML file, with references and environment overrides, is costly to
 - [A setting's value leaks through a parse error or a log line] → Decision 2 maps every error; unit tests assert that error text never holds a distinctive secret, for parse errors, type errors, bad references and bad list items.
 - [Sam sets `http.port` in a Compose install and the health check and port mapping break] → The example file leaves `http.port` out, and the install guide says to change `SIDEREAL_HOST_PORT` instead.
 - [Skipping the copy step makes `docker compose up` fail with a bind-mount error that does not mention Sidereal] → The install guide puts the copy step beside the `.env` step, and `docs/install.md` names the error message Compose prints.
+- [In external mode Compose passes the app no variable, so a `${VAR}` reference cannot reach the database password, and the password sits in `sidereal.toml` as it sat in `.env` before] → No worse than today. The install guide shows how to keep it out of the file: add a Compose secret in Sam's own override file and reference it as `${file:/run/secrets/<name>}`. Built-in secret support for external mode is left for a later change.
 - [Contributors' shells and `.env` files hold old names] → The server ignores them (D4). `CONTRIBUTING.md` lists the renames once.
 
 ## Migration & Rollback
