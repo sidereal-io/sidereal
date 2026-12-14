@@ -1477,6 +1477,18 @@ mod spawned {
         assert!(untouched(&listener));
     }
 
+    #[test]
+    fn spawned_a_flag_in_place_of_the_config_path_is_a_usage_error() {
+        for args in [
+            &["--config", "--help", "reset-admin-password"][..],
+            &["reset-admin-password", "--config", "--password-stdin"],
+        ] {
+            let run = run_command(bare(), args, None);
+            assert_eq!(run.status, 2, "{args:?}: {}", run.err);
+            assert!(run.err.contains("--config needs a value"), "{}", run.err);
+        }
+    }
+
     #[tokio::test]
     async fn spawned_config_is_accepted_on_either_side_of_the_command() {
         let db = TestDatabase::new();

@@ -179,7 +179,12 @@ pub fn server_args(args: impl IntoIterator<Item = OsString>) -> Result<ServerArg
         match arg.to_str() {
             Some("--help") => return Ok(ServerArgs::Help),
             Some("--config") if config.is_none() => {
-                config = Some(PathBuf::from(args.next().ok_or(UsageError)?));
+                // A flag in the value's place means the value is missing: a
+                // path that starts with `--` can still be given as `./--name`.
+                let value = args
+                    .next()
+                    .filter(|value| !value.as_encoded_bytes().starts_with(b"--"));
+                config = Some(PathBuf::from(value.ok_or(UsageError)?));
             }
             _ => return Err(UsageError),
         }
@@ -590,6 +595,7 @@ mod tests {
         assert_eq!(args(&["--config", "/a", "--help"]), Ok(ServerArgs::Help));
         for refused in [
             &["--config"][..],
+            &["--config", "--help"],
             &["--port", "5000"],
             &["--config", "/a", "--config", "/b"],
             &["--config=/a"],

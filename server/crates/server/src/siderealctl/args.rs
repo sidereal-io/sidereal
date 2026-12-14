@@ -61,8 +61,11 @@ fn config_flag(
     config: &mut Option<PathBuf>,
     args: &mut impl Iterator<Item = String>,
 ) -> Result<(), Usage> {
+    // A flag in the value's place means the value is missing: a path that
+    // starts with `--` can still be given as `./--name`.
     let value = args
         .next()
+        .filter(|value| !value.starts_with("--"))
         .ok_or_else(|| Usage("--config needs a value".into()))?;
     if config.replace(PathBuf::from(value)).is_some() {
         return Err(Usage("--config given twice".into()));
@@ -247,6 +250,14 @@ mod tests {
             "--config given twice"
         );
         assert_eq!(usage(&["--config", "/a"]), "no command given");
+        assert_eq!(
+            usage(&["--config", "--help", "reset-admin-password"]),
+            "--config needs a value"
+        );
+        assert_eq!(
+            usage(&["reset-admin-password", "--config", "--password-stdin"]),
+            "--config needs a value"
+        );
     }
 
     #[test]
