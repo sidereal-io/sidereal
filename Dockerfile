@@ -1,5 +1,6 @@
 # syntax=docker/dockerfile:1
-# The build context is the repo root. .dockerignore sends server/ and web/ only.
+# The build context is the repo root. .dockerignore sends server/, web/ and
+# sidereal.example.toml only.
 
 # ---- web stage: build the web shell ----
 FROM node:26-bookworm-slim AS web
@@ -38,10 +39,13 @@ COPY --from=server /build/target/release/siderealctl /usr/local/bin/siderealctl
 COPY --from=server /build/target/release/sidereal-preview-worker /usr/local/bin/sidereal-preview-worker
 # Root owns the web shell, so the app user cannot change what the server serves.
 COPY --from=web /build/web/dist /usr/share/sidereal/web
+# The default config file. Compose mounts the operator's sidereal.toml over
+# it. Root owns it, and the app user can read it but not change it.
+COPY --chmod=644 sidereal.example.toml /etc/sidereal/sidereal.toml
 USER app
-ENV PORT=5000 \
-    WEB_ROOT=/usr/share/sidereal/web
+# The server listens on 5000, the default of http.port. The image sets no
+# setting in its environment.
 EXPOSE 5000
 HEALTHCHECK --interval=10s --timeout=5s --start-period=5s --retries=3 \
-    CMD curl -fsS "http://localhost:${PORT}/readyz" || exit 1
+    CMD curl -fsS http://localhost:5000/readyz || exit 1
 CMD ["sidereal-server"]

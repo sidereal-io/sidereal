@@ -1,8 +1,10 @@
-# The image builds from server/ and web/ only. Exclude everything else,
-# then leave out what each build makes for itself.
+# The image builds from server/ and web/, and ships sidereal.example.toml
+# as its default config file. Exclude everything else, then leave out what
+# each build makes for itself.
 *
 !server
 !web
+!sidereal.example.toml
 server/target
 web/node_modules
 web/dist

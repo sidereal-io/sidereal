@@ -1,0 +1,47 @@
+# Sidereal's settings. Copy this file to sidereal.toml beside compose.yml:
+#
+#   cp sidereal.example.toml sidereal.toml
+#
+# A bundled install needs no edits. docs/install.md lists every setting.
+#
+# A string can reference an environment variable as ${NAME}, or the
+# contents of a file as ${file:/absolute/path}. Write $${ for a literal ${.
+# An environment variable named SIDEREAL_<SECTION>_<KEY>, such as
+# SIDEREAL_HTTP_PORT, overrides that setting.
+#
+# Never write a password into this file. The container's user 10001 must
+# be able to read it, so keep passwords in .env and reference them.
+
+[http]
+# The port the server listens on in the container. Leave it unset in a
+# Compose install, and change SIDEREAL_HOST_PORT in .env instead.
+#port = 5000
+
+# The built web shell, which the image holds here.
+web_root = "/usr/share/sidereal/web"
+
+# Required behind a reverse proxy: the proxy's address as the app sees it,
+# an array of addresses and CIDR ranges. Unset trusts no proxy, and
+# requests with forwarded headers are refused.
+# trusted_proxies = ["172.18.0.1"]
+
+# Optional. Only for a proxy that rewrites the Host header: the public
+# origin.
+# allowed_origins = ["https://photos.example"]
+
+[database]
+# The bundled database. Compose passes POSTGRES_PASSWORD from .env.
+# In external mode, name your own database and keep its password in .env
+# as DATABASE_PASSWORD, percent-encoded:
+#   url = "postgres://sidereal:${DATABASE_PASSWORD}@postgres.example.net:5432/sidereal?sslmode=verify-full"
+# A file, such as a Docker secret, can hold the whole URL:
+#   url = "${file:/run/secrets/database_url}"
+url = "postgres://sidereal:${POSTGRES_PASSWORD}@db:5432/sidereal?sslmode=disable"
+
+# Seconds to wait for the database at start, and for migrations.
+#startup_timeout_seconds = 30
+#migration_timeout_seconds = 30
+
+[storage]
+# Managed storage. Compose mounts the storage volume here.
+root = "/var/lib/sidereal/storage"

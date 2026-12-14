@@ -14,6 +14,8 @@ target/
 # Environment files
 .env
 .env.local
+# The operator's config file; sidereal.example.toml is tracked.
+sidereal.toml
 .env.production
 .env.production.local
 .env.development.local
