@@ -606,6 +606,8 @@ The command reads the same `sidereal.toml` and password as the app, and it never
 docker compose exec app siderealctl reset-admin-password
 ```
 
+The command reads `sidereal.toml` afresh, but the running app keeps the settings it started with. If you changed `database.url` since the app started, apply the change first with `docker compose up -d`, so that the command resets the database the app uses.
+
 When the app container cannot start, run the command in a one-off app container instead. It has the app's mounts, environment and network. In bundled mode the database must be running, so start it first with `docker compose up -d db`:
 
 ```sh
