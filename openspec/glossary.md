@@ -69,5 +69,5 @@ Shared vocabulary for Sidereal. A spec folder under `openspec/specs/` may hold i
   section of `sidereal.toml`, such as `http.trusted_proxies`.
 - **Reference** — a value in the config file that names an environment variable or a file,
   which the server reads in its place at start.
-- **Host setting** — a `SIDEREAL_HOST_*` variable in `.env` that only Compose reads, such as
-  the host port.
+- **Host setting** — a `SIDEREAL_HOST_*` variable that only Compose reads, such as the host
+  port. It is set in `.env` or exported in the shell, and an exported value wins over `.env`.
