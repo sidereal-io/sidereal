@@ -28,18 +28,6 @@ pub struct DatabaseConfig {
 }
 
 impl DatabaseConfig {
-    pub fn from_env() -> Result<Self, DatabaseError> {
-        Self::parse(
-            std::env::var("DATABASE_URL").ok().as_deref(),
-            std::env::var("DATABASE_STARTUP_TIMEOUT_SECONDS")
-                .ok()
-                .as_deref(),
-            std::env::var("DATABASE_MIGRATION_TIMEOUT_SECONDS")
-                .ok()
-                .as_deref(),
-        )
-    }
-
     /// Parse `database.url` and take the two timeouts the loader checked.
     /// Reads every certificate file the URL or the `PGSSL*` variables name.
     pub fn from_settings(settings: &DatabaseSettings) -> Result<Self, DatabaseError> {
@@ -136,6 +124,20 @@ fn certificate_files(options: &PgConnectOptions) -> Result<(), DatabaseError> {
         }
     }
     Ok(())
+}
+
+/// The database settings `siderealctl` uses: the config file at `path`,
+/// checked whole, with references and values checked only for the
+/// `database` settings, and the same override variables as the server.
+pub fn load_database_config(path: &Path) -> Result<DatabaseConfig, Box<dyn std::error::Error>> {
+    let text = read_config_file(path)?;
+    let database = settings::Settings::load_database(
+        path,
+        &text,
+        &|name| std::env::var_os(name),
+        &settings::read_reference,
+    )?;
+    Ok(DatabaseConfig::from_settings(&database)?)
 }
 
 /// What `sidereal-server`'s command line asks for.

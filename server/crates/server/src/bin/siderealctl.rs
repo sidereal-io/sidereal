@@ -1,6 +1,7 @@
-//! `siderealctl`: run on the box, with the server's database settings.
+//! `siderealctl`: run on the box, with the server's database settings from
+//! the same `sidereal.toml`.
 use sidereal_server::{
-    config::DatabaseConfig,
+    config::load_database_config,
     siderealctl::{run, terminal::Console},
 };
 use std::{io, process::ExitCode};
@@ -10,7 +11,7 @@ async fn main() -> ExitCode {
     ExitCode::from(
         run(
             std::env::args().skip(1),
-            DatabaseConfig::from_env,
+            load_database_config,
             &mut Console::stdio(),
             &mut io::stdout(),
             &mut io::stderr(),

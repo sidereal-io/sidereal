@@ -176,6 +176,7 @@ pub(crate) mod tests {
         Options {
             username: username.map(str::to_owned),
             password_stdin,
+            config: None,
         }
     }
 

@@ -1,7 +1,9 @@
-//! The command line, parsed by hand: one command and two flags.
+//! The command line, parsed by hand: one command, its two flags, and
+//! `--config` on either side of the command.
+use std::path::PathBuf;
 
 pub const USAGE: &str = "\
-Usage: siderealctl <command> [options]
+Usage: siderealctl [--config <path>] <command> [options]
 
 Commands:
   reset-admin-password  Create the administrator, or set a new password
@@ -12,6 +14,9 @@ Options:
                         --password-stdin before the instance is claimed
   --password-stdin      Read the password from the first line of stdin
                         instead of prompting
+  --config <path>       Read settings from <path> instead of
+                        /etc/sidereal/sidereal.toml. Accepted before or
+                        after the command
   --help                Print this help
 ";
 
@@ -25,6 +30,8 @@ pub enum Parsed {
 pub struct Options {
     pub username: Option<String>,
     pub password_stdin: bool,
+    /// The config file `--config` names, if any.
+    pub config: Option<PathBuf>,
 }
 
 /// A command line `siderealctl` does not accept, with what is wrong with it.
@@ -34,21 +41,48 @@ pub struct Usage(pub String);
 /// Parse the arguments after the program name.
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Parsed, Usage> {
     let mut args = args.into_iter();
-    match args.next().as_deref() {
-        None => Err(Usage("no command given".into())),
-        Some("--help") => Ok(Parsed::Help),
-        Some("reset-admin-password") => options(args),
-        Some(flag) if flag.starts_with('-') => Err(Usage(format!("unknown option {flag}"))),
-        Some(command) => Err(Usage(format!("unknown command {command}"))),
+    let mut config = None;
+    loop {
+        match args.next().as_deref() {
+            None => return Err(Usage("no command given".into())),
+            Some("--help") => return Ok(Parsed::Help),
+            Some("--config") => config_flag(&mut config, &mut args)?,
+            Some("reset-admin-password") => return options(args, config),
+            Some(flag) if flag.starts_with('-') => {
+                return Err(Usage(format!("unknown option {flag}")))
+            }
+            Some(command) => return Err(Usage(format!("unknown command {command}"))),
+        }
     }
 }
 
-fn options(mut args: impl Iterator<Item = String>) -> Result<Parsed, Usage> {
-    let mut options = Options::default();
+/// Take `--config`'s value, which may be given only once.
+fn config_flag(
+    config: &mut Option<PathBuf>,
+    args: &mut impl Iterator<Item = String>,
+) -> Result<(), Usage> {
+    let value = args
+        .next()
+        .ok_or_else(|| Usage("--config needs a value".into()))?;
+    if config.replace(PathBuf::from(value)).is_some() {
+        return Err(Usage("--config given twice".into()));
+    }
+    Ok(())
+}
+
+fn options(
+    mut args: impl Iterator<Item = String>,
+    config: Option<PathBuf>,
+) -> Result<Parsed, Usage> {
+    let mut options = Options {
+        config,
+        ..Options::default()
+    };
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--help" => return Ok(Parsed::Help),
             "--password-stdin" => options.password_stdin = true,
+            "--config" => config_flag(&mut options.config, &mut args)?,
             "--username" => {
                 let value = args
                     .next()
@@ -108,6 +142,7 @@ mod tests {
             Ok(Parsed::ResetAdminPassword(Options {
                 username: Some("sam".into()),
                 password_stdin: true,
+                config: None,
             }))
         );
     }
@@ -119,6 +154,7 @@ mod tests {
             Ok(Parsed::ResetAdminPassword(Options {
                 username: Some(String::new()),
                 password_stdin: false,
+                config: None,
             }))
         );
     }
@@ -172,8 +208,55 @@ mod tests {
     }
 
     #[test]
+    fn config_is_accepted_on_either_side_of_the_command() {
+        let expected = Ok(Parsed::ResetAdminPassword(Options {
+            username: None,
+            password_stdin: true,
+            config: Some(PathBuf::from("/tmp/a/sidereal.toml")),
+        }));
+        assert_eq!(
+            parse(&[
+                "--config",
+                "/tmp/a/sidereal.toml",
+                "reset-admin-password",
+                "--password-stdin"
+            ]),
+            expected
+        );
+        assert_eq!(
+            parse(&[
+                "reset-admin-password",
+                "--password-stdin",
+                "--config",
+                "/tmp/a/sidereal.toml"
+            ]),
+            expected
+        );
+        assert_eq!(parse(&["--config", "/a", "--help"]), Ok(Parsed::Help));
+    }
+
+    #[test]
+    fn config_without_a_value_or_twice_is_a_usage_error() {
+        assert_eq!(usage(&["--config"]), "--config needs a value");
+        assert_eq!(
+            usage(&["reset-admin-password", "--config"]),
+            "--config needs a value"
+        );
+        assert_eq!(
+            usage(&["--config", "/a", "reset-admin-password", "--config", "/b"]),
+            "--config given twice"
+        );
+        assert_eq!(usage(&["--config", "/a"]), "no command given");
+    }
+
+    #[test]
     fn the_usage_names_the_command_and_its_flags() {
-        for name in ["reset-admin-password", "--username", "--password-stdin"] {
+        for name in [
+            "reset-admin-password",
+            "--username",
+            "--password-stdin",
+            "--config",
+        ] {
             assert!(USAGE.contains(name), "{name}");
         }
     }

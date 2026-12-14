@@ -18,6 +18,9 @@ use tower::ServiceExt;
 mod test_support;
 use test_support::TestDatabase;
 
+mod common;
+use common::{quote, ConfigFile};
+
 const PASSWORD: &str = "correct-horse-battery";
 const NEW_PASSWORD: &str = "new-horse-battery";
 
@@ -185,7 +188,7 @@ mod in_process {
         let options = db.options.clone();
         let status = sidereal_server::siderealctl::run(
             args.iter().map(|arg| arg.to_string()),
-            move || {
+            move |_: &std::path::Path| {
                 Ok(DatabaseConfig {
                     options,
                     startup_timeout: Duration::from_secs(10),
@@ -235,7 +238,7 @@ mod in_process {
         let mut err = Vec::new();
         let status = sidereal_server::siderealctl::run(
             ["reset-admin-password".to_string()].into_iter(),
-            move || {
+            move |_: &std::path::Path| {
                 Ok(DatabaseConfig {
                     options,
                     startup_timeout: Duration::from_secs(10),
@@ -860,18 +863,43 @@ mod spawned {
         url.to_string()
     }
 
-    fn start(url: Option<&str>, args: &[&str], stdin: Stdio) -> Child {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_siderealctl"));
+    const CTL: &str = env!("CARGO_BIN_EXE_siderealctl");
+
+    /// A config file that sets `database.url` to `url`, or sets nothing.
+    fn config(url: Option<&str>) -> ConfigFile {
+        match url {
+            Some(url) => ConfigFile::new(&[("database.url", &quote(url))]),
+            None => ConfigFile::raw(""),
+        }
+    }
+
+    /// `siderealctl --config <file>` with an empty environment. The file must
+    /// outlive the command.
+    fn ctl(config: &ConfigFile) -> Command {
+        let mut command = config.command(CTL);
+        command.env_clear();
         command
-            .env_clear()
+    }
+
+    /// `siderealctl` with an empty environment and no `--config`.
+    fn bare() -> Command {
+        let mut command = Command::new(CTL);
+        command.env_clear();
+        command
+    }
+
+    fn start(config: &ConfigFile, args: &[&str], stdin: Stdio) -> Child {
+        start_command(ctl(config), args, stdin)
+    }
+
+    fn start_command(mut command: Command, args: &[&str], stdin: Stdio) -> Child {
+        command
             .args(args)
             .stdin(stdin)
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        if let Some(url) = url {
-            command.env("DATABASE_URL", url);
-        }
-        command.spawn().unwrap()
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
     }
 
     fn finish(child: Child) -> Run {
@@ -883,12 +911,18 @@ mod spawned {
         }
     }
 
-    /// Run `siderealctl` with `input` on stdin, or with stdin closed and empty.
+    /// Run `siderealctl` with a config file whose `database.url` is `url`,
+    /// and `input` on stdin, or with stdin closed and empty.
     fn siderealctl(url: Option<&str>, args: &[&str], input: Option<&str>) -> Run {
+        let config = config(url);
+        run_command(ctl(&config), args, input)
+    }
+
+    fn run_command(command: Command, args: &[&str], input: Option<&str>) -> Run {
         let Some(input) = input else {
-            return finish(start(url, args, Stdio::null()));
+            return finish(start_command(command, args, Stdio::null()));
         };
-        let mut child = start(url, args, Stdio::piped());
+        let mut child = start_command(command, args, Stdio::piped());
         // The command may refuse before it reads; a closed pipe is fine then.
         let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
         finish(child)
@@ -1199,7 +1233,8 @@ mod spawned {
     async fn spawned_a_claim_between_the_check_and_the_write_wins() {
         let db = TestDatabase::new();
         let app = router(&db).await;
-        let mut child = start(Some(&url(&db)), &["reset-admin-password"], Stdio::piped());
+        let config = config(Some(&url(&db)));
+        let mut child = start(&config, &["reset-admin-password"], Stdio::piped());
         let mut out = BufReader::new(child.stdout.take().unwrap());
         let mut state = String::new();
         out.read_line(&mut state).unwrap();
@@ -1298,6 +1333,165 @@ mod spawned {
             "{}",
             run.err
         );
+        assert!(run.err.contains("database.url"), "{}", run.err);
+    }
+
+    /// A listener whose port is in the URL; nothing must connect to it.
+    fn bait() -> (std::net::TcpListener, String) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!(
+            "postgres://bait@127.0.0.1:{}/bait?sslmode=disable",
+            listener.local_addr().unwrap().port()
+        );
+        (listener, url)
+    }
+
+    fn untouched(listener: &std::net::TcpListener) -> bool {
+        matches!(listener.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock)
+    }
+
+    #[test]
+    fn spawned_a_missing_config_file_is_refused_without_a_database() {
+        let (listener, url) = bait();
+        let folder = ConfigFile::raw("");
+        let missing = folder.folder().join("nonexistent/sidereal.toml");
+        let mut command = bare();
+        // Overrides do not replace a missing file.
+        command
+            .arg("--config")
+            .arg(&missing)
+            .env("SIDEREAL_DATABASE_URL", &url);
+        let run = run_command(command, RESET, Some("correct-horse-battery\n"));
+        assert_ne!(run.status, 0);
+        assert!(
+            run.err
+                .starts_with(&format!("config file not found: {}", missing.display())),
+            "{}",
+            run.err
+        );
+        assert!(untouched(&listener));
+    }
+
+    #[test]
+    fn spawned_a_folder_given_as_the_config_file_is_refused() {
+        let (listener, url) = bait();
+        let folder = ConfigFile::raw("");
+        let conf = folder.folder().join("conf");
+        std::fs::create_dir(&conf).unwrap();
+        let mut command = bare();
+        command
+            .arg("--config")
+            .arg(&conf)
+            .env("SIDEREAL_DATABASE_URL", &url);
+        let start = std::time::Instant::now();
+        let mut child = start_command(command, RESET, Stdio::piped());
+        let _ = child.stdin.take();
+        let run = finish(child);
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert_ne!(run.status, 0);
+        assert!(run.err.contains(conf.to_str().unwrap()), "{}", run.err);
+        assert!(untouched(&listener));
+    }
+
+    #[tokio::test]
+    async fn spawned_the_whole_file_is_checked_with_the_servers_errors() {
+        let db = TestDatabase::new();
+        claimed(&db).await;
+        let before = snapshot(&db).await;
+        let url = quote(&url(&db));
+        for (text, named, hidden) in [
+            (
+                format!("[database]\nurl = {url}\nuri = \"postgres://distinctive@db/x\"\n"),
+                "database.uri",
+                "distinctive",
+            ),
+            (
+                format!("[database]\nurl = {url}\n[logging]\nlevel = \"distinctive\"\n"),
+                "logging",
+                "distinctive",
+            ),
+            (
+                format!("[database]\nurl = {url}\n[http]\nport = \"distinctive\"\n"),
+                "http.port",
+                "distinctive",
+            ),
+            (
+                "[database]\nurl = \"postgres://u:distinctive@db/x\n".to_owned(),
+                "line 2",
+                "distinctive",
+            ),
+        ] {
+            let config = ConfigFile::raw(&text);
+            let run = run_command(ctl(&config), RESET, Some("correct-horse-battery\n"));
+            assert_eq!(run.status, 1, "{text}");
+            assert!(
+                run.err.contains(config.path.to_str().unwrap()),
+                "{}",
+                run.err
+            );
+            assert!(run.err.contains(named), "{text}: {}", run.err);
+            assert!(!run.err.contains(hidden), "{text}: {}", run.err);
+        }
+        assert_eq!(snapshot(&db).await, before);
+    }
+
+    #[tokio::test]
+    async fn spawned_a_broken_storage_setting_does_not_block_a_reset() {
+        let db = TestDatabase::new();
+        claimed(&db).await;
+        let config = ConfigFile::new(&[
+            ("database.url", &quote(&url(&db))),
+            ("storage.root", &quote("${file:/run/secrets/absent}")),
+            ("http.web_root", &quote("${MISSING_DISTINCTIVE_VARIABLE}")),
+            ("http.trusted_proxies", r#"["not a proxy"]"#),
+        ]);
+        let run = run_command(ctl(&config), RESET, Some("correct-horse-battery-staple\n"));
+        assert_eq!(run.status, 0, "{}", run.err);
+        assert!(!run.err.contains("/run/secrets/absent"), "{}", run.err);
+    }
+
+    #[tokio::test]
+    async fn spawned_an_override_supplies_the_database_url() {
+        let db = TestDatabase::new();
+        claimed(&db).await;
+        let config = ConfigFile::new(&[("storage.root", &quote("/srv/storage"))]);
+        let mut command = ctl(&config);
+        command.env("SIDEREAL_DATABASE_URL", url(&db));
+        let run = run_command(command, RESET, Some("correct-horse-battery-staple\n"));
+        assert_eq!(run.status, 0, "{}", run.err);
+        // siderealctl prints no override line.
+        assert!(!run.err.contains("SIDEREAL_"), "{}", run.err);
+    }
+
+    #[tokio::test]
+    async fn spawned_config_is_accepted_on_either_side_of_the_command() {
+        let db = TestDatabase::new();
+        claimed(&db).await;
+        let config = config(Some(&url(&db)));
+        let path = config.path.to_str().unwrap();
+        for args in [
+            &["--config", path, "reset-admin-password", "--password-stdin"][..],
+            &["reset-admin-password", "--password-stdin", "--config", path],
+        ] {
+            let run = run_command(bare(), args, Some("correct-horse-battery-staple\n"));
+            assert_eq!(run.status, 0, "{args:?}: {}", run.err);
+        }
+    }
+
+    #[test]
+    fn spawned_help_needs_no_config_file() {
+        common::assert_no_default_config();
+        let run = run_command(bare(), &["--help"], None);
+        assert_eq!(run.status, 0);
+        for name in [
+            "reset-admin-password",
+            "--username",
+            "--password-stdin",
+            "--config",
+        ] {
+            assert!(run.out.contains(name), "{name}");
+        }
     }
 
     #[tokio::test]
