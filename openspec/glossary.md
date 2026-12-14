@@ -59,3 +59,15 @@ Shared vocabulary for Sidereal. A spec folder under `openspec/specs/` may hold i
   full resolution. The library and asset page show it in place of the original.
 - **Original** — an asset a Source brought into the library, as opposed to a derived asset.
   The library lists originals only.
+
+## Configuration
+
+- **Config file** — the `sidereal.toml` file the server reads at start.
+- **Section** — a table in `sidereal.toml` (`http`, `database`, `storage`), from a closed
+  list.
+- **Setting** — one named value Sam sets to configure an instance, written as a key in a
+  section of `sidereal.toml`, such as `http.trusted_proxies`.
+- **Reference** — a value in the config file that names an environment variable or a file,
+  which the server reads in its place at start.
+- **Host setting** — a `SIDEREAL_HOST_*` variable in `.env` that only Compose reads, such as
+  the host port.
