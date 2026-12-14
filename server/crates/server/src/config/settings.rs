@@ -127,6 +127,22 @@ impl Key {
     }
 }
 
+impl Key {
+    /// What a valid override value is, for error text.
+    fn expected_override(self) -> &'static str {
+        match self {
+            Key::HttpAllowedOrigins => {
+                "a comma-separated list of http or https origins, each a scheme and host \
+                 with an optional port, and no path, trailing slash, wildcard or user name"
+            }
+            Key::HttpTrustedProxies => {
+                "a comma-separated list of IPv4 or IPv6 addresses and CIDR ranges"
+            }
+            _ => self.expected(),
+        }
+    }
+}
+
 impl fmt::Display for Key {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}.{}", self.section(), self.name())
@@ -165,6 +181,8 @@ pub struct Settings {
     /// `None` when unset: the server runs without managed storage. An empty
     /// value is kept, so the storage check refuses it.
     pub storage_root: Option<PathBuf>,
+    /// The override variables the loader used, never their values.
+    pub overrides: Vec<&'static str>,
 }
 
 /// Why the config file cannot be used. The text names the file, the setting
@@ -192,6 +210,8 @@ enum Problem {
     VariableNotText(Key, String),
     RelativePath(Key, PathBuf),
     File(Key, PathBuf, ReadError),
+    /// An override variable whose value cannot be used.
+    Override(Key),
 }
 
 impl ConfigError {
@@ -243,6 +263,12 @@ impl fmt::Display for ConfigError {
                 f,
                 "{file}: {key} references file {}, which is not an absolute path",
                 path.display()
+            ),
+            Problem::Override(key) => write!(
+                f,
+                "environment variable {} must be {}",
+                key.variable(),
+                key.expected_override()
             ),
             Problem::File(key, path, error) => write!(
                 f,
@@ -341,17 +367,16 @@ pub fn read_reference(path: &Path) -> Result<Vec<u8>, ReadError> {
 impl Settings {
     /// Load the settings from the text of the config file at `file`.
     ///
-    /// Expands the references in every string, then checks each value.
-    /// Fails on invalid TOML, an unknown section or key, a wrong type, a
-    /// reference that cannot be expanded, an out-of-range number and a
-    /// malformed list item. `file` is used only to name the file in errors.
+    /// Each of the eight override variables that is present, even empty,
+    /// replaces the file's value for its setting, and the file's references
+    /// for that setting are not read. Then the references in every string
+    /// from the file are expanded, and each value is checked. Fails on
+    /// invalid TOML, an unknown section or key, a wrong type in the file
+    /// (even when an override sets that setting), a reference that cannot be
+    /// expanded, an invalid override, an out-of-range number and a malformed
+    /// list item. `file` is used only to name the file in errors.
     pub fn load(file: &Path, text: &str, env: Env, read: ReadFile) -> Result<Self, ConfigError> {
-        let loader = Loader {
-            file,
-            env,
-            read,
-            raw: parse(file, text)?,
-        };
+        let loader = Loader::new(file, text, env, read, &Key::ALL)?;
         Ok(Self {
             port: loader.port()?,
             web_root: loader
@@ -362,20 +387,88 @@ impl Settings {
             trusted_proxies: loader.list(Key::HttpTrustedProxies, listed_proxy)?.into(),
             database: loader.database()?,
             storage_root: loader.string(Key::StorageRoot)?.map(PathBuf::from),
+            overrides: loader.overrides(),
         })
     }
+
+    /// Load only the database settings, for `siderealctl`.
+    ///
+    /// Parses and checks the whole file like [`Settings::load`], so invalid
+    /// TOML, an unknown key and a wrong type stop it with the same errors.
+    /// It reads the overrides and expands references only for the three
+    /// `database` settings, so a broken `storage.root` or web root, or an
+    /// unreadable reference in one, cannot block an admin password reset.
+    pub fn load_database(
+        file: &Path,
+        text: &str,
+        env: Env,
+        read: ReadFile,
+    ) -> Result<DatabaseSettings, ConfigError> {
+        let database = [
+            Key::DatabaseUrl,
+            Key::DatabaseStartupTimeout,
+            Key::DatabaseMigrationTimeout,
+        ];
+        Loader::new(file, text, env, read, &database)?.database()
+    }
+}
+
+/// A setting's value before its checks: from the file, after its type is
+/// checked, or from its override variable, as written.
+enum Value {
+    File(Raw),
+    Override(OsString),
 }
 
 struct Loader<'a> {
     file: &'a Path,
     env: Env<'a>,
     read: ReadFile<'a>,
-    raw: [Option<Raw>; 8],
+    values: [Option<Value>; 8],
+}
+
+impl<'a> Loader<'a> {
+    /// Parse the file, then take each of `keys` from its override variable
+    /// when one is present, or else from the file.
+    fn new(
+        file: &'a Path,
+        text: &str,
+        env: Env<'a>,
+        read: ReadFile<'a>,
+        keys: &[Key],
+    ) -> Result<Self, ConfigError> {
+        let raw = parse(file, text)?;
+        let mut values: [Option<Value>; 8] = Default::default();
+        for (key, raw) in Key::ALL.into_iter().zip(raw) {
+            if !keys.contains(&key) {
+                continue;
+            }
+            values[key.index()] = match env(key.variable()) {
+                Some(value) => Some(Value::Override(value)),
+                None => raw.map(Value::File),
+            };
+        }
+        Ok(Self {
+            file,
+            env,
+            read,
+            values,
+        })
+    }
 }
 
 impl Loader<'_> {
     fn error(&self, problem: Problem) -> ConfigError {
         ConfigError::new(self.file, problem)
+    }
+
+    /// The override variables in use, in [`Key::ALL`] order.
+    fn overrides(&self) -> Vec<&'static str> {
+        Key::ALL
+            .into_iter()
+            .filter(|key| matches!(self.values[key.index()], Some(Value::Override(_))))
+            .map(Key::variable)
+            .collect()
     }
 
     fn database(&self) -> Result<DatabaseSettings, ConfigError> {
@@ -386,44 +479,84 @@ impl Loader<'_> {
         })
     }
 
+    /// An override's value as text. Never expanded.
+    fn text(&self, key: Key, value: &OsString) -> Result<String, ConfigError> {
+        value
+            .clone()
+            .into_string()
+            .map_err(|_| self.error(Problem::Override(key)))
+    }
+
     fn string(&self, key: Key) -> Result<Option<String>, ConfigError> {
-        match &self.raw[key.index()] {
-            Some(Raw::String(text)) => self.expand(key, text).map(Some),
+        match &self.values[key.index()] {
+            Some(Value::File(Raw::String(text))) => self.expand(key, text).map(Some),
+            Some(Value::Override(value)) => self.text(key, value).map(Some),
             _ => Ok(None),
         }
     }
 
     fn list<T>(&self, key: Key, check: fn(&str) -> Option<T>) -> Result<Vec<T>, ConfigError> {
-        let Some(Raw::List(items)) = &self.raw[key.index()] else {
-            return Ok(Vec::new());
-        };
-        items
-            .iter()
-            .map(|item| {
-                let item = self.expand(key, item)?;
-                check(item.trim()).ok_or_else(|| self.error(Problem::ListItem(key)))
-            })
-            .collect()
+        match &self.values[key.index()] {
+            Some(Value::File(Raw::List(items))) => items
+                .iter()
+                .map(|item| {
+                    let item = self.expand(key, item)?;
+                    check(item.trim()).ok_or_else(|| self.error(Problem::ListItem(key)))
+                })
+                .collect(),
+            Some(Value::Override(value)) => {
+                let value = self.text(key, value)?;
+                if value.trim().is_empty() {
+                    return Ok(Vec::new());
+                }
+                value
+                    .split(',')
+                    .map(|item| {
+                        check(item.trim()).ok_or_else(|| self.error(Problem::Override(key)))
+                    })
+                    .collect()
+            }
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    /// A whole number from the file, or an override of decimal digits only,
+    /// checked by `range`.
+    fn number<T>(
+        &self,
+        key: Key,
+        default: T,
+        range: fn(i64) -> Option<T>,
+    ) -> Result<T, ConfigError> {
+        match &self.values[key.index()] {
+            Some(Value::File(Raw::Integer(value))) => {
+                range(*value).ok_or_else(|| self.error(Problem::OutOfRange(key)))
+            }
+            Some(Value::Override(value)) => {
+                let value = self.text(key, value)?;
+                Some(value.as_str())
+                    .filter(|digits| {
+                        !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+                    })
+                    .and_then(|digits| digits.parse::<i64>().ok())
+                    .and_then(range)
+                    .ok_or_else(|| self.error(Problem::Override(key)))
+            }
+            _ => Ok(default),
+        }
     }
 
     fn port(&self) -> Result<u16, ConfigError> {
-        match self.raw[Key::HttpPort.index()] {
-            Some(Raw::Integer(value)) => {
-                u16::try_from(value).map_err(|_| self.error(Problem::OutOfRange(Key::HttpPort)))
-            }
-            _ => Ok(5000),
-        }
+        self.number(Key::HttpPort, 5000, |value| u16::try_from(value).ok())
     }
 
     fn timeout(&self, key: Key) -> Result<Duration, ConfigError> {
-        match self.raw[key.index()] {
-            Some(Raw::Integer(value)) => u64::try_from(value)
+        self.number(key, Duration::from_secs(30), |value| {
+            u64::try_from(value)
                 .ok()
                 .filter(|seconds| *seconds >= 1)
                 .map(Duration::from_secs)
-                .ok_or_else(|| self.error(Problem::OutOfRange(key))),
-            _ => Ok(Duration::from_secs(30)),
-        }
+        })
     }
 
     /// Replace each `${NAME}` and `${file:/path}` in `text`, and each `$${`
@@ -1045,5 +1178,290 @@ mod tests {
             std::os::unix::fs::symlink(root.join("target"), root.join("link")).unwrap();
             assert_eq!(read_reference(&root.join("link")).unwrap(), b"value\n");
         });
+    }
+
+    const VALID: &str = "[database]\nurl = \"postgres://sidereal@localhost/sidereal\"\n";
+
+    #[test]
+    fn the_environment_wins_over_the_file() {
+        let settings = load_with(
+            "[http]\nport = 5001\n",
+            &[("SIDEREAL_HTTP_PORT", "5002")],
+            &[],
+        )
+        .unwrap();
+        assert_eq!(settings.port, 5002);
+        assert_eq!(settings.overrides, ["SIDEREAL_HTTP_PORT"]);
+    }
+
+    #[test]
+    fn every_setting_has_one_override() {
+        let settings = load_with(
+            "",
+            &[
+                ("SIDEREAL_HTTP_PORT", "0"),
+                ("SIDEREAL_HTTP_WEB_ROOT", "/srv/web"),
+                ("SIDEREAL_HTTP_ALLOWED_ORIGINS", "https://photos.example"),
+                ("SIDEREAL_HTTP_TRUSTED_PROXIES", "172.18.0.1, 10.0.0.0/8"),
+                ("SIDEREAL_DATABASE_URL", "postgres://db/x"),
+                ("SIDEREAL_DATABASE_STARTUP_TIMEOUT_SECONDS", "7"),
+                ("SIDEREAL_DATABASE_MIGRATION_TIMEOUT_SECONDS", "8"),
+                ("SIDEREAL_STORAGE_ROOT", "/srv/storage"),
+            ],
+            &[],
+        )
+        .unwrap();
+        assert_eq!(settings.port, 0);
+        assert_eq!(settings.web_root, Some(PathBuf::from("/srv/web")));
+        assert!(settings
+            .allowed_origins
+            .admit("https://photos.example", None));
+        assert!(settings
+            .trusted_proxies
+            .contains("10.1.2.3".parse().unwrap()));
+        assert!(settings
+            .trusted_proxies
+            .contains("172.18.0.1".parse().unwrap()));
+        assert_eq!(settings.database.url.as_deref(), Some("postgres://db/x"));
+        assert_eq!(settings.database.startup_timeout, Duration::from_secs(7));
+        assert_eq!(settings.database.migration_timeout, Duration::from_secs(8));
+        assert_eq!(settings.storage_root, Some(PathBuf::from("/srv/storage")));
+        assert_eq!(
+            settings.overrides,
+            Key::ALL.map(Key::variable).to_vec(),
+            "every override is reported, in order"
+        );
+    }
+
+    #[test]
+    fn an_override_supplies_a_setting_the_file_leaves_out() {
+        let settings = load_with(
+            "[http]\nport = 0\n",
+            &[("SIDEREAL_DATABASE_URL", "postgres://db/x")],
+            &[],
+        )
+        .unwrap();
+        assert_eq!(url(settings), "postgres://db/x");
+    }
+
+    #[test]
+    fn an_override_hides_the_files_reference_and_is_never_expanded() {
+        let settings = load_with(
+            "[database]\nurl = \"${file:/run/secrets/absent}\"\n",
+            &[
+                ("SIDEREAL_DATABASE_URL", "postgres://u:${X}@db/x"),
+                ("X", "no"),
+            ],
+            &[],
+        )
+        .unwrap();
+        assert_eq!(url(settings), "postgres://u:${X}@db/x");
+        let settings = load_with(
+            "[database]\nurl = \"${MISSING}\"\n[http]\ntrusted_proxies = [\"${MISSING}\"]\n",
+            &[
+                ("SIDEREAL_DATABASE_URL", "postgres://db/x"),
+                ("SIDEREAL_HTTP_TRUSTED_PROXIES", ""),
+            ],
+            &[],
+        )
+        .unwrap();
+        assert_eq!(settings.trusted_proxies, TrustedProxies::default());
+    }
+
+    #[test]
+    fn an_empty_override_counts_as_set() {
+        let settings = load_with(
+            "[http]\nweb_root = \"/srv/web\"\nallowed_origins = [\"https://a.example\"]\n",
+            &[
+                ("SIDEREAL_HTTP_WEB_ROOT", ""),
+                ("SIDEREAL_HTTP_ALLOWED_ORIGINS", "  "),
+                ("SIDEREAL_STORAGE_ROOT", ""),
+            ],
+            &[],
+        )
+        .unwrap();
+        assert_eq!(settings.web_root, None);
+        assert_eq!(settings.allowed_origins, AllowedOrigins::default());
+        assert_eq!(settings.storage_root, Some(PathBuf::new()));
+        let message = load_with("", &[("SIDEREAL_HTTP_PORT", "")], &[])
+            .unwrap_err()
+            .to_string();
+        assert!(message.contains("SIDEREAL_HTTP_PORT"), "{message}");
+    }
+
+    #[test]
+    fn an_override_does_not_hide_a_wrong_type_in_the_file() {
+        let message = load_with(
+            "[http]\nport = \"5000\"\n",
+            &[("SIDEREAL_HTTP_PORT", "0")],
+            &[],
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(message.contains("http.port"), "{message}");
+    }
+
+    #[test]
+    fn a_valid_override_hides_an_out_of_range_value_in_the_file() {
+        let settings = load_with(
+            &format!("{VALID}startup_timeout_seconds = 0\n"),
+            &[("SIDEREAL_DATABASE_STARTUP_TIMEOUT_SECONDS", "30")],
+            &[],
+        )
+        .unwrap();
+        assert_eq!(settings.database.startup_timeout, Duration::from_secs(30));
+    }
+
+    #[test]
+    fn an_invalid_override_names_the_variable_but_not_its_value() {
+        for (name, value) in [
+            ("SIDEREAL_DATABASE_STARTUP_TIMEOUT_SECONDS", "0"),
+            ("SIDEREAL_DATABASE_MIGRATION_TIMEOUT_SECONDS", "+12345"),
+            ("SIDEREAL_HTTP_PORT", "50a0"),
+            ("SIDEREAL_HTTP_PORT", "65536"),
+            ("SIDEREAL_HTTP_PORT", " 5000"),
+            ("SIDEREAL_HTTP_PORT", "-1"),
+            (
+                "SIDEREAL_HTTP_TRUSTED_PROXIES",
+                "10.0.0.1,,proxy.distinctive.example",
+            ),
+            ("SIDEREAL_HTTP_TRUSTED_PROXIES", "10.0.0.1,"),
+            (
+                "SIDEREAL_HTTP_ALLOWED_ORIGINS",
+                "https://distinctive.example/path",
+            ),
+        ] {
+            let message = load_with(VALID, &[(name, value)], &[])
+                .unwrap_err()
+                .to_string();
+            assert!(message.contains(name), "{name}={value}: {message}");
+            assert!(!message.contains(value.trim()), "{name}={value}: {message}");
+            assert!(
+                !message.contains("distinctive"),
+                "{name}={value}: {message}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_non_text_override_names_the_variable() {
+        use std::os::unix::ffi::OsStringExt;
+        let env = |name: &str| {
+            (name == "SIDEREAL_DATABASE_URL").then(|| OsString::from_vec(vec![0xff, 0xfe]))
+        };
+        let message = Settings::load(Path::new(FILE), "", &env, &no_files)
+            .unwrap_err()
+            .to_string();
+        assert!(message.contains("SIDEREAL_DATABASE_URL"), "{message}");
+    }
+
+    #[test]
+    fn no_override_reports_nothing() {
+        assert!(load(VALID).unwrap().overrides.is_empty());
+    }
+
+    /// Every environment name the loader looked up while loading `text`.
+    fn lookups(text: &str, database_only: bool) -> Vec<String> {
+        let seen = std::cell::RefCell::new(Vec::new());
+        let env = |name: &str| {
+            seen.borrow_mut().push(name.to_owned());
+            (name == "REFERENCED").then(|| OsString::from("x"))
+        };
+        if database_only {
+            let _ = Settings::load_database(Path::new(FILE), text, &env, &no_files);
+        } else {
+            let _ = Settings::load(Path::new(FILE), text, &env, &no_files);
+        }
+        seen.into_inner()
+    }
+
+    #[test]
+    fn only_the_eight_overrides_and_referenced_names_are_read() {
+        let mut seen = lookups(
+            "[database]\nurl = \"postgres://u:${REFERENCED}@db/x\"\n",
+            false,
+        );
+        seen.sort();
+        let mut expected: Vec<String> = Key::ALL
+            .into_iter()
+            .map(|key| key.variable().to_owned())
+            .chain(["REFERENCED".to_owned()])
+            .collect();
+        expected.sort();
+        assert_eq!(seen, expected);
+        for old in [
+            "DATABASE_URL",
+            "WEB_ROOT",
+            "STORAGE_ROOT",
+            "PORT",
+            "SIDEREAL_TRUSTED_PROXIES",
+            "SIDEREAL_ALLOWED_ORIGINS",
+            "SIDEREAL_CONFIG",
+        ] {
+            assert!(!seen.iter().any(|name| name == old), "{old}");
+        }
+    }
+
+    fn load_database(text: &str, vars: &[(&str, &str)]) -> Result<DatabaseSettings, ConfigError> {
+        let env = |name: &str| {
+            vars.iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| OsString::from(value))
+        };
+        Settings::load_database(Path::new(FILE), text, &env, &no_files)
+    }
+
+    #[test]
+    fn the_database_loader_ignores_broken_values_outside_database() {
+        let settings = load_database(
+            "[http]\nport = 70000\nweb_root = \"${file:/run/secrets/absent}\"\n\
+             trusted_proxies = [\"not a proxy\", \"${MISSING}\"]\n\
+             [storage]\nroot = \"${file:relative}\"\n\
+             [database]\nurl = \"postgres://u:${PASSWORD}@db/x\"\n",
+            &[("PASSWORD", "p"), ("SIDEREAL_HTTP_PORT", "bad")],
+        )
+        .unwrap();
+        assert_eq!(settings.url.as_deref(), Some("postgres://u:p@db/x"));
+        assert_eq!(
+            lookups("[storage]\nroot = \"${NOT_DATABASE}\"\n", true)
+                .iter()
+                .filter(|name| !name.starts_with("SIDEREAL_DATABASE_"))
+                .count(),
+            0
+        );
+    }
+
+    #[test]
+    fn the_database_loader_still_refuses_the_whole_files_mistakes() {
+        for (text, named) in [
+            ("[http]\nport = \"5000\"\n", "http.port"),
+            ("[http]\ntrusted_proxy = []\n", "http.trusted_proxy"),
+            ("[logging]\n", "logging"),
+            ("[database\n", "line 1"),
+        ] {
+            let message = load_database(text, &[]).unwrap_err().to_string();
+            assert!(message.contains(named), "{text}: {message}");
+        }
+    }
+
+    #[test]
+    fn the_database_loader_applies_database_overrides_and_checks_database_values() {
+        let settings = load_database(
+            "[storage]\nroot = \"${file:/run/secrets/absent}\"\n",
+            &[("SIDEREAL_DATABASE_URL", "postgres://db/x")],
+        )
+        .unwrap();
+        assert_eq!(settings.url.as_deref(), Some("postgres://db/x"));
+        let message = load_database("[database]\nurl = \"${file:/run/secrets/absent}\"\n", &[])
+            .unwrap_err()
+            .to_string();
+        assert!(message.contains("database.url"), "{message}");
+        let message = load_database(&format!("{VALID}startup_timeout_seconds = 0\n"), &[])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            message.contains("database.startup_timeout_seconds"),
+            "{message}"
+        );
     }
 }
