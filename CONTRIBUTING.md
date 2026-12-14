@@ -486,7 +486,8 @@ Each setting in `sidereal.toml` also has an override variable, such as
 Move each contributor or test instance once. The change adds no database
 migration.
 
-1. Make `.env` private and keep a private copy of it for a rollback:
+1. If the instance has a `.env`, make it private and keep a private copy of it
+   for a rollback:
 
    ```sh
    chmod 600 .env && cp -p .env .env.bak
@@ -530,17 +531,21 @@ migration.
      percent-encoded, into `.env` as `DATABASE_PASSWORD`.
    - Never write a password into `sidereal.toml`. It stays readable by every
      local user, as the container's user 10001 needs.
-4. Rename the host settings to their `SIDEREAL_HOST_*` names, in `.env` and in
-   every export or launch script that step 2 found.
-5. Before the first start, run `docker compose config`. Check that the `app`
+4. In a Compose install, rename the host settings to their `SIDEREAL_HOST_*`
+   names, in `.env` and in every export or launch script that step 2 found. A
+   server run without Compose has no host settings: skip to step 7.
+5. Compose only. Before the first start, run `docker compose config`. Check that the `app`
    service's published port has the `host_ip` and `published` values the old
    instance used. Its output shows the bundled `POSTGRES_PASSWORD` and an
    external `DATABASE_PASSWORD`, so do not paste or share it.
-6. Rebuild the image and recreate the containers:
+6. Compose only. Rebuild the image and recreate the containers:
 
    ```sh
    docker compose up -d --build --force-recreate --wait
    ```
+
+7. Without Compose only. Rebuild both binaries, restart each service with its
+   updated launch script, and check that `/readyz` answers 200.
 
 To roll back, revert the change's pull request, then restore what step 1 kept:
 
