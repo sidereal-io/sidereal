@@ -10,6 +10,7 @@
 //! text quotes the line it failed on, so it is never shown.
 use super::{listed_origin, listed_proxy, AllowedOrigins, TrustedProxies};
 use std::{
+    ffi::OsString,
     fmt,
     path::{Path, PathBuf},
     time::Duration,
@@ -184,6 +185,13 @@ enum Problem {
     WrongType(Key),
     OutOfRange(Key),
     ListItem(Key),
+    /// `${` with no closing `}`, or a name that is empty or holds another
+    /// character.
+    Malformed(Key),
+    MissingVariable(Key, String),
+    VariableNotText(Key, String),
+    RelativePath(Key, PathBuf),
+    File(Key, PathBuf, ReadError),
 }
 
 impl ConfigError {
@@ -217,6 +225,30 @@ impl fmt::Display for ConfigError {
             Problem::OutOfRange(key) | Problem::ListItem(key) => {
                 write!(f, "{file}: {key} must be {}", key.expected())
             }
+            Problem::Malformed(key) => write!(
+                f,
+                "{file}: {key} holds a malformed reference: write ${{NAME}} for an \
+                 environment variable, ${{file:/absolute/path}} for a file, or $${{ for a \
+                 literal ${{"
+            ),
+            Problem::MissingVariable(key, name) => write!(
+                f,
+                "{file}: {key} references environment variable {name}, which is not set"
+            ),
+            Problem::VariableNotText(key, name) => write!(
+                f,
+                "{file}: {key} references environment variable {name}, which is not text"
+            ),
+            Problem::RelativePath(key, path) => write!(
+                f,
+                "{file}: {key} references file {}, which is not an absolute path",
+                path.display()
+            ),
+            Problem::File(key, path, error) => write!(
+                f,
+                "{file}: {key} references file {}, which {error}",
+                path.display()
+            ),
         }
     }
 }
@@ -231,96 +263,225 @@ enum Raw {
     List(Vec<String>),
 }
 
-impl Settings {
-    /// Load the settings from the text of the config file at `file`.
-    ///
-    /// Fails on invalid TOML, an unknown section or key, a wrong type and an
-    /// out-of-range number or a malformed list item. `file` is used only to
-    /// name the file in errors.
-    pub fn load(file: &Path, text: &str) -> Result<Self, ConfigError> {
-        let raw = parse(file, text)?;
-        let value = |key: Key| raw[key.index()].clone();
-        Ok(Self {
-            port: port(file, value(Key::HttpPort))?,
-            web_root: string(value(Key::HttpWebRoot))
-                .filter(|path| !path.is_empty())
-                .map(PathBuf::from),
-            allowed_origins: list(
-                file,
-                Key::HttpAllowedOrigins,
-                value(Key::HttpAllowedOrigins),
-            )?
-            .iter()
-            .map(|item| listed_origin(item.trim()))
-            .collect::<Option<Vec<_>>>()
-            .ok_or_else(|| ConfigError::new(file, Problem::ListItem(Key::HttpAllowedOrigins)))?
-            .into(),
-            trusted_proxies: list(
-                file,
-                Key::HttpTrustedProxies,
-                value(Key::HttpTrustedProxies),
-            )?
-            .iter()
-            .map(|item| listed_proxy(item.trim()))
-            .collect::<Option<Vec<_>>>()
-            .ok_or_else(|| ConfigError::new(file, Problem::ListItem(Key::HttpTrustedProxies)))?
-            .into(),
-            database: database(file, &raw)?,
-            storage_root: string(value(Key::StorageRoot)).map(PathBuf::from),
+/// Looks up an environment variable. `None` means not present.
+pub type Env<'a> = &'a dyn Fn(&str) -> Option<OsString>;
+
+/// Reads a file that a `${file:...}` reference names. Production code passes
+/// [`read_reference`].
+pub type ReadFile<'a> = &'a dyn Fn(&Path) -> Result<Vec<u8>, ReadError>;
+
+/// The most a `${file:...}` reference may hold.
+pub const REFERENCE_LIMIT: u64 = 64 * 1024;
+
+/// Why a file could not be read. Never holds the file's contents.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReadError {
+    Missing,
+    Unreadable,
+    NotRegular,
+    TooLarge,
+    NotText,
+}
+
+impl fmt::Display for ReadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Missing => "does not exist",
+            Self::Unreadable => "cannot be read",
+            Self::NotRegular => "is not a regular file",
+            Self::TooLarge => "is larger than 64 KiB",
+            Self::NotText => "is not UTF-8 text",
         })
     }
 }
 
-fn database(file: &Path, raw: &[Option<Raw>; 8]) -> Result<DatabaseSettings, ConfigError> {
-    let value = |key: Key| raw[key.index()].clone();
-    Ok(DatabaseSettings {
-        url: string(value(Key::DatabaseUrl)),
-        startup_timeout: timeout(
+/// Open `path` and read it, refusing anything that is not a regular file
+/// once symbolic links are followed. The file is opened without blocking,
+/// so a named pipe with no writer is refused at once instead of holding up
+/// start-up. With a `limit`, at most `limit` and one more byte are read, and
+/// a larger file is refused.
+pub fn read_regular_file(path: &Path, limit: Option<u64>) -> Result<Vec<u8>, ReadError> {
+    use std::{io::Read, os::unix::fs::OpenOptionsExt};
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|error| match error.kind() {
+            std::io::ErrorKind::NotFound => ReadError::Missing,
+            _ => ReadError::Unreadable,
+        })?;
+    let metadata = file.metadata().map_err(|_| ReadError::Unreadable)?;
+    if !metadata.is_file() {
+        return Err(ReadError::NotRegular);
+    }
+    let mut bytes = Vec::new();
+    match limit {
+        Some(limit) => {
+            file.take(limit + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|_| ReadError::Unreadable)?;
+            if bytes.len() as u64 > limit {
+                return Err(ReadError::TooLarge);
+            }
+        }
+        None => {
+            (&file)
+                .read_to_end(&mut bytes)
+                .map_err(|_| ReadError::Unreadable)?;
+        }
+    }
+    Ok(bytes)
+}
+
+/// The production reader for `${file:...}` references.
+pub fn read_reference(path: &Path) -> Result<Vec<u8>, ReadError> {
+    read_regular_file(path, Some(REFERENCE_LIMIT))
+}
+
+impl Settings {
+    /// Load the settings from the text of the config file at `file`.
+    ///
+    /// Expands the references in every string, then checks each value.
+    /// Fails on invalid TOML, an unknown section or key, a wrong type, a
+    /// reference that cannot be expanded, an out-of-range number and a
+    /// malformed list item. `file` is used only to name the file in errors.
+    pub fn load(file: &Path, text: &str, env: Env, read: ReadFile) -> Result<Self, ConfigError> {
+        let loader = Loader {
             file,
-            Key::DatabaseStartupTimeout,
-            value(Key::DatabaseStartupTimeout),
-        )?,
-        migration_timeout: timeout(
-            file,
-            Key::DatabaseMigrationTimeout,
-            value(Key::DatabaseMigrationTimeout),
-        )?,
-    })
-}
-
-fn string(value: Option<Raw>) -> Option<String> {
-    match value {
-        Some(Raw::String(value)) => Some(value),
-        _ => None,
+            env,
+            read,
+            raw: parse(file, text)?,
+        };
+        Ok(Self {
+            port: loader.port()?,
+            web_root: loader
+                .string(Key::HttpWebRoot)?
+                .filter(|path| !path.is_empty())
+                .map(PathBuf::from),
+            allowed_origins: loader.list(Key::HttpAllowedOrigins, listed_origin)?.into(),
+            trusted_proxies: loader.list(Key::HttpTrustedProxies, listed_proxy)?.into(),
+            database: loader.database()?,
+            storage_root: loader.string(Key::StorageRoot)?.map(PathBuf::from),
+        })
     }
 }
 
-fn list(file: &Path, key: Key, value: Option<Raw>) -> Result<Vec<String>, ConfigError> {
-    match value {
-        None => Ok(Vec::new()),
-        Some(Raw::List(items)) => Ok(items),
-        Some(_) => Err(ConfigError::new(file, Problem::WrongType(key))),
-    }
+struct Loader<'a> {
+    file: &'a Path,
+    env: Env<'a>,
+    read: ReadFile<'a>,
+    raw: [Option<Raw>; 8],
 }
 
-fn port(file: &Path, value: Option<Raw>) -> Result<u16, ConfigError> {
-    match value {
-        None => Ok(5000),
-        Some(Raw::Integer(value)) => u16::try_from(value)
-            .map_err(|_| ConfigError::new(file, Problem::OutOfRange(Key::HttpPort))),
-        Some(_) => Err(ConfigError::new(file, Problem::WrongType(Key::HttpPort))),
+impl Loader<'_> {
+    fn error(&self, problem: Problem) -> ConfigError {
+        ConfigError::new(self.file, problem)
     }
-}
 
-fn timeout(file: &Path, key: Key, value: Option<Raw>) -> Result<Duration, ConfigError> {
-    match value {
-        None => Ok(Duration::from_secs(30)),
-        Some(Raw::Integer(value)) => u64::try_from(value)
-            .ok()
-            .filter(|seconds| *seconds >= 1)
-            .map(Duration::from_secs)
-            .ok_or_else(|| ConfigError::new(file, Problem::OutOfRange(key))),
-        Some(_) => Err(ConfigError::new(file, Problem::WrongType(key))),
+    fn database(&self) -> Result<DatabaseSettings, ConfigError> {
+        Ok(DatabaseSettings {
+            url: self.string(Key::DatabaseUrl)?,
+            startup_timeout: self.timeout(Key::DatabaseStartupTimeout)?,
+            migration_timeout: self.timeout(Key::DatabaseMigrationTimeout)?,
+        })
+    }
+
+    fn string(&self, key: Key) -> Result<Option<String>, ConfigError> {
+        match &self.raw[key.index()] {
+            Some(Raw::String(text)) => self.expand(key, text).map(Some),
+            _ => Ok(None),
+        }
+    }
+
+    fn list<T>(&self, key: Key, check: fn(&str) -> Option<T>) -> Result<Vec<T>, ConfigError> {
+        let Some(Raw::List(items)) = &self.raw[key.index()] else {
+            return Ok(Vec::new());
+        };
+        items
+            .iter()
+            .map(|item| {
+                let item = self.expand(key, item)?;
+                check(item.trim()).ok_or_else(|| self.error(Problem::ListItem(key)))
+            })
+            .collect()
+    }
+
+    fn port(&self) -> Result<u16, ConfigError> {
+        match self.raw[Key::HttpPort.index()] {
+            Some(Raw::Integer(value)) => {
+                u16::try_from(value).map_err(|_| self.error(Problem::OutOfRange(Key::HttpPort)))
+            }
+            _ => Ok(5000),
+        }
+    }
+
+    fn timeout(&self, key: Key) -> Result<Duration, ConfigError> {
+        match self.raw[key.index()] {
+            Some(Raw::Integer(value)) => u64::try_from(value)
+                .ok()
+                .filter(|seconds| *seconds >= 1)
+                .map(Duration::from_secs)
+                .ok_or_else(|| self.error(Problem::OutOfRange(key))),
+            _ => Ok(Duration::from_secs(30)),
+        }
+    }
+
+    /// Replace each `${NAME}` and `${file:/path}` in `text`, and each `$${`
+    /// with `${`. A replacement is never searched again.
+    fn expand(&self, key: Key, text: &str) -> Result<String, ConfigError> {
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(at) = rest.find('$') {
+            out.push_str(&rest[..at]);
+            rest = &rest[at..];
+            if let Some(after) = rest.strip_prefix("$${") {
+                out.push_str("${");
+                rest = after;
+            } else if let Some(after) = rest.strip_prefix("${") {
+                let Some(end) = after.find('}') else {
+                    return Err(self.error(Problem::Malformed(key)));
+                };
+                out.push_str(&self.reference(key, &after[..end])?);
+                rest = &after[end + 1..];
+            } else {
+                out.push('$');
+                rest = &rest[1..];
+            }
+        }
+        out.push_str(rest);
+        Ok(out)
+    }
+
+    /// The value of one reference, the text between `${` and `}`.
+    fn reference(&self, key: Key, inner: &str) -> Result<String, ConfigError> {
+        if let Some(path) = inner.strip_prefix("file:") {
+            let path = Path::new(path);
+            if !path.is_absolute() {
+                return Err(self.error(Problem::RelativePath(key, path.to_owned())));
+            }
+            let file_error = |error| self.error(Problem::File(key, path.to_owned(), error));
+            let mut bytes = (self.read)(path).map_err(file_error)?;
+            if bytes.ends_with(b"\r\n") {
+                bytes.truncate(bytes.len() - 2);
+            } else if bytes.ends_with(b"\n") {
+                bytes.pop();
+            }
+            return String::from_utf8(bytes).map_err(|_| file_error(ReadError::NotText));
+        }
+        let mut chars = inner.chars();
+        let valid = chars
+            .next()
+            .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+            && chars.all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !valid {
+            return Err(self.error(Problem::Malformed(key)));
+        }
+        match (self.env)(inner) {
+            None => Err(self.error(Problem::MissingVariable(key, inner.to_owned()))),
+            Some(value) => value
+                .into_string()
+                .map_err(|_| self.error(Problem::VariableNotText(key, inner.to_owned()))),
+        }
     }
 }
 
@@ -394,8 +555,43 @@ mod tests {
 
     const FILE: &str = "/etc/sidereal/sidereal.toml";
 
+    fn no_env(_: &str) -> Option<OsString> {
+        None
+    }
+
+    fn no_files(_: &Path) -> Result<Vec<u8>, ReadError> {
+        Err(ReadError::Missing)
+    }
+
     fn load(text: &str) -> Result<Settings, ConfigError> {
-        Settings::load(Path::new(FILE), text)
+        Settings::load(Path::new(FILE), text, &no_env, &no_files)
+    }
+
+    /// Load with the environment `vars` and the files `files`.
+    fn load_with(
+        text: &str,
+        vars: &[(&str, &str)],
+        files: &[(&str, Result<&[u8], ReadError>)],
+    ) -> Result<Settings, ConfigError> {
+        let env = |name: &str| {
+            vars.iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| OsString::from(value))
+        };
+        let read = |path: &Path| {
+            files
+                .iter()
+                .find(|(name, _)| Path::new(name) == path)
+                .map_or(Err(ReadError::Missing), |(_, result)| match result {
+                    Ok(bytes) => Ok(bytes.to_vec()),
+                    Err(error) => Err(error.clone()),
+                })
+        };
+        Settings::load(Path::new(FILE), text, &env, &read)
+    }
+
+    fn url(settings: Settings) -> String {
+        settings.database.url.unwrap()
     }
 
     fn error(text: &str) -> String {
@@ -602,5 +798,252 @@ mod tests {
     fn the_database_url_is_never_debug_printed() {
         let settings = load("[database]\nurl = \"postgres://u:hunter2secret@db/x\"\n").unwrap();
         assert!(!format!("{settings:?}").contains("hunter2secret"));
+    }
+
+    #[test]
+    fn a_variable_reference_is_replaced_inside_a_string() {
+        let settings = load_with(
+            "[database]\nurl = \"postgres://sidereal:${POSTGRES_PASSWORD}@db:5432/sidereal?sslmode=disable\"\n",
+            &[("POSTGRES_PASSWORD", "s3cret")],
+            &[],
+        )
+        .unwrap();
+        assert_eq!(
+            url(settings),
+            "postgres://sidereal:s3cret@db:5432/sidereal?sslmode=disable"
+        );
+    }
+
+    #[test]
+    fn an_empty_variable_gives_an_empty_string() {
+        let settings =
+            load_with("[database]\nurl = \"a${EMPTY}b\"\n", &[("EMPTY", "")], &[]).unwrap();
+        assert_eq!(url(settings), "ab");
+    }
+
+    #[test]
+    fn a_missing_variable_names_the_setting_and_the_variable() {
+        let message = load_with(
+            "[database]\nurl = \"postgres://sidereal:${POSTGRES_PASSWORD}@db/sidereal\"\n",
+            &[],
+            &[],
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(message.contains("database.url"), "{message}");
+        assert!(message.contains("POSTGRES_PASSWORD"), "{message}");
+        assert!(!message.contains("postgres://"), "{message}");
+    }
+
+    #[test]
+    fn list_items_are_expanded() {
+        let settings = load_with(
+            "[http]\ntrusted_proxies = [\"${PROXY}\", \"10.0.0.0/8\"]\n",
+            &[("PROXY", "172.18.0.1")],
+            &[],
+        )
+        .unwrap();
+        assert!(settings
+            .trusted_proxies
+            .contains("172.18.0.1".parse().unwrap()));
+        let message = load_with("[http]\nallowed_origins = [\"${ORIGIN}\"]\n", &[], &[])
+            .unwrap_err()
+            .to_string();
+        assert!(message.contains("http.allowed_origins"), "{message}");
+        assert!(message.contains("ORIGIN"), "{message}");
+    }
+
+    #[test]
+    fn a_file_reference_is_read_and_loses_one_trailing_line_ending() {
+        for (contents, expected) in [
+            (&b"postgres://u:p@db/x\n"[..], "postgres://u:p@db/x"),
+            (b"postgres://u:p@db/x\r\n", "postgres://u:p@db/x"),
+            (b"postgres://u:p@db/x\n\n", "postgres://u:p@db/x\n"),
+            (b"postgres://u:p@db/x", "postgres://u:p@db/x"),
+        ] {
+            let settings = load_with(
+                "[database]\nurl = \"${file:/run/secrets/db_url}\"\n",
+                &[],
+                &[("/run/secrets/db_url", Ok(contents))],
+            )
+            .unwrap();
+            assert_eq!(url(settings), expected);
+        }
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_used_names_the_setting_and_the_path_but_not_its_contents() {
+        for (result, reason) in [
+            (Err(ReadError::Missing), "does not exist"),
+            (Err(ReadError::Unreadable), "cannot be read"),
+            (Err(ReadError::NotRegular), "is not a regular file"),
+            (Err(ReadError::TooLarge), "larger than 64 KiB"),
+            (Ok(&b"distinctive\xff\xfe"[..]), "not UTF-8"),
+        ] {
+            let message = load_with(
+                "[database]\nurl = \"${file:/run/secrets/absent}\"\n",
+                &[],
+                &[("/run/secrets/absent", result)],
+            )
+            .unwrap_err()
+            .to_string();
+            assert!(message.contains("database.url"), "{message}");
+            assert!(message.contains("/run/secrets/absent"), "{message}");
+            assert!(message.contains(reason), "{message}");
+            assert!(!message.contains("distinctive"), "{message}");
+        }
+    }
+
+    #[test]
+    fn a_relative_file_path_is_refused() {
+        let message = load_with(
+            "[database]\nurl = \"${file:secrets/db_url}\"\n",
+            &[],
+            &[("secrets/db_url", Ok(b"postgres://db/x"))],
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(message.contains("database.url"), "{message}");
+        assert!(message.contains("absolute"), "{message}");
+    }
+
+    #[test]
+    fn an_escaped_reference_is_literal() {
+        let settings = load_with(
+            "[http]\nweb_root = \"/srv/$${weird}\"\n[storage]\nroot = \"/a$b/$$c/$\"\n",
+            &[("weird", "no")],
+            &[],
+        )
+        .unwrap();
+        assert_eq!(settings.web_root, Some(PathBuf::from("/srv/${weird}")));
+        assert_eq!(settings.storage_root, Some(PathBuf::from("/a$b/$$c/$")));
+    }
+
+    #[test]
+    fn a_malformed_reference_names_the_setting_without_the_value() {
+        for value in [
+            "postgres://u:${PASSWORD@db/sidereal",
+            "postgres://u:${}@db/sidereal",
+            "postgres://u:${1PASSWORD}@db/sidereal",
+            "postgres://u:${PASS-WORD}@db/sidereal",
+            "postgres://u:${PASS WORD}@db/sidereal",
+        ] {
+            let message = load_with(
+                &format!("[database]\nurl = \"{value}\"\n"),
+                &[("PASSWORD", "x")],
+                &[],
+            )
+            .unwrap_err()
+            .to_string();
+            assert!(message.contains("database.url"), "{value}: {message}");
+            assert!(!message.contains("postgres://"), "{value}: {message}");
+        }
+    }
+
+    #[test]
+    fn a_replacement_is_never_expanded_again() {
+        let settings = load_with(
+            "[database]\nurl = \"postgres://u:${DB_PASSWORD}@db:5432/sidereal\"\n",
+            &[("DB_PASSWORD", "a${HOME}b"), ("HOME", "/home/x")],
+            &[],
+        )
+        .unwrap();
+        assert_eq!(url(settings), "postgres://u:a${HOME}b@db:5432/sidereal");
+        let settings = load_with(
+            "[database]\nurl = \"${file:/run/secrets/u}\"\n",
+            &[("HOME", "/home/x")],
+            &[("/run/secrets/u", Ok(b"x${HOME}$${y}"))],
+        )
+        .unwrap();
+        assert_eq!(url(settings), "x${HOME}$${y}");
+    }
+
+    #[test]
+    fn numbers_are_never_expanded() {
+        // A number cannot hold `${`, and a string where a number belongs is
+        // a wrong type, even when it would expand to digits.
+        let message = load_with("[http]\nport = \"${PORT}\"\n", &[("PORT", "5000")], &[])
+            .unwrap_err()
+            .to_string();
+        assert!(
+            message.contains("http.port must be a whole number"),
+            "{message}"
+        );
+    }
+
+    /// A folder for the real-file tests, removed afterwards.
+    fn scratch(name: &str, check: impl FnOnce(&Path)) {
+        let root =
+            std::env::temp_dir().join(format!("sidereal-read-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        check(&root);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Run `read` on another thread, failing if it blocks for 5 seconds.
+    fn within_five_seconds(path: &Path, limit: Option<u64>) -> Result<Vec<u8>, ReadError> {
+        let (send, receive) = std::sync::mpsc::channel();
+        let path = path.to_owned();
+        std::thread::spawn(move || {
+            let _ = send.send(read_regular_file(&path, limit));
+        });
+        receive
+            .recv_timeout(Duration::from_secs(5))
+            .expect("read_regular_file blocked on its path")
+    }
+
+    #[test]
+    fn the_reader_refuses_a_named_pipe_without_blocking() {
+        scratch("pipe", |root| {
+            let pipe = root.join("db_url");
+            assert!(std::process::Command::new("mkfifo")
+                .arg(&pipe)
+                .status()
+                .unwrap()
+                .success());
+            for limit in [Some(REFERENCE_LIMIT), None] {
+                assert_eq!(
+                    within_five_seconds(&pipe, limit),
+                    Err(ReadError::NotRegular)
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn the_reader_refuses_a_folder_and_a_missing_path() {
+        scratch("folder", |root| {
+            assert_eq!(
+                within_five_seconds(root, Some(REFERENCE_LIMIT)),
+                Err(ReadError::NotRegular)
+            );
+            assert_eq!(
+                within_five_seconds(&root.join("absent"), None),
+                Err(ReadError::Missing)
+            );
+        });
+    }
+
+    #[test]
+    fn the_reader_takes_64_kib_and_refuses_one_byte_more() {
+        scratch("size", |root| {
+            let exact = root.join("exact");
+            std::fs::write(&exact, vec![b'a'; 65536]).unwrap();
+            assert_eq!(read_reference(&exact).unwrap().len(), 65536);
+            let big = root.join("big");
+            std::fs::write(&big, vec![b'a'; 65537]).unwrap();
+            assert_eq!(read_reference(&big), Err(ReadError::TooLarge));
+            assert_eq!(read_regular_file(&big, None).unwrap().len(), 65537);
+        });
+    }
+
+    #[test]
+    fn the_reader_follows_a_symbolic_link_to_a_regular_file() {
+        scratch("link", |root| {
+            std::fs::write(root.join("target"), "value\n").unwrap();
+            std::os::unix::fs::symlink(root.join("target"), root.join("link")).unwrap();
+            assert_eq!(read_reference(&root.join("link")).unwrap(), b"value\n");
+        });
     }
 }
