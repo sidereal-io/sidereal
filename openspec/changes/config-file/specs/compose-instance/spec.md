@@ -126,6 +126,15 @@ The installation guide `docs/install.md` SHALL cover these points:
 - **WHEN** a reviewer reads the troubleshooting section of `docs/install.md`
 - **THEN** it names `sidereal.toml` and says to run `cp sidereal.example.toml sidereal.toml` when Compose reports the missing mount source
 
+### Requirement: The guide makes .env private
+
+`docs/install.md` SHALL tell Sam to run `chmod 600 .env` before writing a password into it. `.env` holds the password in both modes, and a copy made under the usual `022` umask is readable by every local user.
+
+#### Scenario: The guide gives the chmod command
+
+- **WHEN** a reviewer reads the section of `docs/install.md` whose heading contains `Create your settings file`
+- **THEN** it holds `chmod 600 .env`, before the step that writes the password
+
 ### Requirement: The guide states the config file's limits in a Compose install
 
 The installation guide `docs/install.md` SHALL cover these points:

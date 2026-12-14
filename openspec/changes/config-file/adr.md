@@ -14,7 +14,7 @@ ADR review completed for this change. Of the nine decisions in `design.md`, deci
 - [ADR-001: Plugin boundary](../../../docs/decisions/ADR-001-plugin-boundary.md) — the change stays in the `server` crate; `plugin-abi` does not change.
 - [ADR-002: Core and domain pack split](../../../docs/decisions/ADR-002-core-domain-pack-split.md) — the loader lives in `server`, not `core`.
 - [ADR-004: Database engine and schema](../../../docs/decisions/ADR-004-database-engine-and-schema.md) — PostgreSQL only; `database.url` keeps the same rules.
-- [ADR-007: Security and plugin trust](../../../docs/decisions/ADR-007-security-and-plugin-trust.md) — secrets must not leak through errors or logs.
+- [ADR-007: Security and plugin trust](../../../docs/decisions/ADR-007-security-and-plugin-trust.md) — secrets must not leak through errors or logs. Its 2026-11-02 amendment named `SIDEREAL_TRUSTED_PROXIES`; a 2026-12-13 amendment, written by this change, moves that setting to `http.trusted_proxies` and keeps the trust rule unchanged.
 - [ADR-014: Managed storage identity](../../../docs/decisions/ADR-014-managed-storage-identity.md) — `storage.root` keeps the pairing and overlap checks.
 - [ADR-016: Development environment with mise](../../../docs/decisions/ADR-016-development-environment-with-mise.md) — dev tasks write their own config file.
 - [ADR-020: Bound preview decoding in a child process](../../../docs/decisions/ADR-020-bound-preview-decoding-in-a-child-process.md) — the preview worker reads no settings and does not change.

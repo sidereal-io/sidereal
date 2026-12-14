@@ -354,10 +354,19 @@ The Compose files SHALL read the host settings `SIDEREAL_HOST_PORT`, `SIDEREAL_H
 
 ### Requirement: The contributor guide says how to move an instance to the config file
 
-`CONTRIBUTING.md` SHALL give the steps that move an existing instance from environment settings to `sidereal.toml`. The steps SHALL find the old names in shell exports and launch scripts as well as in `.env`, move or rename each one, check the published address and port before the first start, and keep a copy of the old `.env` for a rollback.
+`CONTRIBUTING.md` SHALL give the steps that move an existing instance from environment settings to `sidereal.toml`. The steps SHALL find the old names in shell exports and launch scripts as well as in `.env`, move or rename each one, check the published address and port before the first start, and keep a private copy of the old `.env` for a rollback. They SHALL map each of the eight old server names to its key in `sidereal.toml`, for a server run with or without Compose.
 
 #### Scenario: The steps cover settings outside .env
 - **WHEN** a reviewer reads the migration steps in `CONTRIBUTING.md`
 - **THEN** they say to look for the old names in shell exports and launch scripts as well as in `.env`
 - **AND** they say to run `docker compose config` and check the `app` service's published address and port before the first start
 - **AND** they say that a rollback restores the copy of the old `.env`
+
+#### Scenario: The steps map every old server name
+- **WHEN** a reviewer reads the migration steps in `CONTRIBUTING.md`
+- **THEN** they name the key in `sidereal.toml` for each of `PORT`, `WEB_ROOT`, `STORAGE_ROOT`, `DATABASE_URL`, `DATABASE_STARTUP_TIMEOUT_SECONDS`, `DATABASE_MIGRATION_TIMEOUT_SECONDS`, `SIDEREAL_TRUSTED_PROXIES` and `SIDEREAL_ALLOWED_ORIGINS`
+- **AND** they say how a server run without Compose is given the file, with `--config <path>` or the default `/etc/sidereal/sidereal.toml`
+
+#### Scenario: The steps keep the copy of .env private
+- **WHEN** a reviewer reads the migration steps in `CONTRIBUTING.md`
+- **THEN** they run `chmod 600 .env` before copying it, and copy it with `cp -p`, so the copy is readable only by its owner

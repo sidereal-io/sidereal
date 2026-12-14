@@ -71,3 +71,88 @@ When a named file is missing, cannot be read, is not a regular file, or is too l
 
 - **WHEN** Sam starts the server with `sslrootcert` naming a directory
 - **THEN** the process exits unsuccessfully and a line of its stderr starts with `database TLS certificate file unreadable`
+
+### Requirement: A TLS or missing-database failure names its cause
+
+When startup cannot open its database connection, the server SHALL report which of these causes applies:
+
+- **TLS failed**: certificate or hostname verification fails in a verified `sslmode`, including a failure reported during the TLS handshake;
+- **database missing**: the server accepts the login but the configured database does not exist.
+
+A verified TLS mode with a trusted certificate SHALL still start.
+
+#### Scenario: The certificate does not verify
+
+- **WHEN** the database presents an untrusted certificate, or a certificate for another host, with `sslmode=verify-full`
+- **THEN** startup fails and a line of its stderr starts with `database TLS verification failed`
+- **AND** database objects and rows remain unchanged
+
+#### Scenario: The database name is wrong
+
+- **WHEN** Sam starts the server with valid credentials and a database name that does not exist
+- **THEN** the process exits unsuccessfully and a line of its stderr starts with `database does not exist`
+
+#### Scenario: A trusted CA certificate verifies
+
+- **WHEN** Sam starts the server with `sslmode=verify-ca` and `sslrootcert` naming the CA that signed the database's certificate
+- **THEN** startup succeeds and `/readyz` returns `200 {"status":"ready"}`
+
+### Requirement: Each connection failure message starts with a fixed phrase
+
+Each connection failure message SHALL start with a fixed phrase for its cause and SHALL name one recovery action.
+The fixed phrases SHALL be `database unreachable`, `database login rejected`, `database TLS verification failed`, and `database does not exist`.
+A connection failure that matches none of these causes SHALL keep the existing `database connection failed` message.
+A deadline that expires after the connection opens SHALL keep the existing `database startup deadline exceeded` message.
+
+#### Scenario: The deadline expires after the connection opens
+
+- **WHEN** another session holds an exclusive lock on the migration table and Sam starts the server with a 1-second startup deadline
+- **THEN** the process exits unsuccessfully and a line of its stderr starts with `database startup deadline exceeded`
+
+### Requirement: A connection lost during startup checks is unreachable
+
+A connection lost while startup checks ownership or migration history SHALL be reported as unreachable, not as an ownership or history fault. That includes a session that PostgreSQL ends because it is shutting down.
+
+#### Scenario: PostgreSQL ends the session during startup
+
+- **WHEN** startup is reading migration history and PostgreSQL ends its session with SQLSTATE `57P01`
+- **THEN** the process exits unsuccessfully and a line of its stderr starts with `database unreachable`
+
+### Requirement: Connection failure messages stay redacted
+
+Every connection failure message SHALL keep the existing redaction: no password, user name, connection string, certificate detail, or raw database error.
+A failed connection SHALL leave database objects and rows unchanged.
+
+#### Scenario: The password is wrong
+
+- **WHEN** Sam starts the server with a distinctive wrong password for an existing role
+- **THEN** the process exits unsuccessfully and a line of its stderr starts with `database login rejected`
+- **AND** stderr contains neither that password nor the connection string
+
+#### Scenario: An override sets a URL with a wrong password
+
+- **GIVEN** a config file whose `database.url` names a reachable database, and `SIDEREAL_DATABASE_URL` set to the same URL with a distinctive wrong password
+- **WHEN** Sam starts the server
+- **THEN** the process exits unsuccessfully
+- **AND** a line of its stderr names `SIDEREAL_DATABASE_URL` as an override, and a later line starts with `database login rejected`
+- **AND** stderr contains neither that password nor either URL
+
+### Requirement: Only a small regular file passes the certificate check
+
+The certificate file check SHALL accept only regular files of at most 1 MiB, and it SHALL NOT wait on a file that never finishes reading.
+
+#### Scenario: The CA path is a named pipe
+
+- **WHEN** Sam starts the server with `sslrootcert` naming a named pipe that nothing writes to
+- **THEN** the process exits unsuccessfully within 1 second and a line of its stderr starts with `database TLS certificate file unreadable`
+
+### Requirement: An unreadable certificate file has one redacted message
+
+The message for an unreadable certificate file SHALL start with `database TLS certificate file unreadable` and SHALL tell Sam to check the certificate paths in the configuration.
+The message SHALL NOT contain the path or any file content.
+
+#### Scenario: The CA file is missing
+
+- **WHEN** Sam starts the server with `sslmode=verify-full` and `sslrootcert` naming a file that does not exist
+- **THEN** the process exits unsuccessfully and a line of its stderr starts with `database TLS certificate file unreadable`
+- **AND** stderr does not contain the configured path

@@ -37,7 +37,8 @@ Sam SHALL keep the external password in `.env` as `DATABASE_PASSWORD`, percent-e
 - **GIVEN** external mode, a `.env` whose `DATABASE_PASSWORD` is a distinctive 64-character hex password that the external PostgreSQL service rejects, and a `sidereal.toml` whose `database.url` references `${DATABASE_PASSWORD}`
 - **WHEN** Sam runs `docker compose up -d`
 - **THEN** the `app` container exits with a non-zero status
-- **AND** the output of `docker compose logs app` contains neither the password nor `postgres://`
+- **AND** a line of the output of `docker compose logs app` starts with `database login rejected`
+- **AND** that output contains neither the password nor `postgres://`
 
 ### Requirement: The external recipe mounts its own config file
 
@@ -161,14 +162,15 @@ The regular check gate and CI SHALL run daemon-free Compose configuration checks
 
 The external deployment recipe SHALL use generated credentials, isolated project names, locking, and scratch paths under `.workspace/`.
 It SHALL write its own `sidereal.toml` under its scratch path.
-It SHALL ignore operator connection URLs, Compose selections, certificate paths, and storage paths from the caller's environment, root `.env` and root `sidereal.toml`.
+It SHALL ignore operator connection URLs, passwords, Compose selections, certificate paths, and storage paths from the caller's environment, root `.env` and root `sidereal.toml`.
 Cleanup SHALL remove only resources created by that verification run.
 
 #### Scenario: Run with operator settings in the environment
 
-- **GIVEN** operator connection URLs, Compose selections, certificate paths, and storage paths in the environment, root `.env` and root `sidereal.toml`
+- **GIVEN** operator connection URLs, a distinctive exported `DATABASE_PASSWORD`, Compose selections, certificate paths, and storage paths in the environment, root `.env` and root `sidereal.toml`
 - **WHEN** the external verification recipe runs
-- **THEN** no verification container uses those connection URLs or mounts those paths
+- **THEN** no verification container uses those connection URLs or that password, or mounts those paths
+- **AND** the recipe's own successful start still passes
 - **AND** operator services, settings files, and data remain unchanged
 
 ## REMOVED Requirements
