@@ -1464,6 +1464,19 @@ mod spawned {
         assert!(!run.err.contains("SIDEREAL_"), "{}", run.err);
     }
 
+    #[test]
+    fn spawned_an_invalid_override_url_names_the_override_not_its_value() {
+        let (listener, url) = bait();
+        let config = config(Some(&url));
+        let mut command = ctl(&config);
+        command.env("SIDEREAL_DATABASE_URL", "http://u:distinctive@db/x");
+        let run = run_command(command, RESET, Some("correct-horse-battery-staple\n"));
+        assert_ne!(run.status, 0);
+        assert!(run.err.contains("SIDEREAL_DATABASE_URL"), "{}", run.err);
+        assert!(!run.err.contains("distinctive"), "{}", run.err);
+        assert!(untouched(&listener));
+    }
+
     #[tokio::test]
     async fn spawned_config_is_accepted_on_either_side_of_the_command() {
         let db = TestDatabase::new();

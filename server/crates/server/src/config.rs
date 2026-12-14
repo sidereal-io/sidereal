@@ -137,7 +137,14 @@ pub fn load_database_config(path: &Path) -> Result<DatabaseConfig, Box<dyn std::
         &|name| std::env::var_os(name),
         &settings::read_reference,
     )?;
-    Ok(DatabaseConfig::from_settings(&database)?)
+    DatabaseConfig::from_settings(&database).map_err(|error| {
+        // The URL's own check names only database.url, so name the override
+        // that replaced the file's value, or the operator edits the file in vain.
+        match std::env::var_os("SIDEREAL_DATABASE_URL") {
+            Some(_) => format!("{error}; database.url comes from SIDEREAL_DATABASE_URL").into(),
+            None => error.into(),
+        }
+    })
 }
 
 /// What `sidereal-server`'s command line asks for.
