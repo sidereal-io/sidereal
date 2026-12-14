@@ -1,0 +1,166 @@
+<!-- Plain language: Help the next implementer find the approach, understand the choices and act on the plan. Explain necessary technical terms. Put each risk beside its mitigation and each open question beside the decision it affects. -->
+
+## Context
+
+Today every setting is read from the environment, one reader per setting, in `server/crates/server/src/config.rs`: `DatabaseConfig::from_env`, `web_root_from_env`, `storage_root_from_env`, `allowed_origins_from_env` and `trusted_proxies_from_env`. `main.rs` reads `PORT` itself. Each reader already has a pure partner that takes the raw value (`DatabaseConfig::parse`, `web_root`, `storage_root`, `allowed_origins`, `trusted_proxies`). Those partners hold the checks that stay: the URL and TLS rules, the folder checks, the origin and proxy item rules. Their error text names the old variable.
+
+`siderealctl` gets its database settings through a closure, `DatabaseConfig::from_env`, which `siderealctl::run` calls only after the command line is accepted. Its hand-written parser in `siderealctl/args.rs` knows one command and three flags.
+
+The integration tests in `server/crates/server/tests/` start the server and `siderealctl` binaries with `Command::env` and `env_remove`. The scripts (`scripts/dev.sh`, `e2e.sh`, `dev-proxy-check.sh`, `e2e-runner-check.sh`, `instance-verify.sh`, `external-db-verify.sh`, `compose-config-check.sh`) do the same with shell variables. The image sets `PORT` and `WEB_ROOT` in its `ENV`, and Compose sets `DATABASE_URL`, `STORAGE_ROOT` and passes the two proxy settings through.
+
+Constraints that shape the approach:
+
+- The change stays in the `server` crate. `core`, `plugin-abi` and the packs do not change, apart from error text in `core` that names an old variable.
+- An error must never show a setting's value. The database URL holds a password, and the proxy and origin lists may hold private addresses.
+- The brainstorm decided the file location and flag (D1, D11), a missing file stops start-up (D2), the reference syntax (D3), old names are ignored (D4), the key names (D5), environment overrides exist (D6), lists are arrays (D7), unknown keys stop start-up (D8), how Compose passes the password (D9) and how Compose mounts the file (D12).
+
+## Goals / Non-Goals
+
+**Goals:**
+
+- One loader turns the config file and the environment into one checked set of settings, before the server touches the database or a folder.
+- Every start-up error names the file, the key or the variable, and never a value.
+- The server, `siderealctl`, the tests and the scripts all reach settings the same way.
+
+**Non-Goals:**
+
+- New settings, layered or included files, reloading the file while the server runs.
+- A general configuration framework. The loader knows exactly eight keys.
+- Changing what any setting means or how its value is checked, apart from lists becoming arrays.
+
+## Test Seams
+
+- **Primary test seam:** a pure loader function in `config.rs`, `Settings::load(text, env, read_file)`. It takes the file's text, a lookup for environment variables and a reader for referenced files, and returns the checked settings or a `ConfigError`. Unit tests drive every rule here without a process: unknown keys, wrong types, references, escapes, overrides, precedence, and that no error text holds a value.
+- **Existing seams reused:** the integration tests that start the binaries (`tests/database.rs`, `storage.rs`, `access.rs`, `journey.rs`, `readiness/`, `siderealctl.rs`, `web_root.rs`) prove the flag, the default path, the missing-file error and that old variables are ignored. They move to one helper in `tests/common` that writes a `sidereal.toml` to a temporary folder and passes `--config`. `scripts/compose-config-check.sh` and `mise run instance-verify` prove the Compose wiring.
+
+## Scrutiny Tier & Blast Radius
+
+- **Tier:** high
+- **Blast radius:** how every process gets its settings: the `server` crate's start-up path and `siderealctl`, the image, every Compose file, `.env.example`, the dev and CI scripts, and the install guide. It moves secrets (the database password) and a trust setting (`http.trusted_proxies`) to a new source, and adds a second source, environment overrides. No database schema, API route, `plugin-abi` or pack changes.
+
+## Decisions
+
+### 1. Parse the file with the `toml` crate into `serde` structs that deny unknown fields
+
+Add `toml` and `serde` (with `derive`) to the `server` crate. A `RawFile` struct has three optional sections, `http`, `database` and `storage`, each a struct with `#[serde(deny_unknown_fields)]`, and the file struct denies unknown sections too. Every key is optional at this stage, so an override can supply a key the file leaves out.
+
+The raw string values are kept as written. References are resolved after overrides are applied (decision 4), then each value goes through the existing checks (decision 6).
+
+Alternatives: a hand-written TOML reader (more code to get wrong for no gain); `figment` or `config-rs`, which merge files and environment for us (they bring their own environment naming and precedence, and their error text quotes values).
+
+### 2. Never pass the `toml` crate's error text to the user
+
+The `toml` crate's parse error quotes the line it failed on, and that line may hold the database password. The loader maps every parse error to its own `ConfigError` text: the file path, the line and column, and the key when there is one. A type error (`port = "5000"`) becomes `sidereal.toml: http.port must be a whole number`. An unknown key becomes `sidereal.toml: unknown key http.trusted_proxy`.
+
+A unit test feeds a broken line that holds a distinctive secret and asserts that no `ConfigError` text holds it.
+
+### 3. Find the file at `/etc/sidereal/sidereal.toml` or `--config <path>`
+
+`sidereal-server` gains a small argument parser: `--config <path>` and `--help`. Anything else, or `--config` with no value, prints usage to stderr and exits with status 2, before any setting is read. `siderealctl` accepts `--config <path>` before or after its command, and lists it in its usage text. `siderealctl --help` still needs no file.
+
+A missing or unreadable file stops start-up with `config file not found: <path>` or `cannot read config file: <path>`, for the default path and a given path alike (D2). The preview worker does not change (D11).
+
+### 4. Environment overrides: `SIDEREAL_<SECTION>_<KEY>`, and the environment wins
+
+Each of the eight settings has exactly one override variable, the section and key in upper case:
+
+| Setting | Override variable |
+|---|---|
+| `http.port` | `SIDEREAL_HTTP_PORT` |
+| `http.web_root` | `SIDEREAL_HTTP_WEB_ROOT` |
+| `http.allowed_origins` | `SIDEREAL_HTTP_ALLOWED_ORIGINS` |
+| `http.trusted_proxies` | `SIDEREAL_HTTP_TRUSTED_PROXIES` |
+| `database.url` | `SIDEREAL_DATABASE_URL` |
+| `database.startup_timeout_seconds` | `SIDEREAL_DATABASE_STARTUP_TIMEOUT_SECONDS` |
+| `database.migration_timeout_seconds` | `SIDEREAL_DATABASE_MIGRATION_TIMEOUT_SECONDS` |
+| `storage.root` | `SIDEREAL_STORAGE_ROOT` |
+
+Rules:
+
+- **Precedence.** A set override variable replaces the file's value for that key, whatever the file holds, including a reference. The file's reference for that key is then not read, so a missing variable or file behind it does not stop start-up. This is how Backstage's `APP_CONFIG_*` behaves, and it lets a systemd unit or a test change one key without editing the file.
+- **Set means present.** A variable that is present but empty counts as set, and means the same as an empty value in the file.
+- **Values are literal.** An override's value is never searched for references. `SIDEREAL_DATABASE_URL='postgres://u:${X}@h/db'` means those exact characters.
+- **Lists.** An override for `http.allowed_origins` or `http.trusted_proxies` is a comma-separated list, spaces around items ignored, as today. An empty value is an empty list.
+- **Numbers.** An override for a number holds decimal digits only.
+- **Exact names only.** The server reads only these eight names. It ignores every other variable, including `SIDEREAL_HOST_*`, the old names (D4) and a misspelt override. Refusing unknown `SIDEREAL_*` names would stop servers whose shells still export host settings, which D4 rules out.
+- **Visible.** After loading, the server prints one line to stderr naming each override variable it used, such as `settings from the environment: SIDEREAL_DATABASE_URL`, and never their values. Nothing is printed when none was used. This keeps the file from silently disagreeing with the running server.
+- A missing file still stops start-up, even when overrides cover every key (D2).
+
+`siderealctl` reads the same overrides, because it must reach the same database as the server.
+
+Alternatives: the file wins over the environment (then an override cannot change a key the file sets, which defeats its purpose); Backstage's exact names, `APP_CONFIG_database_url` (not a name Sidereal uses anywhere, and lower case breaks shell conventions); overrides that accept TOML syntax for lists (harder to write in a unit file than a comma list, and no different for the other six keys).
+
+### 5. References: `${VAR}`, `${file:/path}` and `$${`
+
+The loader expands references in every string value in the file, array items included, after overrides are applied. Numbers are never expanded.
+
+- `${NAME}` is replaced by the environment variable `NAME`. `NAME` matches `[A-Za-z_][A-Za-z0-9_]*`. A variable that is not present stops start-up: `sidereal.toml: database.url references environment variable POSTGRES_PASSWORD, which is not set`. An empty variable gives an empty string.
+- `${file:/path}` is replaced by the contents of the file at `/path`, which must be absolute. One trailing line ending (`\n` or `\r\n`) is removed, because secret files usually end with one. A file that is missing, unreadable, not UTF-8, or larger than 64 KiB stops start-up, and the error names the key and the path.
+- `$${` writes a literal `${`. A `$` not followed by `{` is itself.
+- `${` with no closing `}`, an empty name, or a name with other characters stops start-up, naming the key.
+- A replacement is never expanded again, so a password that holds `${` is safe.
+
+The expanded value is held only in memory. It never appears in an error or a log line. The database URL's password must still be URL-safe, as `.env.example` already requires for `POSTGRES_PASSWORD`.
+
+Alternative considered and rejected by the user in the brainstorm: table form `{ file = "..." }`, which cannot put a password inside the URL.
+
+### 6. Keep the existing checks, fed from the loaded settings
+
+The pure checkers keep their logic and change their inputs and error text:
+
+- `DatabaseConfig::parse` takes the url and two `u64` timeouts. Errors name `database.url`, `database.startup_timeout_seconds` and `database.migration_timeout_seconds`. `DatabaseError` text in `core` that names `DATABASE_URL` names `database.url` instead.
+- `web_root` and `storage_root` take an optional path. An empty `http.web_root` means no web root, as an empty `WEB_ROOT` did. An empty `storage.root` is an error, as an empty `STORAGE_ROOT` was. Errors and the overlap message name `storage.root` and `http.web_root`.
+- `allowed_origins` and `trusted_proxies` take a list of strings. Spaces around each item are trimmed, as they are today, and each item is then checked by the existing `listed_origin` and `listed_proxy`. An empty item, such as `""`, is refused like any other malformed item. Errors name `http.allowed_origins` or `http.trusted_proxies` and never the item.
+- `http.port` is a whole number from 0 to 65535, default 5000. Port 0 lets the system pick a free port; the tests rely on this.
+- The access layer's 400 body becomes `{"error":"untrusted proxy: set http.trusted_proxies"}`.
+
+The `*_from_env` functions are removed. `main.rs` calls one `load_settings(args)` and passes its parts on, in the same order as today, so every check still runs before the database is touched.
+
+Defaults when a key is absent from both the file and the environment: `http.port` 5000; `http.web_root` none; both lists empty; both timeouts 30; `storage.root` none. `database.url` has no default. When it is missing, start-up stops with `missing database configuration: set database.url`.
+
+### 7. Compose: the example file is the image's default, and Compose always mounts Sam's copy
+
+- A new tracked `sidereal.example.toml` at the repo root sets `http.web_root = "/usr/share/sidereal/web"`, `database.url = "postgres://sidereal:${POSTGRES_PASSWORD}@db:5432/sidereal?sslmode=disable"` and `storage.root = "/var/lib/sidereal/storage"`, with commented examples of `trusted_proxies`, `allowed_origins` and a `${file:...}` reference.
+- `.dockerignore` lets `sidereal.example.toml` through. The `Dockerfile` copies it to `/etc/sidereal/sidereal.toml`, owned by root and readable by all, and drops `ENV PORT` and `ENV WEB_ROOT`. The `HEALTHCHECK` asks `http://localhost:5000/readyz`.
+- `.gitignore` ignores `sidereal.toml`.
+- `compose.app.yml` mounts `./sidereal.toml` read-only at `/etc/sidereal/sidereal.toml`, with `create_host_path: false`, and sets no setting in `environment`. It drops `STORAGE_ROOT`, `SIDEREAL_TRUSTED_PROXIES` and `SIDEREAL_ALLOWED_ORIGINS`.
+- `compose.yml` passes only `POSTGRES_PASSWORD` to the app, with the same `:?` guard the `db` service uses.
+- `compose.external-db.yml` passes nothing. Sam sets `database.url` in `sidereal.toml`. When Sam forgets, the server stops naming `POSTGRES_PASSWORD` and `database.url`.
+- The host settings are renamed: `SIDEREAL_HOST_PORT`, `SIDEREAL_HOST_BIND_ADDRESS`, `SIDEREAL_HOST_STORAGE_PATH`, `SIDEREAL_HOST_DATABASE_PATH`, `SIDEREAL_HOST_DATABASE_TLS_PATH`.
+- `.env.example` keeps `POSTGRES_PASSWORD`, the `COMPOSE_*` lines and the host settings. Its proxy and database URL lines move into `sidereal.example.toml`.
+
+The container keeps listening on 5000. The install guide says not to set `http.port` in a Compose install, and to change `SIDEREAL_HOST_PORT` instead.
+
+### 8. Scripts and tests write a config file and clear the override variables
+
+- A test helper in `server/crates/server/tests/common/mod.rs` writes a `sidereal.toml` from a list of key–value pairs into a temporary folder, and returns a `Command` with `--config` set and all eight override variables removed. Every test that starts a binary uses it.
+- `scripts/e2e.sh`, `dev-proxy-check.sh` and `e2e-runner-check.sh` write a `sidereal.toml` into their run folder and pass `--config`. They unset the eight override variables before starting the server, so a caller's exports never reach it.
+- `scripts/dev.sh server` writes `.workspace/dev/sidereal.toml` when it is missing, with `database.url` set to the fixture's runtime URL that `db-fixture.sh url` prints, and runs the server with `--config` on it. It prints the path, so a contributor can edit the file to use another database. It unsets the eight override variables. `mise run server` describes itself as running the server against that file.
+- `instance-verify.sh` and `external-db-verify.sh` copy `sidereal.example.toml` (or write an external one) into their work folder and use the new host setting names. Their `$STORAGE_ROOT` and `$WEB_ROOT` uses inside the container become the fixed paths.
+- `compose-config-check.sh` checks the mount, that `POSTGRES_PASSWORD` is the only app variable in bundled mode, that the app has none in external mode, and the renamed host settings.
+- `e2e-runner-check.sh` today proves which database the server used by reading `DATABASE_URL` from `/proc/<pid>/environ`. It reads the run folder's `sidereal.toml` instead.
+- The CI `e2e` job check looks for neither `DATABASE_URL` nor `SIDEREAL_DATABASE_URL` in the job's environment blocks or run commands.
+
+### 9. Record the configuration model in an ADR
+
+Settings in a TOML file, with references and environment overrides, is costly to reverse once a release ships: every install's file and unit would change. The ADR step records it.
+
+## Risks / Trade-offs
+
+- [The file is no longer the whole truth: an override variable silently beats the file] → The server prints the names of the override variables it used at start. The install guide lists the eight names and says the environment wins.
+- [A misspelt override, such as `SIDEREAL_HTTP_TRUSTED_PROXY`, is ignored without a word] → The start-up line shows which overrides were used, so a missing one is visible. Refusing unknown names was rejected because it would stop servers whose shells export host settings.
+- [Sam's copied `sidereal.toml` is not readable by the container's user 10001, for example after `chmod 600`] → The server's missing-or-unreadable error names the path. The install guide says to keep the file readable by user 10001, and to put secrets in `.env` or a referenced file instead of making the whole file private.
+- [A setting's value leaks through a parse error or a log line] → Decision 2 maps every error; unit tests assert that error text never holds a distinctive secret, for parse errors, type errors, bad references and bad list items.
+- [Sam sets `http.port` in a Compose install and the health check and port mapping break] → The example file leaves `http.port` out, and the install guide says to change `SIDEREAL_HOST_PORT` instead.
+- [Skipping the copy step makes `docker compose up` fail with a bind-mount error that does not mention Sidereal] → The install guide puts the copy step beside the `.env` step, and `docs/install.md` names the error message Compose prints.
+- [Contributors' shells and `.env` files hold old names] → The server ignores them (D4). `CONTRIBUTING.md` lists the renames once.
+
+## Migration & Rollback
+
+No database migration. Each contributor and test instance moves once:
+
+1. Copy `sidereal.example.toml` to `sidereal.toml` and move `SIDEREAL_TRUSTED_PROXIES`, `SIDEREAL_ALLOWED_ORIGINS` and an external `DATABASE_URL` from `.env` into it.
+2. Rename the host settings in `.env` to their `SIDEREAL_HOST_*` names.
+3. Rebuild the image and run `docker compose up -d`.
+
+Rollback is a revert of the pull request; the old `.env` names still work on the older image because this change adds no data.
