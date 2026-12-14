@@ -29,7 +29,7 @@ Sam configures a Sidereal instance through environment variables under mixed nam
 
 - `compose-instance`: the web root, port publishing, bind address, storage, database password and reverse-proxy requirements name the new settings, the default `sidereal.toml` and the `SIDEREAL_HOST_*` names. The migration-count scenario expects 6.
 - `instance-access`: the trusted-proxy, allowed-origin and `siderealctl` requirements name `http.trusted_proxies`, `http.allowed_origins` and `database.url`, including the 400 body that today names `SIDEREAL_TRUSTED_PROXIES`, and `siderealctl` takes `--config`.
-- `external-postgres`: external mode takes `database.url` from Sam's `sidereal.toml`, and the overrides require `SIDEREAL_HOST_STORAGE_PATH` and `SIDEREAL_HOST_DATABASE_TLS_PATH`.
+- `external-postgres`: external mode takes `database.url` from Sam's `sidereal.toml`, which references the password that `.env` keeps as `DATABASE_PASSWORD`, and the overrides require `SIDEREAL_HOST_STORAGE_PATH` and `SIDEREAL_HOST_DATABASE_TLS_PATH`.
 - `managed-storage`: the storage and overlap requirements name `storage.root` and `http.web_root`.
 - `postgres-foundation`: the server requires `database.url`, and the timeouts are `database.startup_timeout_seconds` and `database.migration_timeout_seconds`.
 - `dev-commands`: `mise run dev`, the URL tasks, `instance-verify` and `mise run e2e` start the server with a config file and ignore settings the caller has exported.

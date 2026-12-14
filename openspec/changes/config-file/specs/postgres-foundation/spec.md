@@ -40,17 +40,25 @@ When startup cannot open its database connection, the server SHALL report which 
 
 - **WHEN** Sam starts the server with `database.url` naming a loopback port where nothing listens
 - **THEN** the process exits unsuccessfully
-- **AND** its output starts with `database unreachable`
+- **AND** a line of its stderr starts with `database unreachable`
 
 #### Scenario: The host name does not resolve
 
 - **WHEN** Sam starts the server with a `database.url` host under the `.invalid` domain
-- **THEN** the process exits unsuccessfully and its output starts with `database unreachable`
+- **THEN** the process exits unsuccessfully and a line of its stderr starts with `database unreachable`
 
 #### Scenario: The host never answers
 
 - **WHEN** Sam starts the server against a listener that accepts TCP connections but never replies, with a 1-second startup deadline
-- **THEN** the process exits unsuccessfully within 1.25 seconds and its output starts with `database unreachable`
+- **THEN** the process exits unsuccessfully within 1.25 seconds and a line of its stderr starts with `database unreachable`
+
+#### Scenario: An override and an unreachable database
+
+- **GIVEN** `SIDEREAL_DATABASE_URL` set to a URL naming a loopback port where nothing listens, and a valid config file
+- **WHEN** Sam starts the server
+- **THEN** the process exits unsuccessfully
+- **AND** a line of its stderr names `SIDEREAL_DATABASE_URL` as an override, and a later line starts with `database unreachable`
+- **AND** stderr does not contain the URL
 
 ### Requirement: Certificate files are checked before connecting
 
@@ -62,4 +70,4 @@ When a named file is missing, cannot be read, is not a regular file, or is too l
 #### Scenario: The CA path cannot be read
 
 - **WHEN** Sam starts the server with `sslrootcert` naming a directory
-- **THEN** the process exits unsuccessfully and its output starts with `database TLS certificate file unreadable`
+- **THEN** the process exits unsuccessfully and a line of its stderr starts with `database TLS certificate file unreadable`

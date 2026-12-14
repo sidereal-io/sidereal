@@ -4,11 +4,7 @@
 
 ### Requirement: The development server runs from its own config file
 
-`mise run server`, and `sh scripts/dev.sh server` that it runs, SHALL start the server with `--config .workspace/dev/sidereal.toml`. When that config file is missing, the task SHALL first write it, with `database.url` set to the fixture's runtime URL that `sh server/scripts/db-fixture.sh url` prints. When the file exists, the task SHALL leave it unchanged, so a contributor can edit it to use another database. When the file's `database.url` differs from the fixture's runtime URL, for example after `SIDEREAL_DB_PORT` changed, the task SHALL print a note that says the file names another database and that deleting the file makes the task write a new one. The note SHALL NOT show either URL. The task SHALL print the file's path before it starts the server.
-
-`mise run dev` runs the web shell's dev server, which forwards API requests to `SIDEREAL_DEV_PROXY_TARGET`, or to `http://localhost:5000` when that is unset. `CONTRIBUTING.md` SHALL say that port 5000 is the default proxy target, and that a contributor who changes `http.port` in the file must set `SIDEREAL_DEV_PROXY_TARGET` to match.
-
-The task SHALL remove the eight override variables from the server's environment before it starts the server: `SIDEREAL_HTTP_PORT`, `SIDEREAL_HTTP_WEB_ROOT`, `SIDEREAL_HTTP_ALLOWED_ORIGINS`, `SIDEREAL_HTTP_TRUSTED_PROXIES`, `SIDEREAL_DATABASE_URL`, `SIDEREAL_DATABASE_STARTUP_TIMEOUT_SECONDS`, `SIDEREAL_DATABASE_MIGRATION_TIMEOUT_SECONDS` and `SIDEREAL_STORAGE_ROOT`. A setting the contributor's shell exports, under an old name or an override name, therefore never reaches the development server.
+`mise run server`, and `sh scripts/dev.sh server` that it runs, SHALL run the server with `--config .workspace/dev/sidereal.toml`, printing that path first. When the file is missing, the task SHALL first write it, with `database.url` set to the URL that `sh server/scripts/db-fixture.sh url` prints. When it exists, the task SHALL leave it unchanged. When its `database.url` differs from the fixture's, the task SHALL print a note, with neither URL, that deleting the file writes a new one.
 
 #### Scenario: A fresh checkout gets a config file
 
@@ -33,11 +29,19 @@ The task SHALL remove the eight override variables from the server's environment
 - **AND** the task's output says the file names another database and that deleting `.workspace/dev/sidereal.toml` writes a new one
 - **AND** the task's output holds neither the file's `database.url` nor the fixture's URL
 
+### Requirement: The contributor guide says how the dev proxy follows http.port
+
+`mise run dev` runs the web shell's dev server, which forwards API requests to `SIDEREAL_DEV_PROXY_TARGET`, or to `http://localhost:5000` when that is unset. `CONTRIBUTING.md` SHALL say that port 5000 is the default proxy target, and that a contributor who changes `http.port` in `.workspace/dev/sidereal.toml` must set `SIDEREAL_DEV_PROXY_TARGET` to match.
+
 #### Scenario: The contributor guide says how the proxy follows http.port
 
 - **WHEN** a reviewer reads the development section of `CONTRIBUTING.md`
 - **THEN** it says that port 5000 is the default proxy target of `mise run dev`
 - **AND** it says that a changed `http.port` in `.workspace/dev/sidereal.toml` needs `SIDEREAL_DEV_PROXY_TARGET` set to match, such as `http://localhost:5905`
+
+### Requirement: The development server ignores exported settings
+
+Before it starts the server, `mise run server` SHALL remove the eight override variables from the server's environment: `SIDEREAL_HTTP_PORT`, `SIDEREAL_HTTP_WEB_ROOT`, `SIDEREAL_HTTP_ALLOWED_ORIGINS`, `SIDEREAL_HTTP_TRUSTED_PROXIES`, `SIDEREAL_DATABASE_URL`, `SIDEREAL_DATABASE_STARTUP_TIMEOUT_SECONDS`, `SIDEREAL_DATABASE_MIGRATION_TIMEOUT_SECONDS` and `SIDEREAL_STORAGE_ROOT`. A setting the shell exports, under an old name or an override name, never reaches the development server.
 
 #### Scenario: Exported settings do not reach the development server
 
@@ -111,10 +115,7 @@ Compose resolves `./sidereal.toml` against the checkout, so `mise run instance-v
 
 ### Requirement: Root tasks report fixture connection settings
 
-`mise run db-url` SHALL report the runtime fixture connection URL for the selected worktree project and loopback port.
-`mise run db-test-url` SHALL report its separate test-role URL.
-Both tasks SHALL use only fixture credentials. They SHALL NOT read or print a production database URL, whether it is in `DATABASE_URL`, in `SIDEREAL_DATABASE_URL` or in a `sidereal.toml`.
-Operator guidance SHALL show exporting the test URL as `TEST_DATABASE_URL` before running the server tests. It SHALL say that `mise run server` puts the runtime URL in `.workspace/dev/sidereal.toml` itself.
+`mise run db-url` SHALL report the runtime fixture URL for the selected worktree project and loopback port, and `mise run db-test-url` its separate test-role URL. Both SHALL use only fixture credentials, and SHALL NOT read or print a production database URL from `DATABASE_URL`, `SIDEREAL_DATABASE_URL` or a `sidereal.toml`. The guidance SHALL show exporting the test URL as `TEST_DATABASE_URL` for the server tests, and say that `mise run server` writes the runtime URL into its own config file.
 
 #### Scenario: Fixture URLs match the selected port
 - **WHEN** a contributor selects a fixture port and runs `mise run db-url` and `mise run db-test-url`
@@ -184,15 +185,7 @@ Each development task SHALL run one shell command line, or one POSIX `sh` script
 
 ### Requirement: The end-to-end suite runs on its own throwaway stack
 
-`mise run e2e` SHALL run the browser tests against a stack it starts for that
-run only: a new database made through the fixture's test role, named with the
-prefix `sidereal_test_e2e_`, a new temporary storage folder, and its own server
-and web shell on ports other than 5000 and 5173. It SHALL NOT reuse a running
-server or web shell. It SHALL give its server its settings through a
-`sidereal.toml` that it writes in the run folder, passed with `--config`. It
-SHALL ignore an inherited `DATABASE_URL` and `STORAGE_ROOT`, and SHALL remove
-the eight override variables, such as `SIDEREAL_DATABASE_URL` and
-`SIDEREAL_STORAGE_ROOT`, from its server's environment.
+`mise run e2e` SHALL run the browser tests against a stack it starts for that run only: a new database made through the fixture's test role, named with the prefix `sidereal_test_e2e_`, a new temporary storage folder, and its own server and web shell on ports other than 5000 and 5173. It SHALL NOT reuse a running server or web shell. Its server SHALL take its settings from a `sidereal.toml` in the run folder, passed with `--config`, with the eight override variables removed from its environment.
 
 #### Scenario: A contributor's running stack is left alone
 

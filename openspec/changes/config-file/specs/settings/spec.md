@@ -85,30 +85,14 @@ The config file's path SHALL name a regular file once symbolic links are followe
 
 ### Requirement: The config file has three sections and eight settings
 
-The config file SHALL hold at most the sections `http`, `database` and `storage`, and at most these settings, with these types and defaults:
+The config file SHALL hold at most the sections `http`, `database` and `storage`, and at most these settings:
 
-| Setting | Type | When absent |
-|---|---|---|
-| `http.port` | whole number from 0 to 65535 | 5000 |
-| `http.web_root` | string, a folder path | no web shell files are served |
-| `http.allowed_origins` | array of strings | no extra origins |
-| `http.trusted_proxies` | array of strings | no trusted proxies |
-| `database.url` | string | start-up stops |
-| `database.startup_timeout_seconds` | whole number of at least 1 | 30 |
-| `database.migration_timeout_seconds` | whole number of at least 1 | 30 |
-| `storage.root` | string, an absolute folder path | the server runs without managed storage |
+- `http.port`: a whole number from 0 to 65535;
+- `http.web_root`, `database.url` and `storage.root`: strings, with `storage.root` an absolute folder path;
+- `http.allowed_origins` and `http.trusted_proxies`: arrays of strings;
+- `database.startup_timeout_seconds` and `database.migration_timeout_seconds`: whole numbers of at least 1.
 
-`http.port = 0` SHALL make the server listen on a free port that the system picks. Each setting's value SHALL then be checked as the capability that uses it says.
-
-#### Scenario: A file with only database.url
-- **GIVEN** a config file that holds only `[database]` with `url` set to a reachable test database
-- **WHEN** a tester starts the server with it
-- **THEN** the server listens on port 5000, serves no web shell files, trusts no proxy, and runs without managed storage
-
-#### Scenario: database.url is missing
-- **GIVEN** a config file that holds `[http]` with `port = 0` and no `[database]` section, and no `SIDEREAL_DATABASE_URL` in the environment
-- **WHEN** a tester starts the server with it
-- **THEN** it exits with a non-zero status before touching the database, and stderr names `database.url`
+Each capability checks the values it uses.
 
 #### Scenario: Lists are TOML arrays
 - **GIVEN** a config file whose `[http]` section holds `trusted_proxies = ["172.18.0.1", "10.0.0.0/8"]`
@@ -119,6 +103,20 @@ The config file SHALL hold at most the sections `http`, `database` and `storage`
 - **GIVEN** a config file whose `[http]` section holds `trusted_proxies = "172.18.0.1"`
 - **WHEN** a tester starts the server with it
 - **THEN** it exits with a non-zero status, and stderr names `http.trusted_proxies`
+
+### Requirement: A setting that nothing sets takes its default
+
+When neither the config file nor its override variable sets a setting, the server SHALL use its default: `http.port` 5000; no `http.web_root`, so no web shell files are served; empty `http.allowed_origins` and `http.trusted_proxies`; 30 for each database timeout; and no `storage.root`, so the server runs without managed storage. `database.url` has no default: start-up stops. `http.port = 0` SHALL make the server listen on a free port that the system picks.
+
+#### Scenario: A file with only database.url
+- **GIVEN** a config file that holds only `[database]` with `url` set to a reachable test database
+- **WHEN** a tester starts the server with it
+- **THEN** the server listens on port 5000, serves no web shell files, trusts no proxy, and runs without managed storage
+
+#### Scenario: database.url is missing
+- **GIVEN** a config file that holds `[http]` with `port = 0` and no `[database]` section, and no `SIDEREAL_DATABASE_URL` in the environment
+- **WHEN** a tester starts the server with it
+- **THEN** it exits with a non-zero status before touching the database, and stderr names `database.url`
 
 ### Requirement: An unknown section or key stops start-up
 
@@ -259,7 +257,7 @@ The path in a `${file:<path>}` reference SHALL name a regular file once symbolic
 
 ### Requirement: An environment variable can override any setting
 
-Each setting SHALL have one override variable, named `SIDEREAL_` followed by the section and the key in upper case: `SIDEREAL_HTTP_PORT`, `SIDEREAL_HTTP_WEB_ROOT`, `SIDEREAL_HTTP_ALLOWED_ORIGINS`, `SIDEREAL_HTTP_TRUSTED_PROXIES`, `SIDEREAL_DATABASE_URL`, `SIDEREAL_DATABASE_STARTUP_TIMEOUT_SECONDS`, `SIDEREAL_DATABASE_MIGRATION_TIMEOUT_SECONDS` and `SIDEREAL_STORAGE_ROOT`. When an override variable is present, even when empty, its value SHALL replace the config file's value for that setting, and any reference in the file's value for that setting SHALL NOT be read. An override's value SHALL be used as written, with no reference expanded. An override for `http.allowed_origins` or `http.trusted_proxies` SHALL be a comma-separated list, with spaces around each item ignored and an empty value meaning an empty list. An override for a number SHALL hold decimal digits only. An invalid override SHALL stop start-up with an error that names the variable and SHALL NOT show its value. `siderealctl` SHALL apply the same overrides.
+Each setting SHALL have one override variable: `SIDEREAL_HTTP_PORT`, `SIDEREAL_HTTP_WEB_ROOT`, `SIDEREAL_HTTP_ALLOWED_ORIGINS`, `SIDEREAL_HTTP_TRUSTED_PROXIES`, `SIDEREAL_DATABASE_URL`, `SIDEREAL_DATABASE_STARTUP_TIMEOUT_SECONDS`, `SIDEREAL_DATABASE_MIGRATION_TIMEOUT_SECONDS` and `SIDEREAL_STORAGE_ROOT`. When one is present, even empty, its value SHALL replace the file's value for that setting, and the file's reference for it SHALL NOT be read. `siderealctl` SHALL apply the same overrides.
 
 #### Scenario: The environment wins over the file
 - **GIVEN** a config file with `port = 5001` in `[http]`, and `SIDEREAL_HTTP_PORT=5002` in the environment
@@ -275,6 +273,10 @@ Each setting SHALL have one override variable, named `SIDEREAL_` followed by the
 - **GIVEN** a config file with `url = "${file:/run/secrets/absent}"` in `[database]`, and `SIDEREAL_DATABASE_URL` set to a reachable test database
 - **WHEN** a tester starts the server with it
 - **THEN** the server becomes ready, and stderr does not name `/run/secrets/absent`
+
+### Requirement: An override value is literal and checked
+
+An override's value SHALL be used as written, with no reference expanded. An override for `http.allowed_origins` or `http.trusted_proxies` SHALL be a comma-separated list, with spaces around each item ignored and an empty value meaning an empty list. An override for a number SHALL hold decimal digits only. An invalid override SHALL stop start-up with an error that names the variable and not its value.
 
 #### Scenario: An override list
 - **GIVEN** `SIDEREAL_HTTP_TRUSTED_PROXIES=172.18.0.1, 10.0.0.0/8` in the environment
@@ -302,7 +304,7 @@ After loading its settings, the server SHALL print one line to stderr that names
 
 ### Requirement: The server ignores the environment names it used to read
 
-The server and `siderealctl` SHALL NOT read `DATABASE_URL`, `DATABASE_STARTUP_TIMEOUT_SECONDS`, `DATABASE_MIGRATION_TIMEOUT_SECONDS`, `WEB_ROOT`, `STORAGE_ROOT`, `PORT`, `SIDEREAL_TRUSTED_PROXIES` or `SIDEREAL_ALLOWED_ORIGINS`, except where the config file references one by name. They SHALL take no setting from any environment variable other than the eight override variables and the variables the config file references. The names the requirement "Names owned by other software keep their meaning" lists keep their own meaning.
+The server and `siderealctl` SHALL take no setting from any environment variable other than the eight override variables and the variables the config file references. In particular they SHALL NOT read `DATABASE_URL`, `DATABASE_STARTUP_TIMEOUT_SECONDS`, `DATABASE_MIGRATION_TIMEOUT_SECONDS`, `WEB_ROOT`, `STORAGE_ROOT`, `PORT`, `SIDEREAL_TRUSTED_PROXIES` or `SIDEREAL_ALLOWED_ORIGINS`, unless the file references one. Names that other software owns keep their meaning.
 
 #### Scenario: A stale DATABASE_URL is ignored
 - **GIVEN** a config file whose `database.url` names reachable database A, and `DATABASE_URL` in the environment naming database B
@@ -339,7 +341,7 @@ The Compose files SHALL read the host settings `SIDEREAL_HOST_PORT`, `SIDEREAL_H
 
 ### Requirement: The settings are documented in one place
 
-`docs/install.md` SHALL list every setting with its section, key, type, default and override variable. It SHALL explain the reference syntax with an example of `${VAR}` and of `${file:/path}`, and say that an override variable wins over the config file. `sidereal.example.toml` SHALL name every setting, with the optional ones commented out.
+`docs/install.md` SHALL list every setting with its section, key, type, default and override variable, give an example of `${VAR}` and of `${file:/path}`, and say that an override variable wins over the config file. `sidereal.example.toml` SHALL name every setting: it SHALL set `http.web_root`, `storage.root` and `database.url`, and show the other five in comments.
 
 #### Scenario: Each setting is documented
 - **WHEN** a reviewer searches `docs/install.md` for each of the eight settings and each of the eight override variables
@@ -348,6 +350,7 @@ The Compose files SHALL read the host settings `SIDEREAL_HOST_PORT`, `SIDEREAL_H
 #### Scenario: The example file names every setting
 - **WHEN** a reviewer searches `sidereal.example.toml` for `port`, `web_root`, `allowed_origins`, `trusted_proxies`, `url`, `startup_timeout_seconds`, `migration_timeout_seconds` and `root`
 - **THEN** every one is found, as a setting or a commented-out example
+- **AND** `web_root`, `root` and `url` are set, and the other five appear only in comments
 
 ### Requirement: The contributor guide says how to move an instance to the config file
 

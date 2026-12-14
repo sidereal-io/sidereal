@@ -1,5 +1,24 @@
 <!-- Plain language: Name the actor, condition and observable result. Explain necessary domain terms using the agreed glossary. Keep requirement and scenario headings and WHEN/THEN syntax exactly as required. -->
 
+## ADDED Requirements
+
+### Requirement: The recovery command checks the whole file but only the database values
+
+`siderealctl` SHALL stop with the server's errors for a missing or unreadable config file, invalid TOML, an unknown section or key, and a wrong type. It SHALL expand references and check values only for the `database` settings, so a broken `storage.root`, `http.web_root` or `http.trusted_proxies` value, or an unreadable reference in one of them, SHALL NOT stop it.
+
+#### Scenario: Missing config file
+- **WHEN** a script runs `siderealctl --config /nonexistent/sidereal.toml reset-admin-password --password-stdin`, and no file exists at that path
+- **THEN** the exit status is non-zero, stderr names `/nonexistent/sidereal.toml`, and the command touches no database
+
+#### Scenario: Unknown key in the config file
+- **WHEN** a script runs the command with a config file whose `[database]` section holds a key `uri`
+- **THEN** the exit status is non-zero, stderr names `database.uri` and does not contain the key's value, and the command touches no database
+
+#### Scenario: A broken storage setting does not block a password reset
+- **GIVEN** a config file whose `database.url` names a claimed Sidereal database, and whose `[storage]` section holds `root = "${file:/run/secrets/absent}"`
+- **WHEN** a script runs `siderealctl --config <that file> reset-admin-password --password-stdin` with a valid password on stdin
+- **THEN** the exit status is 0, and stderr does not name `/run/secrets/absent`
+
 ## MODIFIED Requirements
 
 ### Requirement: The session cookie is scoped to the browser
@@ -56,7 +75,7 @@ An item in `http.allowed_origins` with a path, a trailing slash, a wildcard, ano
 
 ### Requirement: The recovery command uses the server's database settings and never changes the schema
 
-The command SHALL read `database.url`, `database.startup_timeout_seconds`, `database.migration_timeout_seconds` and the TLS settings from the same config file as the server: `/etc/sidereal/sidereal.toml`, or the file that `--config <path>` names. It SHALL apply the same environment overrides as the server. It SHALL stop with the same errors as the server for a missing or unreadable config file, invalid TOML, an unknown section or key, and a wrong type. It SHALL expand references and check values only for the `database` settings, so a broken `storage.root`, `http.web_root` or `http.trusted_proxies` value, or a reference in one of them that cannot be read, SHALL NOT stop it. It SHALL check that the database holds the current Sidereal schema before it reads the `users` table. It SHALL apply no migration and create no table. When the database is empty or behind, the command SHALL print one line on stderr that names the cause and says to start the server first, and exit 1.
+The command SHALL read the database settings, TLS settings included, from the same config file and overrides as the server: `/etc/sidereal/sidereal.toml`, or the file that `--config <path>` names. It SHALL check that the database holds the current Sidereal schema before it reads the `users` table, and SHALL apply no migration and create no table. When the database is empty or behind, it SHALL print one line on stderr that names the cause and says to start the server first, and exit 1.
 
 #### Scenario: An empty database
 - **WHEN** `database.url` names an empty database that no server has started against, and a script runs the command with valid credentials
@@ -65,19 +84,6 @@ The command SHALL read `database.url`, `database.startup_timeout_seconds`, `data
 #### Scenario: Missing configuration
 - **WHEN** a script runs the command with a config file that has no `database.url`
 - **THEN** the exit status is 1, stderr starts with `missing database configuration` and names `database.url`
-
-#### Scenario: Missing config file
-- **WHEN** a script runs `siderealctl --config /nonexistent/sidereal.toml reset-admin-password --password-stdin`, and no file exists at that path
-- **THEN** the exit status is non-zero, stderr names `/nonexistent/sidereal.toml`, and the command touches no database
-
-#### Scenario: Unknown key in the config file
-- **WHEN** a script runs the command with a config file whose `[database]` section holds a key `uri`
-- **THEN** the exit status is non-zero, stderr names `database.uri` and does not contain the key's value, and the command touches no database
-
-#### Scenario: A broken storage setting does not block a password reset
-- **GIVEN** a config file whose `database.url` names a claimed Sidereal database, and whose `[storage]` section holds `root = "${file:/run/secrets/absent}"`
-- **WHEN** a script runs `siderealctl --config <that file> reset-admin-password --password-stdin` with a valid password on stdin
-- **THEN** the exit status is 0, and stderr does not name `/run/secrets/absent`
 
 ### Requirement: The recovery command reports other database faults as the server does
 
@@ -109,7 +115,7 @@ For any database fault other than an empty or behind database, such as a databas
 
 ### Requirement: Trusted proxies come from the config file
 
-`http.trusted_proxies` is optional. When present, it SHALL be an array of IPv4 or IPv6 addresses and CIDR ranges in the config file, such as `trusted_proxies = ["127.0.0.1", "172.16.0.0/12", "::1", "fd00::/8"]`. When neither the config file nor its override variable `SIDEREAL_HTTP_TRUSTED_PROXIES` sets it, or the array is empty, no peer SHALL be a trusted proxy. A peer is a trusted proxy when its TCP address equals a listed address or lies in a listed range. An item that is not an address or a CIDR range SHALL stop the server at start, before it touches the database. The message SHALL name `http.trusted_proxies` and not the item's value.
+`http.trusted_proxies` is optional. When set, it SHALL be an array of IPv4 or IPv6 addresses and CIDR ranges, such as `["127.0.0.1", "fd00::/8"]`. When neither the file nor `SIDEREAL_HTTP_TRUSTED_PROXIES` sets it, or it is empty, no peer SHALL be a trusted proxy. A peer is trusted when its TCP address equals a listed address or lies in a listed range. Any other item SHALL stop the server before it touches the database, with a message that names `http.trusted_proxies` and not the item.
 
 #### Scenario: Unset
 - **WHEN** the server starts with no `trusted_proxies` key in `[http]`

@@ -4,11 +4,7 @@
 
 ### Requirement: The repo tracks an example config file and ignores Sam's copy
 
-The repo root SHALL hold `sidereal.example.toml`, an example config file that a bundled install can use with no edits.
-It SHALL set `http.web_root` to `/usr/share/sidereal/web`, `storage.root` to `/var/lib/sidereal/storage`, and `database.url` to `postgres://sidereal:${POSTGRES_PASSWORD}@db:5432/sidereal?sslmode=disable`, where `${POSTGRES_PASSWORD}` is a reference to the environment variable `POSTGRES_PASSWORD`.
-It SHALL NOT set `http.port`.
-It SHALL show `http.trusted_proxies` and `http.allowed_origins` as commented-out TOML arrays, and SHALL show a commented-out `${file:/path}` reference.
-Git SHALL track `sidereal.example.toml` and SHALL ignore `sidereal.toml`.
+The repo root SHALL hold `sidereal.example.toml`, which a bundled install can use with no edits. It SHALL set `http.web_root` to `/usr/share/sidereal/web`, `storage.root` to `/var/lib/sidereal/storage`, and `database.url` to `postgres://sidereal:${POSTGRES_PASSWORD}@db:5432/sidereal?sslmode=disable`. It SHALL not set `http.port`, and SHALL show the access lists and a `${file:/path}` reference only in comments. Git SHALL track it and ignore `sidereal.toml`.
 
 #### Scenario: Git ignores Sam's config file
 
@@ -86,10 +82,7 @@ When `./sidereal.toml` is missing, `docker compose up` SHALL fail before the app
 
 ### Requirement: Compose passes only the database password to the app
 
-No setting's value SHALL reach the app container through its environment. Sam sets every setting in `sidereal.toml`.
-In bundled mode, the only variable Compose SHALL set in the `app` service's `environment` is `POSTGRES_PASSWORD`, which the example config file references inside `database.url`.
-In external mode, Compose SHALL set no variable in the `app` service's `environment`.
-Variables in `.env` or the shell other than `POSTGRES_PASSWORD` SHALL NOT reach the app container, whatever their names.
+No setting's value SHALL reach the app container through its environment. The only variable Compose SHALL set in the `app` service's `environment` is the mode's password variable: `POSTGRES_PASSWORD` in bundled mode, and `DATABASE_PASSWORD`, empty when unset, in external mode. `sidereal.toml` references it inside `database.url`, so the password stays in the private `.env`. No other variable in `.env` or the shell SHALL reach the app container.
 
 #### Scenario: Bundled mode passes one variable
 
@@ -97,10 +90,17 @@ Variables in `.env` or the shell other than `POSTGRES_PASSWORD` SHALL NOT reach 
 - **WHEN** a tester runs `docker compose config --format json` and reads the keys of `.services.app.environment`
 - **THEN** the keys are exactly `["POSTGRES_PASSWORD"]`
 
-#### Scenario: External mode passes no variable
+#### Scenario: External mode passes one variable
 
+- **GIVEN** a `.env` file that sets `DATABASE_PASSWORD` to a distinctive hex string
+- **WHEN** a tester resolves `compose.external-db.yml` with `docker compose config --format json` and reads the keys of `.services.app.environment`
+- **THEN** the keys are exactly `["DATABASE_PASSWORD"]`
+
+#### Scenario: External mode resolves without a password
+
+- **GIVEN** no `DATABASE_PASSWORD` in the environment or `.env`
 - **WHEN** a tester resolves `compose.external-db.yml` with `docker compose config --format json`
-- **THEN** `.services.app.environment` is absent or empty
+- **THEN** the command exits successfully, and `.services.app.environment.DATABASE_PASSWORD` is an empty string
 
 #### Scenario: Exported settings do not reach the app
 
@@ -131,7 +131,7 @@ The installation guide `docs/install.md` SHALL cover these points:
 The installation guide `docs/install.md` SHALL cover these points:
 
 - that a Compose install does not set `http.port`, and that Sam changes `SIDEREAL_HOST_PORT` in `.env` to use another host port;
-- that `sidereal.toml` must stay readable by the container's user 10001, and that a secret belongs in `.env` or a referenced file rather than making the whole config file private.
+- that `sidereal.toml` must stay readable by the container's user 10001 and so holds no secret: each mode's password stays in `.env`, and `database.url` references it.
 
 #### Scenario: The guide warns against setting the port
 
@@ -143,6 +143,7 @@ The installation guide `docs/install.md` SHALL cover these points:
 
 - **WHEN** a reviewer reads `docs/install.md`
 - **THEN** it says `sidereal.toml` must stay readable by user `10001`
+- **AND** its external-database section keeps the password in `.env` as `DATABASE_PASSWORD` and shows `${DATABASE_PASSWORD}` inside `database.url`
 
 ## MODIFIED Requirements
 
@@ -181,10 +182,7 @@ Storage initialization SHALL run during app startup without a separate command.
 
 ### Requirement: The example settings file lists every setting
 
-The repo SHALL hold `.env.example`, which lists `POSTGRES_PASSWORD`, the `COMPOSE_*` names Sam may set and every host setting, identifies which mode needs each, and leaves `POSTGRES_PASSWORD` empty.
-The host settings are `SIDEREAL_HOST_PORT`, `SIDEREAL_HOST_BIND_ADDRESS`, `SIDEREAL_HOST_STORAGE_PATH`, `SIDEREAL_HOST_DATABASE_PATH` and `SIDEREAL_HOST_DATABASE_TLS_PATH`.
-`.env.example` SHALL NOT assign a setting of the config file, and SHALL NOT assign a host setting under its old name.
-Git SHALL ignore `.env`.
+The repo SHALL hold `.env.example`. It SHALL list `POSTGRES_PASSWORD` and `DATABASE_PASSWORD`, both empty, the `COMPOSE_*` names Sam may set, and the host settings `SIDEREAL_HOST_PORT`, `SIDEREAL_HOST_BIND_ADDRESS`, `SIDEREAL_HOST_STORAGE_PATH`, `SIDEREAL_HOST_DATABASE_PATH` and `SIDEREAL_HOST_DATABASE_TLS_PATH`, saying which mode needs each. It SHALL NOT assign a config file setting or a host setting's old name. Git SHALL ignore `.env`.
 
 #### Scenario: Git ignores the settings file
 
@@ -466,8 +464,9 @@ After an edit to `sidereal.toml`, which Compose does not treat as a change, the 
 
 #### Scenario: A removed trusted proxy stops being trusted
 
-- **GIVEN** a running Compose instance whose `sidereal.toml` lists `127.0.0.1` in `http.trusted_proxies`
-- **WHEN** a tester removes that item from `sidereal.toml`, runs `docker compose up -d --force-recreate --wait app`, and sends `GET /healthz` from inside the app container with `X-Forwarded-For: 203.0.113.9`
+- **GIVEN** a running Compose instance whose `sidereal.toml` sets `trusted_proxies = ["127.0.0.1"]` under `[http]`
+- **AND** `GET http://127.0.0.1:5000/healthz` from inside the app container with `X-Forwarded-For: 203.0.113.9` answers 200
+- **WHEN** a tester removes that item from `sidereal.toml`, runs `docker compose up -d --force-recreate --wait app`, and sends the same request again
 - **THEN** the status is 400
 
 ### Requirement: The web shell answers an asset page address with index.html
@@ -525,8 +524,7 @@ dropped, as the file service does, SHALL answer 404. Every other file in the
 
 ### Requirement: The recovery command runs inside the app container
 
-`siderealctl` SHALL be on the `PATH` of the app user, so `docker compose exec app siderealctl reset-admin-password` runs it with the same database settings as the server.
-When the app container cannot start, `docker compose run --rm --no-deps app siderealctl reset-admin-password` SHALL run it in a one-off app container with the same mounts, environment and network. `docs/install.md` SHALL give this command for that case.
+`siderealctl` SHALL be on the app user's `PATH`, so `docker compose exec app siderealctl reset-admin-password` works. When the app container cannot start, `docker compose run --rm --no-deps app siderealctl reset-admin-password` SHALL run it in a one-off app container with the same mounts, environment and network. `docs/install.md` SHALL give that command, which asks for the password without showing it, and SHALL show `--password-stdin` only with `-T` and piped input.
 
 #### Scenario: The recovery command is in the image
 
@@ -545,12 +543,13 @@ When the app container cannot start, `docker compose run --rm --no-deps app side
 
 - **WHEN** a reviewer reads the recovery section of `docs/install.md`
 - **THEN** it gives `docker compose run --rm --no-deps app siderealctl reset-admin-password` for when the app container cannot start
+- **AND** every command in it that holds `--password-stdin` also holds `-T` and reads the password from a pipe
 
 ## REMOVED Requirements
 
 ### Requirement: Compose passes the access settings to the app
 
-**Reason**: The server no longer reads `SIDEREAL_TRUSTED_PROXIES` or `SIDEREAL_ALLOWED_ORIGINS`. Sam sets `http.trusted_proxies` and `http.allowed_origins` in `sidereal.toml`, and Compose passes no setting's value through the app's environment. The added requirement "Compose passes only the database password to the app" states what Compose passes now.
+**Reason**: The server no longer reads `SIDEREAL_TRUSTED_PROXIES` or `SIDEREAL_ALLOWED_ORIGINS`. Sam sets `http.trusted_proxies` and `http.allowed_origins` in `sidereal.toml`, and Compose passes no setting's value through the app's environment. The added requirement "Compose passes only the database password to the app" states what Compose passes now: one password variable per mode.
 
 **Migration**: Move each value from `.env` into `sidereal.toml` as a TOML array, for example `SIDEREAL_TRUSTED_PROXIES=172.18.0.1` becomes `trusted_proxies = ["172.18.0.1"]` under `[http]`, then delete the old line from `.env`.
 
