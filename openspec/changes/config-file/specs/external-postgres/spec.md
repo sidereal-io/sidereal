@@ -39,6 +39,17 @@ No error or log line SHALL show the URL or its password.
 - **THEN** the `app` container exits with a non-zero status
 - **AND** the output of `docker compose logs app` contains neither the password nor `postgres://`
 
+### Requirement: The external recipe mounts its own config file
+
+Compose resolves `./sidereal.toml` against the checkout, so `mise run external-db-verify` SHALL mount its own `sidereal.toml` at `/etc/sidereal/sidereal.toml` through an override file in its scratch path. Before it starts the app, it SHALL exit with a non-zero status unless the resolved mount at that target has its own file as its source.
+
+#### Scenario: The recipe mounts its own config file
+
+- **GIVEN** a `sidereal.toml` at the repo root that names another database
+- **WHEN** the external verification recipe runs
+- **THEN** before the app starts, the recipe confirms that the `app` volume whose target is `/etc/sidereal/sidereal.toml` has the recipe's own `sidereal.toml` as its source
+- **AND** `docker inspect` of the verification `app` container shows that mount source
+
 ## MODIFIED Requirements
 
 ### Requirement: External mode starts only the app

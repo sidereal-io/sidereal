@@ -44,7 +44,7 @@ Constraints that shape the approach:
 
 Add `toml` and `serde` (with `derive`) to the `server` crate. A `RawFile` struct has three optional sections, `http`, `database` and `storage`, each a struct with `#[serde(deny_unknown_fields)]`, and the file struct denies unknown sections too. Every key is optional at this stage, so an override can supply a key the file leaves out.
 
-The raw string values are kept as written. References are resolved after overrides are applied (decision 4), then each value goes through the existing checks (decision 6).
+The raw string values are kept as written. Parsing the file comes first, so a wrong type in the file (`port = "5000"`) stops start-up even when an override sets that key. References are resolved after overrides are applied (decision 4), then each value goes through the existing checks (decision 6).
 
 Alternatives: a hand-written TOML reader (more code to get wrong for no gain); `figment` or `config-rs`, which merge files and environment for us (they bring their own environment naming and precedence, and their error text quotes values).
 
@@ -86,7 +86,7 @@ Rules:
 - **Visible.** After loading, the server prints one line to stderr naming each override variable it used, such as `settings from the environment: SIDEREAL_DATABASE_URL`, and never their values. Nothing is printed when none was used. This keeps the file from silently disagreeing with the running server.
 - A missing file still stops start-up, even when overrides cover every key (D2).
 
-`siderealctl` reads the same overrides, because it must reach the same database as the server.
+`siderealctl` reads the same overrides, because it must reach the same database as the server. It runs the same parse step as the server, so invalid TOML, an unknown section or key and a wrong type stop it with the same errors. It then expands references and runs value checks only for the three `database` settings. A broken `storage.root`, `http.web_root` or proxy list, or an unreadable reference in one of them, therefore cannot block an admin password reset. The loader exposes this as a second entry point, `Settings::load_database(text, env, read_file)`, that shares the parse and override steps.
 
 Alternatives: the file wins over the environment (then an override cannot change a key the file sets, which defeats its purpose); Backstage's exact names, `APP_CONFIG_database_url` (not a name Sidereal uses anywhere, and lower case breaks shell conventions); overrides that accept TOML syntax for lists (harder to write in a unit file than a comma list, and no different for the other six keys).
 
@@ -95,7 +95,7 @@ Alternatives: the file wins over the environment (then an override cannot change
 The loader expands references in every string value in the file, array items included, after overrides are applied. Numbers are never expanded.
 
 - `${NAME}` is replaced by the environment variable `NAME`. `NAME` matches `[A-Za-z_][A-Za-z0-9_]*`. A variable that is not present stops start-up: `sidereal.toml: database.url references environment variable POSTGRES_PASSWORD, which is not set`. An empty variable gives an empty string.
-- `${file:/path}` is replaced by the contents of the file at `/path`, which must be absolute. One trailing line ending (`\n` or `\r\n`) is removed, because secret files usually end with one. A file that is missing, unreadable, not UTF-8, or larger than 64 KiB stops start-up, and the error names the key and the path.
+- `${file:/path}` is replaced by the contents of the file at `/path`, which must be absolute. The loader opens the path, checks with `metadata` on the open handle that it is a regular file (symbolic links followed), and reads at most 64 KiB plus one byte through `Read::take`. A folder, a named pipe or a device is refused before any read, so a pipe with no writer cannot hold up start-up, and a larger file is refused once the extra byte arrives. The existing certificate reader in `config.rs` already checks for a regular file the same way. One trailing line ending (`\n` or `\r\n`) is removed, because secret files usually end with one. A path that is missing, unreadable, not a regular file, not UTF-8, or larger than 64 KiB stops start-up, and the error names the key and the path. On Linux, opening a named pipe for reading blocks until a writer appears, so the loader opens with `O_NONBLOCK` (`OpenOptionsExt::custom_flags`) and checks the type before reading.
 - `$${` writes a literal `${`. A `$` not followed by `{` is itself.
 - `${` with no closing `}`, an empty name, or a name with other characters stops start-up, naming the key.
 - A replacement is never expanded again, so a password that holds `${` is safe.
@@ -113,6 +113,7 @@ The pure checkers keep their logic and change their inputs and error text:
 - `allowed_origins` and `trusted_proxies` take a list of strings. Spaces around each item are trimmed, as they are today, and each item is then checked by the existing `listed_origin` and `listed_proxy`. An empty item, such as `""`, is refused like any other malformed item. Errors name `http.allowed_origins` or `http.trusted_proxies` and never the item.
 - `http.port` is a whole number from 0 to 65535, default 5000. Port 0 lets the system pick a free port; the tests rely on this.
 - The access layer's 400 body becomes `{"error":"untrusted proxy: set http.trusted_proxies"}`.
+- When `http.web_root` is set, start-up resolves the config file's path with symbolic links followed and refuses to start when it lies inside the resolved web root, naming the config file's path and `http.web_root`. This sits beside the existing storage overlap check and uses the same resolved web root. Without it, a config file that holds a literal password and sits in the web root could be fetched through the static fallback. The server cannot know which referenced files hold secrets, so the install guide warns against keeping those in the web root.
 
 The `*_from_env` functions are removed. `main.rs` calls one `load_settings(args)` and passes its parts on, in the same order as today, so every check still runs before the database is touched.
 
@@ -131,14 +132,17 @@ Defaults when a key is absent from both the file and the environment: `http.port
 
 The container keeps listening on 5000. The install guide says not to set `http.port` in a Compose install, and to change `SIDEREAL_HOST_PORT` instead.
 
+The server reads `sidereal.toml` once, when it starts. Compose recreates a container only when its configuration changes, and editing a mounted file does not change it, so `docker compose up -d --wait` would leave the old settings running: a proxy Sam removed from `http.trusted_proxies` would stay trusted. The install guide therefore gives `docker compose up -d --force-recreate --wait app` as the restart after every edit to `sidereal.toml`, and keeps `docker compose up -d --wait` for edits to `.env`.
+
 ### 8. Scripts and tests write a config file and clear the override variables
 
 - A test helper in `server/crates/server/tests/common/mod.rs` writes a `sidereal.toml` from a list of key–value pairs into a temporary folder, and returns a `Command` with `--config` set and all eight override variables removed. Every test that starts a binary uses it.
 - `scripts/e2e.sh`, `dev-proxy-check.sh` and `e2e-runner-check.sh` write a `sidereal.toml` into their run folder and pass `--config`. They unset the eight override variables before starting the server, so a caller's exports never reach it.
-- `scripts/dev.sh server` writes `.workspace/dev/sidereal.toml` when it is missing, with `database.url` set to the fixture's runtime URL that `db-fixture.sh url` prints, and runs the server with `--config` on it. It prints the path, so a contributor can edit the file to use another database. It unsets the eight override variables. `mise run server` describes itself as running the server against that file.
-- `instance-verify.sh` and `external-db-verify.sh` copy `sidereal.example.toml` (or write an external one) into their work folder and use the new host setting names. Their `$STORAGE_ROOT` and `$WEB_ROOT` uses inside the container become the fixed paths.
+- `scripts/dev.sh server` writes `.workspace/dev/sidereal.toml` when it is missing, with `database.url` set to the fixture's runtime URL that `db-fixture.sh url` prints, and runs the server with `--config` on it. It prints the path, so a contributor can edit the file to use another database. An existing file is never rewritten. When its `database.url` differs from the fixture's URL, for example after `SIDEREAL_DB_PORT` changed, the script prints a note, with neither URL, saying that deleting the file writes a new one. It unsets the eight override variables. `mise run server` describes itself as running the server against that file.
+- `mise run dev` runs Vite, whose proxy in `web/vite.config.ts` targets port 5000. `CONTRIBUTING.md` says a changed `http.port` in the dev file works only with `mise run server`. The proxy target does not change.
+- `instance-verify.sh` and `external-db-verify.sh` copy `sidereal.example.toml` (or write an external one) into their work folder and use the new host setting names. Both run Compose with `--project-directory` set to the checkout, so `./sidereal.toml` in `compose.app.yml` would resolve to the checkout's own file. Each therefore writes an override file in its work folder that replaces the `/etc/sidereal/sidereal.toml` mount with its own copy, passes it with `-f` after the other Compose files, and, before starting any container, reads `docker compose config --format json` and fails unless that mount's source is its own copy. Their `$STORAGE_ROOT` and `$WEB_ROOT` uses inside the container become the fixed paths.
 - `compose-config-check.sh` checks the mount, that `POSTGRES_PASSWORD` is the only app variable in bundled mode, that the app has none in external mode, and the renamed host settings.
-- `e2e-runner-check.sh` today proves which database the server used by reading `DATABASE_URL` from `/proc/<pid>/environ`. It reads the run folder's `sidereal.toml` instead.
+- `e2e-runner-check.sh` today proves which database the server used by reading `DATABASE_URL` from `/proc/<pid>/environ`. Reading the run folder's `sidereal.toml` would not prove which database the server used. Instead the check creates an empty decoy database through the fixture's test role, exports `DATABASE_URL` and `SIDEREAL_DATABASE_URL` naming it, runs the server, and then asserts that the decoy still holds no table, `_sqlx_migrations` included. It drops the decoy when it ends. It is a Bash script, so tasks run it with `bash`.
 - The CI `e2e` job check looks for neither `DATABASE_URL` nor `SIDEREAL_DATABASE_URL` in the job's environment blocks or run commands.
 
 ### 9. Record the configuration model in an ADR
@@ -155,13 +159,16 @@ Settings in a TOML file, with references and environment overrides, is costly to
 - [Skipping the copy step makes `docker compose up` fail with a bind-mount error that does not mention Sidereal] → The install guide puts the copy step beside the `.env` step, and `docs/install.md` names the error message Compose prints.
 - [In external mode Compose passes the app no variable, so a `${VAR}` reference cannot reach the database password, and the password sits in `sidereal.toml` as it sat in `.env` before] → No worse than today. The install guide shows how to keep it out of the file: add a Compose secret in Sam's own override file and reference it as `${file:/run/secrets/<name>}`. Built-in secret support for external mode is left for a later change.
 - [Contributors' shells and `.env` files hold old names] → The server ignores them (D4). `CONTRIBUTING.md` lists the renames once.
+- [A config file or a referenced secret file sits inside `http.web_root` and is served to anyone] → The server refuses to start when the config file lies inside the web root (decision 6). The install guide warns against keeping referenced secret files there.
+- [Sam edits `sidereal.toml` and restarts with a command that does not recreate the container] → The guide gives `docker compose up -d --force-recreate --wait app` for every `sidereal.toml` edit (decision 7).
 
 ## Migration & Rollback
 
 No database migration. Each contributor and test instance moves once:
 
-1. Copy `sidereal.example.toml` to `sidereal.toml` and move `SIDEREAL_TRUSTED_PROXIES`, `SIDEREAL_ALLOWED_ORIGINS` and an external `DATABASE_URL` from `.env` into it.
-2. Rename the host settings in `.env` to their `SIDEREAL_HOST_*` names.
-3. Rebuild the image and run `docker compose up -d`.
+1. Keep a copy of the old `.env`, such as `cp .env .env.bak` (git ignores `*.bak`, so the copy, which holds the password, is never committed).
+2. Copy `sidereal.example.toml` to `sidereal.toml` and move `SIDEREAL_TRUSTED_PROXIES`, `SIDEREAL_ALLOWED_ORIGINS` and an external `DATABASE_URL` from `.env` into it.
+3. Rename the host settings in `.env` to their `SIDEREAL_HOST_*` names.
+4. Rebuild the image and run `docker compose up -d --force-recreate --wait`.
 
-Rollback is a revert of the pull request; the old `.env` names still work on the older image because this change adds no data.
+Rollback is a revert of the pull request, then restoring the old `.env` from the copy (`cp .env.bak .env`) and rebuilding. The restore matters: the old Compose files read `SIDEREAL_BIND_ADDRESS`, and with only the renamed `SIDEREAL_HOST_BIND_ADDRESS` in `.env` they fall back to binding `0.0.0.0`. The change adds no data, so nothing else needs undoing. `CONTRIBUTING.md` lists these steps with the renames.

@@ -454,12 +454,20 @@ The app SHALL retain UID/GID `10001:10001` and existing capability restrictions.
 ### Requirement: The troubleshooting section says when to restart
 
 The troubleshooting section SHALL explain that the app retries startup when Docker restarts it, so a database that starts late needs no action.
-It SHALL tell the operator to restart with `docker compose up -d --wait` after fixing `.env` or `sidereal.toml`.
+It SHALL tell the operator to restart with `docker compose up -d --wait` after fixing `.env`.
+After an edit to `sidereal.toml`, which Compose does not treat as a change, the guide SHALL give `docker compose up -d --force-recreate --wait app`, here and wherever else it asks Sam to edit that file.
 
 #### Scenario: The guide says how to restart
 
 - **WHEN** a reviewer reads the troubleshooting section
-- **THEN** it names `docker compose up -d --wait` as the restart after fixing `.env` or `sidereal.toml`
+- **THEN** it names `docker compose up -d --wait` as the restart after fixing `.env`
+- **AND** it names `docker compose up -d --force-recreate --wait app` as the restart after editing `sidereal.toml`
+
+#### Scenario: A removed trusted proxy stops being trusted
+
+- **GIVEN** a running Compose instance whose `sidereal.toml` lists `127.0.0.1` in `http.trusted_proxies`
+- **WHEN** a tester removes that item from `sidereal.toml`, runs `docker compose up -d --force-recreate --wait app`, and sends `GET /healthz` from inside the app container with `X-Forwarded-For: 203.0.113.9`
+- **THEN** the status is 400
 - **AND** it says that a database that starts late needs no action
 
 ### Requirement: The web shell answers an asset page address with index.html

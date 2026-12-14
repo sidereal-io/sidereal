@@ -122,7 +122,7 @@ A section or key in the config file that is not in the list of settings SHALL st
 
 ### Requirement: A malformed file or a wrong type stops start-up without showing values
 
-A config file that is not valid TOML, or a setting whose value has the wrong type or is out of range, SHALL stop start-up before the server touches the database or any folder. The error SHALL name the file's path, and the setting when there is one, or the line and column when the file is not valid TOML. It SHALL NOT show any value from the file.
+A config file that is not valid TOML, or a setting whose value has the wrong type or is out of range, SHALL stop start-up before the server touches the database or any folder. The error SHALL name the file's path, and the setting when there is one, or the line and column when the file is not valid TOML. It SHALL NOT show any value from the file. A wrong type in the file SHALL stop start-up even when an override variable sets that setting, because the file is checked before overrides are applied.
 
 #### Scenario: Invalid TOML on a line that holds a password
 - **GIVEN** a config file whose line 2 is `url = "postgres://u:hunter2secret@db/sidereal` with no closing quote
@@ -134,10 +134,33 @@ A config file that is not valid TOML, or a setting whose value has the wrong typ
 - **WHEN** a tester starts the server with it
 - **THEN** it exits with a non-zero status, and stderr names `http.port`
 
+#### Scenario: An override does not hide a wrong type in the file
+- **GIVEN** a config file whose `[http]` section holds `port = "5000"`, and `SIDEREAL_HTTP_PORT=0` in the environment
+- **WHEN** a tester starts the server with it
+- **THEN** it exits with a non-zero status, and stderr names `http.port`
+
 #### Scenario: A timeout of zero
 - **GIVEN** a config file whose `[database]` section holds `startup_timeout_seconds = 0`
 - **WHEN** a tester starts the server with it
 - **THEN** it exits with a non-zero status before touching the database, and stderr names `database.startup_timeout_seconds`
+
+### Requirement: The config file stays outside the web root
+
+When `http.web_root` is set, the server SHALL resolve the config file's path and the web root with symbolic links followed. When the config file lies inside the web root, the server SHALL stop start-up before it touches the database, with an error that names the config file's path and `http.web_root`. The server cannot check a file that a `${file:...}` reference names in the same way, so `docs/install.md` SHALL warn against keeping a referenced secret file inside `http.web_root`.
+
+#### Scenario: A config file inside the web root
+- **GIVEN** a built web folder `/tmp/a/web` with `index.html`, and a config file `/tmp/a/web/sidereal.toml` that sets `web_root = "/tmp/a/web"` in `[http]` and a reachable `database.url`
+- **WHEN** a tester runs `sidereal-server --config /tmp/a/web/sidereal.toml`
+- **THEN** it exits with a non-zero status before touching the database, and stderr names `/tmp/a/web/sidereal.toml` and `http.web_root`
+
+#### Scenario: A config file beside the web root
+- **GIVEN** a built web folder `/tmp/a/web` with `index.html`, and a config file `/tmp/a/sidereal.toml` that sets `web_root = "/tmp/a/web"` in `[http]` and a reachable `database.url`
+- **WHEN** a tester runs `sidereal-server --config /tmp/a/sidereal.toml`
+- **THEN** the server starts and answers `GET /` with the web shell's `index.html`
+
+#### Scenario: The guide warns about secret files in the web root
+- **WHEN** a reviewer reads the settings section of `docs/install.md`
+- **THEN** it says not to keep `sidereal.toml`, or a file that a `${file:...}` reference names, inside `http.web_root`
 
 ### Requirement: A string value can reference an environment variable
 
@@ -155,7 +178,7 @@ Wherever the config file holds a string, including an item of an array, `${NAME}
 
 ### Requirement: A string value can reference a file
 
-Wherever the config file holds a string, `${file:<path>}` SHALL be replaced by the contents of the file at `<path>` when the server starts. `<path>` SHALL be absolute. One trailing line ending, `\n` or `\r\n`, SHALL be removed from the contents. A file that is missing, unreadable, not UTF-8 text, or larger than 64 KiB SHALL stop start-up, with an error that names the setting and the path and does not show the file's contents.
+Wherever the config file holds a string, `${file:<path>}` SHALL be replaced by the contents of the file at `<path>` when the server starts. `<path>` SHALL be absolute. One trailing line ending, `\n` or `\r\n`, SHALL be removed from the contents. A file that is missing, unreadable or not UTF-8 text SHALL stop start-up, with an error that names the setting and the path and does not show the file's contents.
 
 #### Scenario: A Docker secret holds the whole URL
 - **GIVEN** a file `/run/secrets/db_url` that holds a reachable database URL followed by a newline, and a config file with `url = "${file:/run/secrets/db_url}"` in `[database]`
@@ -172,14 +195,28 @@ Wherever the config file holds a string, `${file:<path>}` SHALL be replaced by t
 - **WHEN** a tester starts the server with it
 - **THEN** it exits with a non-zero status, and stderr names `database.url`
 
+### Requirement: A referenced file is read with bounds
+
+The path in a `${file:<path>}` reference SHALL name a regular file once symbolic links are followed. The server SHALL refuse a folder, a named pipe or a device without waiting on it, and SHALL read at most 64 KiB and one more byte. A path that is not a regular file, or a file larger than 64 KiB, SHALL stop start-up with an error that names the setting and the path.
+
+#### Scenario: A named pipe instead of a file
+- **GIVEN** a named pipe `/tmp/a/db_url` with no writer, and a config file with `url = "${file:/tmp/a/db_url}"` in `[database]`
+- **WHEN** a tester starts the server with it
+- **THEN** it exits with a non-zero status within 5 seconds, and stderr names `/tmp/a/db_url` and `database.url`
+
+#### Scenario: A file larger than 64 KiB
+- **GIVEN** a file `/tmp/a/big` of 65537 bytes, and a config file with `url = "${file:/tmp/a/big}"` in `[database]`
+- **WHEN** a tester starts the server with it
+- **THEN** it exits with a non-zero status, and stderr names `/tmp/a/big` and `database.url`
+
 ### Requirement: A reference is written and escaped one way
 
 `$${` SHALL write a literal `${`. A `$` that is not followed by `{` SHALL stand for itself. A `${` with no closing `}`, or whose name is empty or holds any other character, SHALL stop start-up with an error that names the setting. A value that a reference brings in SHALL NOT be searched for references again.
 
 #### Scenario: An escaped reference
 - **GIVEN** a config file with `web_root = "/srv/$${weird}"` in `[http]`
-- **WHEN** the configuration is loaded
-- **THEN** `http.web_root` is the literal path `/srv/${weird}`
+- **WHEN** the loader expands references, before any value check runs
+- **THEN** the expanded value of `http.web_root` is the literal string `/srv/${weird}`
 
 #### Scenario: An unterminated reference
 - **GIVEN** a config file with `url = "postgres://u:${PASSWORD@db/sidereal"` in `[database]`
@@ -188,7 +225,7 @@ Wherever the config file holds a string, `${file:<path>}` SHALL be replaced by t
 
 #### Scenario: A referenced value that looks like a reference
 - **GIVEN** a config file with `url = "postgres://u:${DB_PASSWORD}@db:5432/sidereal"`, and `DB_PASSWORD` set to `a${HOME}b`
-- **WHEN** the configuration is loaded
+- **WHEN** the loader expands references, before any value check runs
 - **THEN** `database.url` holds `a${HOME}b` as written, not the value of `HOME`
 
 ### Requirement: An environment variable can override any setting

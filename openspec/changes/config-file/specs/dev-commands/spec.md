@@ -4,7 +4,9 @@
 
 ### Requirement: The development server runs from its own config file
 
-`mise run server`, and `sh scripts/dev.sh server` that it runs, SHALL start the server with `--config .workspace/dev/sidereal.toml`. When that config file is missing, the task SHALL first write it, with `database.url` set to the fixture's runtime URL that `sh server/scripts/db-fixture.sh url` prints. When the file exists, the task SHALL leave it unchanged, so a contributor can edit it to use another database. The task SHALL print the file's path before it starts the server.
+`mise run server`, and `sh scripts/dev.sh server` that it runs, SHALL start the server with `--config .workspace/dev/sidereal.toml`. When that config file is missing, the task SHALL first write it, with `database.url` set to the fixture's runtime URL that `sh server/scripts/db-fixture.sh url` prints. When the file exists, the task SHALL leave it unchanged, so a contributor can edit it to use another database. When the file's `database.url` differs from the fixture's runtime URL, for example after `SIDEREAL_DB_PORT` changed, the task SHALL print a note that says the file names another database and that deleting the file makes the task write a new one. The note SHALL NOT show either URL. The task SHALL print the file's path before it starts the server.
+
+`mise run dev` runs the web shell's dev server, which forwards API requests to port 5000. A contributor who sets `http.port` in the file SHALL therefore get a working server only from `mise run server`. `CONTRIBUTING.md` SHALL say so.
 
 The task SHALL remove the eight override variables from the server's environment before it starts the server: `SIDEREAL_HTTP_PORT`, `SIDEREAL_HTTP_WEB_ROOT`, `SIDEREAL_HTTP_ALLOWED_ORIGINS`, `SIDEREAL_HTTP_TRUSTED_PROXIES`, `SIDEREAL_DATABASE_URL`, `SIDEREAL_DATABASE_STARTUP_TIMEOUT_SECONDS`, `SIDEREAL_DATABASE_MIGRATION_TIMEOUT_SECONDS` and `SIDEREAL_STORAGE_ROOT`. A setting the contributor's shell exports, under an old name or an override name, therefore never reaches the development server.
 
@@ -23,12 +25,36 @@ The task SHALL remove the eight override variables from the server's environment
 - **THEN** the file's contents are the same as before the run
 - **AND** the server listens on port 5905
 
+#### Scenario: A config file for an old fixture port gets a note
+
+- **GIVEN** a `.workspace/dev/sidereal.toml` whose `database.url` differs from the output of `sh server/scripts/db-fixture.sh url`
+- **WHEN** the contributor runs `mise run server`
+- **THEN** the file's contents are the same as before the run
+- **AND** the task's output says the file names another database and that deleting `.workspace/dev/sidereal.toml` writes a new one
+- **AND** the task's output holds neither the file's `database.url` nor the fixture's URL
+
+#### Scenario: The contributor guide says where http.port works
+
+- **WHEN** a reviewer reads the development section of `CONTRIBUTING.md`
+- **THEN** it says that `mise run dev` forwards to port 5000, so a changed `http.port` in `.workspace/dev/sidereal.toml` works only with `mise run server`
+
 #### Scenario: Exported settings do not reach the development server
 
 - **GIVEN** a prepared PostgreSQL fixture and the `.workspace/dev/sidereal.toml` that `mise run server` wrote
 - **WHEN** a contributor runs `mise run server` in a shell that exports `DATABASE_URL` and `SIDEREAL_DATABASE_URL`, both set to `postgresql://nobody:wrong@127.0.0.1:1/none`, and `SIDEREAL_HTTP_PORT=5906`
 - **THEN** `curl -s http://localhost:5000/readyz` answers with status 200 once the server has built, because the server uses the fixture's runtime database from the config file
 - **AND** nothing listens on port 5906
+
+### Requirement: The instance check mounts its own config file
+
+Compose resolves `./sidereal.toml` against the checkout, so `mise run instance-verify` SHALL mount its own copy of `sidereal.example.toml` at `/etc/sidereal/sidereal.toml` through an override file in its work folder. Before it starts any container, it SHALL exit with a non-zero status unless the resolved mount at that target has its own copy as its source.
+
+#### Scenario: The instance mounts the check's own config file
+
+- **GIVEN** a `sidereal.toml` at the repo root that differs from `sidereal.example.toml`
+- **WHEN** a contributor runs `mise run instance-verify`
+- **THEN** before any container starts, the check confirms that the `app` volume whose target is `/etc/sidereal/sidereal.toml` has its work folder's copy as its source
+- **AND** `docker inspect` of the disposable `app` container shows that mount source, not the repo root's `sidereal.toml`
 
 ## MODIFIED Requirements
 
@@ -176,7 +202,7 @@ the eight override variables, such as `SIDEREAL_DATABASE_URL` and
 
 #### Scenario: An inherited database URL is ignored
 
-- **GIVEN** a folder path outside the run folder that does not exist
-- **WHEN** a contributor runs `mise run e2e` with `DATABASE_URL` and `SIDEREAL_DATABASE_URL` both set to the fixture's runtime URL, and `STORAGE_ROOT` and `SIDEREAL_STORAGE_ROOT` both set to that folder path
-- **THEN** the server that the run starts uses a database whose name starts with `sidereal_test_e2e_`, not the runtime database
+- **GIVEN** an empty decoy database made through the fixture's test role, and a folder path outside the run folder that does not exist
+- **WHEN** a contributor runs `mise run e2e` with `DATABASE_URL` and `SIDEREAL_DATABASE_URL` both set to the decoy database's URL, and `STORAGE_ROOT` and `SIDEREAL_STORAGE_ROOT` both set to that folder path
+- **THEN** the run exits with status 0, and the decoy database still holds no `_sqlx_migrations` table and no other table
 - **AND** that folder path still does not exist after the run

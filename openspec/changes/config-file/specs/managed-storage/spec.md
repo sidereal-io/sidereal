@@ -6,7 +6,7 @@
 
 The server SHALL accept `storage.root` as an absolute path to an existing directory.
 An explicitly empty or relative setting SHALL fail before database writes.
-A `storage.root` absent from the config file SHALL preserve direct database-only health serving.
+When neither the config file nor its override variable `SIDEREAL_STORAGE_ROOT` sets `storage.root`, the server SHALL preserve direct database-only health serving.
 The server SHALL NOT create the storage root directory.
 
 #### Scenario: Direct database-only operation
