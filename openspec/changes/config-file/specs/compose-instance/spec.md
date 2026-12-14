@@ -253,7 +253,7 @@ A path under `/api` is not a web shell path. The API SHALL answer it, as the req
 - **THEN** the status is 401
 - **AND** the body does not equal `index.html`
 
-### Requirement: A request path stays inside WEB_ROOT
+### Requirement: A request path stays inside the web root
 
 The server SHALL NOT let a request path leave the `http.web_root` folder, for example with `..` segments. It SHALL NOT list a folder's contents.
 
@@ -285,7 +285,7 @@ The app image SHALL hold the web shell in `/usr/share/sidereal/web`, a folder th
 - **WHEN** a tester requests `GET /healthz` and `GET /readyz` on a ready server
 - **THEN** the bodies are `{"status":"ok"}` and `{"status":"ready"}`
 
-### Requirement: The server checks WEB_ROOT before it connects to the database
+### Requirement: The server checks the web root before it connects to the database
 
 With `http.web_root` set, the server SHALL check the folder before it connects to the database. It SHALL exit unsuccessfully when the folder is missing or holds no `index.html`.
 
@@ -522,3 +522,11 @@ dropped, as the file service does, SHALL answer 404. Every other file in the
 **Reason**: The server no longer reads `SIDEREAL_TRUSTED_PROXIES` or `SIDEREAL_ALLOWED_ORIGINS`. Sam sets `http.trusted_proxies` and `http.allowed_origins` in `sidereal.toml`, and Compose passes no setting's value through the app's environment. The added requirement "Compose passes only the database password to the app" states what Compose passes now.
 
 **Migration**: Move each value from `.env` into `sidereal.toml` as a TOML array, for example `SIDEREAL_TRUSTED_PROXIES=172.18.0.1` becomes `trusted_proxies = ["172.18.0.1"]` under `[http]`, then delete the old line from `.env`.
+
+## RENAMED Requirements
+
+- FROM: `### Requirement: A request path stays inside WEB_ROOT`
+- TO: `### Requirement: A request path stays inside the web root`
+
+- FROM: `### Requirement: The server checks WEB_ROOT before it connects to the database`
+- TO: `### Requirement: The server checks the web root before it connects to the database`
