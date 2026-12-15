@@ -63,7 +63,17 @@ export default function systemRoutes(wsManager?: WsManager) {
         settings.astrometry.apiKey = currentConfig.astrometry.apiKey;
       }
 
+      const previousUrl = (await configService.getAstrometryConfig()).apiUrl;
       await configService.updateConfig(settings);
+      const currentUrl = (await configService.getAstrometryConfig()).apiUrl;
+      if (currentUrl !== previousUrl) {
+        const abandoned = await astrometryService.abandonInFlightJobs();
+        if (abandoned > 0) {
+          return c.json({
+            message: `Settings saved. ${abandoned} plate-solving job(s) in progress were stopped because the Astrometry API URL changed; resubmit them.`,
+          });
+        }
+      }
       return c.json({ message: 'Settings saved successfully' });
     } catch (error) {
       return handleRouteError(c, error, 'Failed to save settings');

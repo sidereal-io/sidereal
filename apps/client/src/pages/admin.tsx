@@ -177,9 +177,10 @@ export default function AdminPage() {
       });
 
       if (response.ok) {
+        const data = await response.json().catch(() => null);
         toast({
           title: "Success",
-          description: "Settings saved successfully",
+          description: data?.message || "Settings saved successfully",
         });
         // Show normalized values (e.g. the Astrometry API URL) and refresh links elsewhere
         await queryClient.invalidateQueries({ queryKey: ['/api/admin/settings'] });

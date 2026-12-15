@@ -370,6 +370,20 @@ export class AstrometryService {
     return { status: 'success', result: outcome.result };
   }
 
+  /**
+   * Fails every processing job. Called when the API URL changes: their submission ids
+   * belong to the old instance, and polling the new one could attach another image's solve.
+   */
+  async abandonInFlightJobs(): Promise<number> {
+    const jobs = (await storage.getPlateSolvingJobs()).filter(job => job.status === 'processing');
+    const result = { error: 'Astrometry API URL changed while this job was in progress; resubmit it.' };
+    for (const job of jobs) {
+      await storage.updatePlateSolvingJob(job.id, { status: 'failed', result });
+      if (wsManager) wsManager.broadcast('plate-solving-update', { jobId: job.id, status: 'failed', result });
+    }
+    return jobs.length;
+  }
+
   async checkJobStatus(jobId: number, options?: { resumeProcessing?: boolean }): Promise<{ status: string; result?: PlateSolvingResult }> {
     const job = await storage.getPlateSolvingJob(jobId);
     if (!job) throw new Error(`Job ${jobId} not found`);

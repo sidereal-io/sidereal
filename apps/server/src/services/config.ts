@@ -147,6 +147,11 @@ class ConfigService {
     };
   }
 
+  /** Drops the cached config so the next read comes from storage (used by the worker process). */
+  reload(): void {
+    this.config = null;
+  }
+
   async updateConfig(newConfig: Partial<AppConfig>): Promise<void> {
     // Update admin settings in storage
     await this.saveAdminSettings(newConfig);

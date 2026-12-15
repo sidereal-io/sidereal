@@ -68,6 +68,8 @@ class PlateSolvingWorker {
 
     while (this.isRunning) {
       try {
+        // Settings are saved by the server process; re-read them each cycle
+        configService.reload();
         const currentConfig = await this.getWorkerConfig();
         this.checkInterval = currentConfig.checkInterval * 1000;
         this.maxConcurrent = currentConfig.maxConcurrent;

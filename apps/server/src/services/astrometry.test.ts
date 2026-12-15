@@ -307,3 +307,14 @@ it('picks up a changed URL without a new service', async (t) => {
   assert.equal(calls[0], 'http://first:8000/api/submissions/16141301');
   assert.equal(calls[1], 'http://second:8000/api/submissions/16141301');
 });
+
+it('abandonInFlightJobs fails processing jobs so another instance is never polled for them', async (t) => {
+  const h = fixture(t);
+  const other = { ...h.job, id: 15, status: 'success' as const };
+  t.mock.method(storage, 'getPlateSolvingJobs', async () => [h.job, other]);
+  const count = await h.service.abandonInFlightJobs();
+  assert.equal(count, 1);
+  assert.equal(h.job.status, 'failed');
+  assert.match(String((h.job.result as { error?: string }).error), /API URL changed/);
+  assert.equal(h.writes.length, 1);
+});
