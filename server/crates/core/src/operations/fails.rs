@@ -145,11 +145,11 @@ async fn a_stored_object_shorter_than_its_version_is_refused_without_running() {
     let outcome = fixture.run(&version).await.unwrap();
     assert_eq!(
         outcome,
-        RunOutcome::Failed("the stored object does not match its version".into())
+        RunOutcome::Failed("the stored object no longer matches its version".into())
     );
     assert_eq!(
         fixture.failed_reason().await,
-        "the stored object does not match its version"
+        "the stored object no longer matches its version"
     );
     assert!(!RAN.load(Ordering::SeqCst), "the operator ran");
     assert!(fixture.values().await.is_empty());

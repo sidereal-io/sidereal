@@ -313,6 +313,9 @@ pub async fn run_operator(
 }
 
 const CANCELLED: &str = "the run was cancelled";
+/// The reason a run over a stored object that differs from its version
+/// records, whether core found the difference before or after the run.
+const CHANGED: &str = "the stored object no longer matches its version";
 const VALUES_NOT_STORED: &str = "the values could not be stored";
 const PREVIEW_NOT_STORED: &str = "the preview could not be stored";
 const PREVIEW_TOO_LARGE: &str = "the preview is larger than 100 MiB";
@@ -343,7 +346,7 @@ async fn execute(
             .open_object(&hash)
             .map_err(|error| format!("the stored object could not be opened: {error}"))?;
         if length != size {
-            return Err("the stored object does not match its version".to_owned());
+            return Err(CHANGED.to_owned());
         }
         let mut output = StagingOutput::new(objects);
         let outcome = registry.execute_operator(
