@@ -19,9 +19,11 @@ e2e_ports "$root"
 fx=$(mktemp -d "${TMPDIR:-/tmp}/e2e-runner-check.XXXXXX")
 runner=
 others=()
+decoy=
 cleanup() {
   if [ -n "$runner" ]; then kill -TERM "$runner" 2>/dev/null || :; fi
   for pid in "${others[@]}"; do kill -KILL "$pid" 2>/dev/null || :; done
+  if [ -n "$decoy" ]; then sh server/scripts/db-fixture.sh e2e-db-drop "$decoy" || :; fi
   rm -rf "$fx"
 }
 trap cleanup EXIT
@@ -32,6 +34,12 @@ fail() {
   failures=$((failures + 1))
 }
 
+# An empty decoy database, made through the fixture's test role. The first
+# case exports its URL under the old and the override name; a server that
+# used it would leave tables in it. It is dropped last, so the list of
+# databases before each run includes it.
+decoy=$(sh server/scripts/db-fixture.sh e2e-db-create)
+decoy_url=$(sh server/scripts/db-fixture.sh e2e-db-url "$decoy")
 databases_before=$(sh server/scripts/db-fixture.sh e2e-db-list)
 
 # start MODE [VAR=VALUE...]: starts the runner in the background as
@@ -96,14 +104,11 @@ removed() {
   if port_busy "$e2e_web_port"; then fail "something still listens on the Vite port"; fi
 }
 
-label="SIGUSR1 restarts the server, with an inherited DATABASE_URL and STORAGE_ROOT"
-start hold DATABASE_URL="$(sh server/scripts/db-fixture.sh url)" STORAGE_ROOT="$fx/elsewhere"
+label="SIGUSR1 restarts the server, with inherited database and storage settings"
+start hold DATABASE_URL="$decoy_url" SIDEREAL_DATABASE_URL="$decoy_url" \
+  STORAGE_ROOT="$fx/elsewhere" SIDEREAL_STORAGE_ROOT="$fx/elsewhere"
 if held; then
   old=$(cat "$run/server.pid")
-  if [ -r "/proc/$old/environ" ]; then
-    tr '\0' '\n' <"/proc/$old/environ" | grep -q '^DATABASE_URL=.*/sidereal_test_e2e_[0-9a-f]*?' ||
-      fail "the server's DATABASE_URL does not name a sidereal_test_e2e_ database"
-  fi
   kill -USR1 "$runner"
   if wait_for "$run/ready-1" 120; then
     new=$(cat "$run/server.pid")
@@ -120,7 +125,9 @@ if held; then
 fi
 finished 120
 [ "$status" -eq 0 ] || fail "the run exited with status $status"
-[ ! -e "$fx/elsewhere" ] || fail "the run used the inherited STORAGE_ROOT"
+[ ! -e "$fx/elsewhere" ] || fail "the run used the inherited STORAGE_ROOT or SIDEREAL_STORAGE_ROOT"
+[ "$(sh server/scripts/db-fixture.sh e2e-db-tables "$decoy")" = 0 ] ||
+  fail "the decoy database holds a table, so a server used the inherited database URL"
 removed
 
 label="SIGINT to the runner alone stops Vite and the server"
@@ -183,6 +190,9 @@ grep -q "already accepts connections on port $e2e_server_port" "$fx/log" || fail
 [ -z "$(run_folder)" ] || fail "the runner made a run folder"
 [ ! -s "$fx/received" ] || fail "the other process received bytes from the run"
 grep -q "Running .* test" "$fx/log" && fail "Playwright started a browser test"
+
+sh server/scripts/db-fixture.sh e2e-db-drop "$decoy" || fail "could not drop the decoy database $decoy"
+decoy=
 
 if [ "$failures" -gt 0 ]; then
   echo "e2e-runner-check: $failures failed; the last runner log follows" >&2

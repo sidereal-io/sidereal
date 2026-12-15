@@ -70,8 +70,9 @@ and removes it afterwards. Start the database fixture first, with
 2. Builds the server, and installs the web packages and Chromium.
 3. Makes a throwaway database, `sidereal_test_e2e_<random>`, through the
    fixture's test role, and a run folder whose empty `storage/` folder is the
-   server's `STORAGE_ROOT`. It ignores an inherited `DATABASE_URL` and
-   `STORAGE_ROOT`.
+   server's `storage.root`. The server takes its settings only from a
+   `sidereal.toml` in the run folder: an inherited override variable, such as
+   `SIDEREAL_DATABASE_URL`, or old setting name never reaches it.
 4. Starts the server as its own child and waits for its listening line.
    Playwright then starts Vite, which forwards to that server through
    `SIDEREAL_DEV_PROXY_TARGET`.

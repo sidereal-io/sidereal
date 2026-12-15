@@ -1,4 +1,7 @@
 //! Parse configuration before connecting. Never retain URLs in error values.
+pub mod settings;
+
+use settings::{read_regular_file, DatabaseSettings, ReadError, DEFAULT_PATH};
 use sidereal_core::{
     database::DatabaseError,
     storage::{StorageError, StorageRoot},
@@ -8,7 +11,7 @@ use sqlx::{
     ConnectOptions,
 };
 use std::{
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     fmt,
     io::Read,
     net::IpAddr,
@@ -25,16 +28,14 @@ pub struct DatabaseConfig {
 }
 
 impl DatabaseConfig {
-    pub fn from_env() -> Result<Self, DatabaseError> {
-        Self::parse(
-            std::env::var("DATABASE_URL").ok().as_deref(),
-            std::env::var("DATABASE_STARTUP_TIMEOUT_SECONDS")
-                .ok()
-                .as_deref(),
-            std::env::var("DATABASE_MIGRATION_TIMEOUT_SECONDS")
-                .ok()
-                .as_deref(),
-        )
+    /// Parse `database.url` and take the two timeouts the loader checked.
+    /// Reads every certificate file the URL or the `PGSSL*` variables name.
+    pub fn from_settings(settings: &DatabaseSettings) -> Result<Self, DatabaseError> {
+        Ok(Self {
+            options: connect_options(settings.url.as_deref())?,
+            startup_timeout: settings.startup_timeout,
+            migration_timeout: settings.migration_timeout,
+        })
     }
 
     pub fn parse(
@@ -44,55 +45,59 @@ impl DatabaseConfig {
     ) -> Result<Self, DatabaseError> {
         let startup_timeout = seconds(startup)?;
         let migration_timeout = seconds(migration)?;
-        let value = value
-            .filter(|s| !s.is_empty())
-            .ok_or(DatabaseError::MissingConfiguration)?;
-        let url = url::Url::parse(value).map_err(|_| DatabaseError::Configuration)?;
-        if !matches!(url.scheme(), "postgres" | "postgresql") {
-            return Err(DatabaseError::Configuration);
-        }
-        let mut hosts = Vec::new();
-        let mut modes = Vec::new();
-        for (key, value) in url.query_pairs() {
-            if matches!(key.as_ref(), "host" | "hostaddr") {
-                hosts.extend(value.split(',').map(str::to_owned));
-            }
-            if matches!(key.as_ref(), "sslmode" | "ssl-mode") {
-                modes.push(value.into_owned());
-            }
-        }
-        if hosts.is_empty() {
-            hosts.extend(
-                url.host_str()
-                    .unwrap_or("localhost")
-                    .split(',')
-                    .map(str::to_owned),
-            );
-        }
-        let parsed = PgConnectOptions::from_str(value).map_err(|_| DatabaseError::Configuration)?;
-        let mode = match modes.as_slice() {
-            [] if hosts.iter().all(|host| local(host))
-                || (hosts.len() == 1 && parsed.get_socket().is_some()) =>
-            {
-                PgSslMode::Disable
-            }
-            [] => PgSslMode::VerifyFull,
-            [mode] => match mode.as_str() {
-                "disable" => PgSslMode::Disable,
-                "verify-ca" => PgSslMode::VerifyCa,
-                "verify-full" => PgSslMode::VerifyFull,
-                _ => return Err(DatabaseError::Configuration),
-            },
-            _ => return Err(DatabaseError::Configuration),
-        };
-        let options = parsed.ssl_mode(mode).disable_statement_logging();
-        certificate_files(&options)?;
         Ok(Self {
-            options,
+            options: connect_options(value)?,
             startup_timeout,
             migration_timeout,
         })
     }
+}
+
+fn connect_options(value: Option<&str>) -> Result<PgConnectOptions, DatabaseError> {
+    let value = value
+        .filter(|s| !s.is_empty())
+        .ok_or(DatabaseError::MissingConfiguration)?;
+    let url = url::Url::parse(value).map_err(|_| DatabaseError::Configuration)?;
+    if !matches!(url.scheme(), "postgres" | "postgresql") {
+        return Err(DatabaseError::Configuration);
+    }
+    let mut hosts = Vec::new();
+    let mut modes = Vec::new();
+    for (key, value) in url.query_pairs() {
+        if matches!(key.as_ref(), "host" | "hostaddr") {
+            hosts.extend(value.split(',').map(str::to_owned));
+        }
+        if matches!(key.as_ref(), "sslmode" | "ssl-mode") {
+            modes.push(value.into_owned());
+        }
+    }
+    if hosts.is_empty() {
+        hosts.extend(
+            url.host_str()
+                .unwrap_or("localhost")
+                .split(',')
+                .map(str::to_owned),
+        );
+    }
+    let parsed = PgConnectOptions::from_str(value).map_err(|_| DatabaseError::Configuration)?;
+    let mode = match modes.as_slice() {
+        [] if hosts.iter().all(|host| local(host))
+            || (hosts.len() == 1 && parsed.get_socket().is_some()) =>
+        {
+            PgSslMode::Disable
+        }
+        [] => PgSslMode::VerifyFull,
+        [mode] => match mode.as_str() {
+            "disable" => PgSslMode::Disable,
+            "verify-ca" => PgSslMode::VerifyCa,
+            "verify-full" => PgSslMode::VerifyFull,
+            _ => return Err(DatabaseError::Configuration),
+        },
+        _ => return Err(DatabaseError::Configuration),
+    };
+    let options = parsed.ssl_mode(mode).disable_statement_logging();
+    certificate_files(&options)?;
+    Ok(options)
 }
 
 fn certificate_files(options: &PgConnectOptions) -> Result<(), DatabaseError> {
@@ -121,7 +126,139 @@ fn certificate_files(options: &PgConnectOptions) -> Result<(), DatabaseError> {
     Ok(())
 }
 
-/// Why the optional `WEB_ROOT` folder cannot be served.
+/// The database settings `siderealctl` uses: the config file at `path`,
+/// checked whole, with references and values checked only for the
+/// `database` settings, and the same override variables as the server.
+pub fn load_database_config(path: &Path) -> Result<DatabaseConfig, Box<dyn std::error::Error>> {
+    let text = read_config_file(path)?;
+    let database = settings::Settings::load_database(
+        path,
+        &text,
+        &|name| std::env::var_os(name),
+        &settings::read_reference,
+    )?;
+    DatabaseConfig::from_settings(&database).map_err(|error| {
+        // The URL's own check names only database.url, so name the override
+        // that replaced the file's value, or the operator edits the file in vain.
+        match std::env::var_os("SIDEREAL_DATABASE_URL") {
+            Some(_) => format!("{error}; database.url comes from SIDEREAL_DATABASE_URL").into(),
+            None => error.into(),
+        }
+    })
+}
+
+/// What `sidereal-server`'s command line asks for.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ServerArgs {
+    /// Print [`SERVER_USAGE`] and exit with status 0, reading no file.
+    Help,
+    /// Start with the settings in this config file.
+    Run { config: PathBuf },
+}
+
+/// The server's usage text, for `--help` and for a refused argument.
+pub const SERVER_USAGE: &str = "usage: sidereal-server [--config <path>]
+
+Options:
+  --config <path>  read settings from <path>; the default is /etc/sidereal/sidereal.toml
+  --help           print this text and exit
+";
+
+/// A command line the server does not accept.
+#[derive(Debug, PartialEq, Eq)]
+pub struct UsageError;
+
+/// Read `sidereal-server`'s arguments, without the program name. Accepts
+/// only `--config <path>`, once, and `--help`. Anything else is an error,
+/// and the caller prints [`SERVER_USAGE`] and exits with status 2. No
+/// environment variable changes the config file's path.
+pub fn server_args(args: impl IntoIterator<Item = OsString>) -> Result<ServerArgs, UsageError> {
+    let mut args = args.into_iter();
+    let mut config = None;
+    while let Some(arg) = args.next() {
+        match arg.to_str() {
+            Some("--help") => return Ok(ServerArgs::Help),
+            Some("--config") if config.is_none() => {
+                // A flag in the value's place means the value is missing: a
+                // path that starts with `--` can still be given as `./--name`.
+                let value = args
+                    .next()
+                    .filter(|value| !value.as_encoded_bytes().starts_with(b"--"));
+                config = Some(PathBuf::from(value.ok_or(UsageError)?));
+            }
+            _ => return Err(UsageError),
+        }
+    }
+    Ok(ServerArgs::Run {
+        config: config.unwrap_or_else(|| PathBuf::from(DEFAULT_PATH)),
+    })
+}
+
+/// Why the config file itself cannot be read. Names the path, never the
+/// contents.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ConfigFileError {
+    path: PathBuf,
+    problem: ReadError,
+}
+
+impl fmt::Display for ConfigFileError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let path = self.path.display();
+        match self.problem {
+            ReadError::Missing => write!(f, "config file not found: {path}"),
+            ReadError::NotRegular => write!(f, "config file is not a regular file: {path}"),
+            ReadError::NotText => write!(f, "config file is not UTF-8 text: {path}"),
+            ReadError::Unreadable | ReadError::TooLarge => {
+                write!(f, "cannot read config file: {path}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for ConfigFileError {}
+
+/// Read the config file at `path`. A folder, a named pipe or a device is
+/// refused at once, without waiting on it.
+pub fn read_config_file(path: &Path) -> Result<String, ConfigFileError> {
+    let error = |problem| ConfigFileError {
+        path: path.to_owned(),
+        problem,
+    };
+    let bytes = read_regular_file(path, None).map_err(error)?;
+    String::from_utf8(bytes).map_err(|_| error(ReadError::NotText))
+}
+
+/// The config file lies inside `http.web_root`, which serves its files to
+/// anyone.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ConfigInWebRootError(PathBuf);
+
+impl fmt::Display for ConfigInWebRootError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "config file {} lies inside http.web_root, which serves its files to anyone; move the config file out of the web root, then restart",
+            self.0.display()
+        )
+    }
+}
+
+impl std::error::Error for ConfigInWebRootError {}
+
+/// Refuse a config file whose path, with symbolic links followed, lies
+/// inside the resolved web root. A link or mount inside the web root that
+/// points at the file is outside this check; `docs/install.md` says so.
+pub fn check_config_outside(config: &Path, web_root: &Path) -> Result<(), ConfigInWebRootError> {
+    match std::fs::canonicalize(config) {
+        Ok(resolved) if resolved.starts_with(web_root) => {
+            Err(ConfigInWebRootError(config.to_owned()))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Why the optional `http.web_root` folder cannot be served.
 #[derive(Debug, PartialEq, Eq)]
 pub enum WebRootError {
     MissingFolder,
@@ -131,24 +268,19 @@ pub enum WebRootError {
 impl fmt::Display for WebRootError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::MissingFolder => "WEB_ROOT must name an existing folder",
-            Self::MissingIndex => "WEB_ROOT must name a folder that holds index.html",
+            Self::MissingFolder => "http.web_root must name an existing folder",
+            Self::MissingIndex => "http.web_root must name a folder that holds index.html",
         })
     }
 }
 
 impl std::error::Error for WebRootError {}
 
-/// The folder of built web shell files, when the operator sets one.
-pub fn web_root_from_env() -> Result<Option<PathBuf>, WebRootError> {
-    web_root(std::env::var_os("WEB_ROOT").as_deref())
-}
-
 /// An unset or empty value serves no files.
 ///
 /// The folder is resolved once, with symbolic links followed. The overlap
 /// check, the `index.html` check and the file server all use that resolved
-/// folder, so a `WEB_ROOT` link repointed later changes nothing until the
+/// folder, so a `http.web_root` link repointed later changes nothing until the
 /// server restarts.
 pub fn web_root(value: Option<&OsStr>) -> Result<Option<PathBuf>, WebRootError> {
     let Some(value) = value.filter(|value| !value.is_empty()) else {
@@ -166,14 +298,14 @@ pub fn web_root(value: Option<&OsStr>) -> Result<Option<PathBuf>, WebRootError> 
     Ok(Some(root))
 }
 
-/// `STORAGE_ROOT` and `WEB_ROOT` name the same folder, or one holds the other.
+/// `storage.root` and `http.web_root` name the same folder, or one holds the other.
 #[derive(Debug, PartialEq, Eq)]
 pub struct OverlapError;
 
 impl fmt::Display for OverlapError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(
-            "STORAGE_ROOT and WEB_ROOT must not overlap: the web root serves its files to anyone, so managed storage must be neither the web root, inside it, nor the folder that holds it; move one of them, then restart",
+            "storage.root and http.web_root must not overlap: the web root serves its files to anyone, so managed storage must be neither the web root, inside it, nor the folder that holds it; move one of them, then restart",
         )
     }
 }
@@ -193,13 +325,8 @@ pub fn check_overlap(storage: &StorageRoot, web_root: &Path) -> Result<(), Overl
     }
 }
 
-/// The managed storage root, when `STORAGE_ROOT` is set.
-pub fn storage_root_from_env() -> Result<Option<StorageRoot>, StorageError> {
-    storage_root(std::env::var_os("STORAGE_ROOT").as_deref())
-}
-
 /// Unset runs database-only. Set but empty or relative is an error, unlike
-/// `WEB_ROOT`, so a blank setting never silently disables storage checks.
+/// `http.web_root`, so a blank setting never silently disables storage checks.
 pub fn storage_root(value: Option<&OsStr>) -> Result<Option<StorageRoot>, StorageError> {
     value
         .map(|value| StorageRoot::new(Path::new(value)))
@@ -215,7 +342,7 @@ pub struct Origin {
     port: Option<u16>,
 }
 
-/// The origins named in `SIDEREAL_ALLOWED_ORIGINS`, beyond the request's own.
+/// The origins named in `http.allowed_origins`, beyond the request's own.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AllowedOrigins(Arc<[Origin]>);
 
@@ -262,7 +389,7 @@ impl Origin {
     }
 }
 
-/// Why `SIDEREAL_ALLOWED_ORIGINS` cannot be used. The text never holds the
+/// Why `http.allowed_origins` cannot be used. The text never holds the
 /// item, which may be a private host name.
 #[derive(Debug, PartialEq, Eq)]
 pub enum AllowedOriginsError {
@@ -273,9 +400,9 @@ pub enum AllowedOriginsError {
 impl fmt::Display for AllowedOriginsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::NotUnicode => "SIDEREAL_ALLOWED_ORIGINS must be text",
+            Self::NotUnicode => "http.allowed_origins must be text",
             Self::Malformed => {
-                "SIDEREAL_ALLOWED_ORIGINS must be a comma-separated list of http or https \
+                "http.allowed_origins must be a list of http or https \
                  origins, each a scheme and host with an optional port, and no path, \
                  trailing slash, wildcard or user name"
             }
@@ -284,11 +411,6 @@ impl fmt::Display for AllowedOriginsError {
 }
 
 impl std::error::Error for AllowedOriginsError {}
-
-/// The extra allowed origins, when `SIDEREAL_ALLOWED_ORIGINS` is set.
-pub fn allowed_origins_from_env() -> Result<AllowedOrigins, AllowedOriginsError> {
-    allowed_origins(std::env::var_os("SIDEREAL_ALLOWED_ORIGINS").as_deref())
-}
 
 /// An unset or empty value adds no origin.
 pub fn allowed_origins(value: Option<&OsStr>) -> Result<AllowedOrigins, AllowedOriginsError> {
@@ -325,7 +447,7 @@ fn listed_origin(item: &str) -> Option<Origin> {
     bare.then(|| Origin::from_url(&url)).flatten()
 }
 
-/// The peers named in `SIDEREAL_TRUSTED_PROXIES`, whose forwarded headers
+/// The peers named in `http.trusted_proxies`, whose forwarded headers
 /// the server believes. Each entry is a canonical address and its prefix
 /// length; a bare address has the full length.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -358,7 +480,7 @@ impl From<Vec<(IpAddr, u8)>> for TrustedProxies {
     }
 }
 
-/// Why `SIDEREAL_TRUSTED_PROXIES` cannot be used. The text never holds the
+/// Why `http.trusted_proxies` cannot be used. The text never holds the
 /// item, which may be a private address.
 #[derive(Debug, PartialEq, Eq)]
 pub enum TrustedProxiesError {
@@ -369,9 +491,9 @@ pub enum TrustedProxiesError {
 impl fmt::Display for TrustedProxiesError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::NotUnicode => "SIDEREAL_TRUSTED_PROXIES must be text",
+            Self::NotUnicode => "http.trusted_proxies must be text",
             Self::Malformed => {
-                "SIDEREAL_TRUSTED_PROXIES must be a comma-separated list of IPv4 or IPv6 \
+                "http.trusted_proxies must be a list of IPv4 or IPv6 \
                  addresses and CIDR ranges"
             }
         })
@@ -379,11 +501,6 @@ impl fmt::Display for TrustedProxiesError {
 }
 
 impl std::error::Error for TrustedProxiesError {}
-
-/// The trusted proxies, when `SIDEREAL_TRUSTED_PROXIES` is set.
-pub fn trusted_proxies_from_env() -> Result<TrustedProxies, TrustedProxiesError> {
-    trusted_proxies(std::env::var_os("SIDEREAL_TRUSTED_PROXIES").as_deref())
-}
 
 /// An unset or empty value trusts nobody.
 pub fn trusted_proxies(value: Option<&OsStr>) -> Result<TrustedProxies, TrustedProxiesError> {
@@ -455,6 +572,90 @@ fn seconds(value: Option<&str>) -> Result<Duration, DatabaseError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn args(values: &[&str]) -> Result<ServerArgs, UsageError> {
+        server_args(values.iter().map(OsString::from))
+    }
+
+    #[test]
+    fn the_server_reads_the_default_path_without_config() {
+        assert_eq!(
+            args(&[]),
+            Ok(ServerArgs::Run {
+                config: PathBuf::from("/etc/sidereal/sidereal.toml")
+            })
+        );
+        assert_eq!(
+            args(&["--config", "/tmp/a/sidereal.toml"]),
+            Ok(ServerArgs::Run {
+                config: PathBuf::from("/tmp/a/sidereal.toml")
+            })
+        );
+        assert_eq!(args(&["--help"]), Ok(ServerArgs::Help));
+        assert_eq!(args(&["--config", "/a", "--help"]), Ok(ServerArgs::Help));
+        for refused in [
+            &["--config"][..],
+            &["--config", "--help"],
+            &["--port", "5000"],
+            &["--config", "/a", "--config", "/b"],
+            &["--config=/a"],
+            &["serve"],
+        ] {
+            assert_eq!(args(refused), Err(UsageError), "{refused:?}");
+        }
+    }
+
+    #[test]
+    fn sidereal_config_does_not_move_the_file() {
+        const CHILD: &str = "SIDEREAL_ARGS_ENV_TEST";
+        if std::env::var_os(CHILD).is_some() {
+            assert_eq!(
+                args(&[]),
+                Ok(ServerArgs::Run {
+                    config: PathBuf::from(DEFAULT_PATH)
+                })
+            );
+            return;
+        }
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "config::tests::sidereal_config_does_not_move_the_file",
+            ])
+            .env(CHILD, "1")
+            .env("SIDEREAL_CONFIG", "/tmp/a/sidereal.toml")
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stdout)
+        );
+    }
+
+    #[test]
+    fn config_file_errors_name_the_path() {
+        let root =
+            std::env::temp_dir().join(format!("sidereal-config-file-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let missing = read_config_file(&root.join("absent.toml")).unwrap_err();
+        assert!(missing.to_string().starts_with("config file not found: "));
+        assert!(missing.to_string().contains("absent.toml"));
+        let folder = read_config_file(&root).unwrap_err().to_string();
+        assert!(
+            folder.starts_with("config file is not a regular file: "),
+            "{folder}"
+        );
+        std::fs::write(root.join("binary.toml"), b"\xff\xfe").unwrap();
+        let binary = read_config_file(&root.join("binary.toml"))
+            .unwrap_err()
+            .to_string();
+        assert!(binary.contains("binary.toml"), "{binary}");
+        std::fs::write(root.join("ok.toml"), "[http]\n").unwrap();
+        assert_eq!(read_config_file(&root.join("ok.toml")).unwrap(), "[http]\n");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn certificate_paths_are_checked_and_redacted() {
@@ -617,11 +818,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let missing = web_root(Some(root.as_os_str())).unwrap_err();
         assert_eq!(missing, WebRootError::MissingFolder);
-        assert!(missing.to_string().contains("WEB_ROOT"));
+        assert!(missing.to_string().contains("http.web_root"));
         std::fs::create_dir_all(root.join("index.html")).unwrap();
         let no_index = web_root(Some(root.as_os_str())).unwrap_err();
         assert_eq!(no_index, WebRootError::MissingIndex);
-        assert!(no_index.to_string().contains("WEB_ROOT"));
+        assert!(no_index.to_string().contains("http.web_root"));
         std::fs::remove_dir(root.join("index.html")).unwrap();
         assert_eq!(
             web_root(Some(root.as_os_str())),
@@ -683,7 +884,7 @@ mod tests {
             let error = allowed_origins(Some(OsStr::new(item))).unwrap_err();
             let message = error.to_string();
             assert!(
-                message.contains("SIDEREAL_ALLOWED_ORIGINS"),
+                message.contains("http.allowed_origins"),
                 "{item}: {message}"
             );
             assert!(!message.contains("photos.example"), "{item}: {message}");
@@ -807,7 +1008,7 @@ mod tests {
             let error = trusted_proxies(Some(OsStr::new(item))).unwrap_err();
             let message = error.to_string();
             assert!(
-                message.contains("SIDEREAL_TRUSTED_PROXIES"),
+                message.contains("http.trusted_proxies"),
                 "{item}: {message}"
             );
             assert!(!message.contains(item), "{item}: {message}");
@@ -885,7 +1086,7 @@ mod tests {
         std::fs::remove_dir_all(&parent).unwrap();
     }
 
-    /// Checks `web` resolved once, as startup resolves `WEB_ROOT`.
+    /// Checks `web` resolved once, as startup resolves `http.web_root`.
     fn overlap(storage: &Path, web: &Path) -> Result<(), OverlapError> {
         let web = std::fs::canonicalize(web).unwrap();
         check_overlap(&StorageRoot::new(storage).unwrap(), &web)
@@ -895,8 +1096,8 @@ mod tests {
     fn web_root_overlap_refuses_the_same_folder() {
         overlap_case("same", |parent| {
             let error = overlap(parent, parent).unwrap_err();
-            assert!(error.to_string().contains("STORAGE_ROOT"), "{error}");
-            assert!(error.to_string().contains("WEB_ROOT"), "{error}");
+            assert!(error.to_string().contains("storage.root"), "{error}");
+            assert!(error.to_string().contains("http.web_root"), "{error}");
         });
     }
 
@@ -927,7 +1128,7 @@ mod tests {
 
     #[test]
     fn web_root_overlap_compares_the_resolved_root_it_is_given() {
-        // Startup resolves WEB_ROOT once. A folder replaced by a link after
+        // Startup resolves http.web_root once. A folder replaced by a link after
         // that must not change which folder the check compares.
         overlap_case("resolved", |parent| {
             let parent = std::fs::canonicalize(parent).unwrap();

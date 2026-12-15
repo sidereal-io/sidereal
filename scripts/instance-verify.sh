@@ -2,10 +2,11 @@
 # Build the app image, start disposable instances from the root Compose files,
 # check them, and remove them. Run it through `mise run instance-verify`.
 #
-# The run uses its own Compose project, image, password, host port, and bind
-# directories under .workspace/instance-verify/binds. It never reads the root
-# .env or the caller's mount settings, and it removes nothing that another
-# Compose project owns. Set SIDEREAL_VERIFY_PORT when the derived port is taken.
+# The run uses its own Compose project, image, password, host port, config
+# file, and bind directories under .workspace/instance-verify. It never reads
+# the root .env, the root sidereal.toml or the caller's mount settings, and it
+# removes nothing that another Compose project owns. Set SIDEREAL_VERIFY_PORT
+# when the derived port is taken.
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 work="$root/.workspace/instance-verify"
@@ -18,15 +19,26 @@ binds="$work/binds"
 # in practice. The shorter checksum only picks the default host port.
 sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; }
 project="sidereal-verify-$(printf '%s' "$root" | sha256 | cut -c1-16)"
+# A second project, in its own folder, that has no sidereal.toml.
+nofile_project="$project-nofile"
+nofile="$work/nofile"
+# This run's own config file, a copy of the example, and the override file
+# that mounts it in place of the checkout's ./sidereal.toml.
+config="$work/sidereal.toml"
+config_target=/etc/sidereal/sidereal.toml
+override="$work/config.override.yml"
 key=$(printf '%s' "$root" | cksum | awk '{print $1}')
 port=${SIDEREAL_VERIFY_PORT:-$(expr 56000 + "$key" % 1000)}
 deadline=180
 storage=/var/lib/sidereal/storage
+web=/usr/share/sidereal/web
 marker=.sidereal-storage.json
 
 # The caller's mount selection and Compose settings never reach this run.
 unset COMPOSE_FILE COMPOSE_PATH_SEPARATOR COMPOSE_ENV_FILES COMPOSE_PROFILES \
-    SIDEREAL_STORAGE_PATH SIDEREAL_DATABASE_PATH STORAGE_ROOT POSTGRES_PASSWORD SIDEREAL_PORT
+    SIDEREAL_HOST_PORT SIDEREAL_HOST_BIND_ADDRESS SIDEREAL_HOST_STORAGE_PATH \
+    SIDEREAL_HOST_DATABASE_PATH SIDEREAL_HOST_DATABASE_TLS_PATH POSTGRES_PASSWORD DATABASE_PASSWORD \
+    SIDEREAL_STORAGE_PATH SIDEREAL_DATABASE_PATH SIDEREAL_PORT SIDEREAL_BIND_ADDRESS STORAGE_ROOT
 # Compose resolves COMPOSE_FILE from the working directory, as the guide does.
 cd "$root"
 
@@ -47,25 +59,53 @@ compose() {
 
 # settings <mode> [storage path] [database path]: write this run's .env.
 # Modes: volumes, binds, no-password, empty-password. Every mode names its
-# Compose files, so a compose.override.yml in the checkout is never loaded.
+# Compose files, so a compose.override.yml in the checkout is never loaded,
+# and every mode ends with this run's config override.
 settings() {
     case "$1" in
-        no-password) printf 'COMPOSE_FILE=compose.yml\n' >"$envfile" ;;
-        empty-password) printf 'COMPOSE_FILE=compose.yml\nPOSTGRES_PASSWORD=\n' >"$envfile" ;;
-        volumes) printf 'COMPOSE_FILE=compose.yml\nPOSTGRES_PASSWORD=%s\nSIDEREAL_PORT=%s\n' "$password" "$port" >"$envfile" ;;
+        no-password) printf 'COMPOSE_FILE=compose.yml:%s\n' "$override" >"$envfile" ;;
+        empty-password) printf 'COMPOSE_FILE=compose.yml:%s\nPOSTGRES_PASSWORD=\n' "$override" >"$envfile" ;;
+        volumes)
+            printf '%s\n' "COMPOSE_FILE=compose.yml:$override" "POSTGRES_PASSWORD=$password" \
+                "SIDEREAL_HOST_PORT=$port" >"$envfile"
+            ;;
         binds)
-            printf '%s\n' "POSTGRES_PASSWORD=$password" "SIDEREAL_PORT=$port" \
-                'COMPOSE_FILE=compose.yml:compose.storage-bind.yml:compose.database-bind.yml' \
-                "SIDEREAL_STORAGE_PATH=${2:-$binds/storage}" \
-                "SIDEREAL_DATABASE_PATH=${3:-$binds/database}" >"$envfile"
+            printf '%s\n' "POSTGRES_PASSWORD=$password" "SIDEREAL_HOST_PORT=$port" \
+                "COMPOSE_FILE=compose.yml:compose.storage-bind.yml:compose.database-bind.yml:$override" \
+                "SIDEREAL_HOST_STORAGE_PATH=${2:-$binds/storage}" \
+                "SIDEREAL_HOST_DATABASE_PATH=${3:-$binds/database}" >"$envfile"
             ;;
     esac
 }
 
-# Every container and volume that carries this run's project label.
+# example_config: make this run's config file a copy of the example. It
+# rewrites the file in place, so a running container's mount still sees it.
+example_config() {
+    cat "$root/sidereal.example.toml" >"$config"
+    chmod 644 "$config"
+}
+
+# The project without a config file, in its own folder.
+nofile_compose() {
+    docker compose --project-name "$nofile_project" --project-directory "$nofile" \
+        --env-file "$nofile/.env" -f "$nofile/compose.yml" "$@"
+}
+
+# Every container and volume that carries one of this run's project labels.
 owned() {
-    docker ps -a -q --filter "label=com.docker.compose.project=$project"
-    docker volume ls -q --filter "label=com.docker.compose.project=$project"
+    for name in "$project" "$nofile_project"; do
+        docker ps -a -q --filter "label=com.docker.compose.project=$name"
+        docker volume ls -q --filter "label=com.docker.compose.project=$name"
+    done
+}
+
+# Remove the project without a config file, and the image tag it used.
+remove_nofile() {
+    if [ -f "$nofile/compose.yml" ]; then
+        nofile_compose down --volumes --remove-orphans --timeout 10 >>"$work/down.log" 2>&1 || return 1
+    fi
+    docker image rm "$nofile_project-app" >/dev/null 2>&1 || true
+    rm -rf "$nofile"
 }
 
 # helper <dir> <command>...: run a command as root in a throwaway container
@@ -109,8 +149,8 @@ cleanup() {
     if [ "$started" = 1 ]; then
         settings binds
         if compose down --volumes --rmi local --remove-orphans --timeout 10 >"$work/down.log" 2>&1 \
-            && [ -z "$(owned)" ] && remove_binds; then
-            rm -f "$record" "$envfile"
+            && remove_nofile && [ -z "$(owned)" ] && remove_binds; then
+            rm -f "$record" "$envfile" "$config" "$override"
         else
             echo "instance-verify: cleanup of project $project failed; see $work/down.log" >&2
             status=1
@@ -153,6 +193,7 @@ held=1
 # --- Docker and Compose.
 command -v docker >/dev/null 2>&1 || fail 'Docker is not installed. Install Docker Engine or Docker Desktop'
 command -v curl >/dev/null 2>&1 || fail 'curl is not installed'
+command -v jq >/dev/null 2>&1 || fail 'jq is not installed'
 docker info >/dev/null 2>&1 || fail 'cannot reach the Docker daemon. Start Docker, then run this again'
 version=$(docker compose version --short 2>/dev/null) || fail 'Docker Compose 2.20 or newer is required'
 version=${version#v}
@@ -173,6 +214,21 @@ password=$(new_password)
 pin=$(sed -n 's/^POSTGRES_IMAGE=//p' "$root/server/postgres-image.env")
 [ -n "$pin" ] || fail 'server/postgres-image.env holds no POSTGRES_IMAGE'
 
+# --- This run's config file, and the override that mounts it.
+example_config
+cat >"$override" <<OVERRIDE
+# Written by scripts/instance-verify.sh: mount this run's own config file.
+services:
+  app:
+    volumes:
+      - type: bind
+        source: $config
+        target: $config_target
+        read_only: true
+        bind:
+          create_host_path: false
+OVERRIDE
+
 # --- Ownership. The name alone proves nothing: another checkout could still
 # hold it. Leftovers are ours only when this checkout recorded them.
 settings binds
@@ -183,6 +239,7 @@ if [ -n "$(owned)" ]; then
     say "removing what an earlier run in this checkout left behind"
     compose down --volumes --rmi local --remove-orphans --timeout 10 >"$work/down.log" 2>&1 \
         || fail "could not remove the earlier run; see $work/down.log"
+    remove_nofile || fail "could not remove the earlier run's project $nofile_project; see $work/down.log"
 fi
 # Bind directories hold container-owned data. Remove them only when this
 # checkout's record names this project, before the record is replaced.
@@ -197,6 +254,25 @@ if [ -e "$binds" ]; then
 fi
 
 # --- Checks that need no build.
+# check_config_mount: the app mounts this run's config file, read-only, and
+# never the checkout's ./sidereal.toml, and gets only POSTGRES_PASSWORD.
+check_config_mount() {
+    compose config --format json >"$work/config.json" 2>"$work/config.log" \
+        || fail "Compose could not resolve this run's configuration; see $work/config.log"
+    jq -e --arg path "$config" --arg target "$config_target" '
+        [.services.app.volumes[] | select(.target == $target)]
+        | length == 1 and .[0].type == "bind" and .[0].source == $path
+          and .[0].read_only == true and .[0].bind.create_host_path == false
+    ' "$work/config.json" >/dev/null || fail "the app would not mount this run's own $config at $config_target"
+    jq -e '(.services.app.environment | keys) == ["POSTGRES_PASSWORD"]' "$work/config.json" >/dev/null \
+        || fail 'Compose passes the app more than POSTGRES_PASSWORD'
+}
+say 'checking that the app mounts this run'"'"'s own config file'
+for mode in volumes binds; do
+    settings "$mode"
+    check_config_mount
+done
+
 say 'checking that Compose refuses a missing password'
 for value in no-password empty-password; do
     settings "$value"
@@ -224,9 +300,19 @@ mounts() {
         END { if (type != "") print type, source, target }'
 }
 
-# expect_mounts <app mount> <db mount>: check both services' resolved mounts.
+# expect_app <mounts> <storage mount> <where>: the app mounts this run's
+# config file exactly once, the storage mount, and nothing else.
+expect_app() {
+    config_line="bind $config $config_target"
+    [ "$(printf '%s\n' "$1" | grep -cFx "$config_line")" = 1 ] \
+        || fail "$3: the app does not mount $config at $config_target once: $1"
+    others=$(printf '%s\n' "$1" | grep -vFx "$config_line" || true)
+    [ "$others" = "$2" ] || fail "$3: besides its config file the app mounts $others, not $2"
+}
+
+# expect_mounts <app storage mount> <db mount>: check both services' resolved mounts.
 expect_mounts() {
-    [ "$(mounts app)" = "$1" ] || fail "the app mounts $(mounts app), not $1"
+    expect_app "$(mounts app)" "$1" 'resolved'
     [ "$(mounts db)" = "$2" ] || fail "the db mounts $(mounts db), not $2"
 }
 
@@ -235,10 +321,9 @@ named_storage="volume storage $storage"
 named_database='volume database /var/lib/postgresql'
 settings volumes
 expect_mounts "$named_storage" "$named_database"
-compose config | grep -Fxq "      STORAGE_ROOT: $storage" || fail "Compose does not set STORAGE_ROOT to $storage"
 for files in compose.yml:compose.storage-bind.yml compose.yml:compose.database-bind.yml; do
     settings binds /srv/sidereal-verify-storage /srv/sidereal-verify-database
-    sed -i.bak "s|^COMPOSE_FILE=.*|COMPOSE_FILE=$files|" "$envfile" && rm -f "$envfile.bak"
+    sed -i.bak "s|^COMPOSE_FILE=.*|COMPOSE_FILE=$files:$override|" "$envfile" && rm -f "$envfile.bak"
     case "$files" in
         *storage-bind*) expect_mounts "bind /srv/sidereal-verify-storage $storage" "$named_database" ;;
         *) expect_mounts "$named_storage" 'bind /srv/sidereal-verify-database /var/lib/postgresql' ;;
@@ -249,13 +334,15 @@ settings binds relative/storage relative/database
 expect_mounts "bind $root/relative/storage $storage" "bind $root/relative/database /var/lib/postgresql"
 for value in storage database; do
     settings binds
-    sed -i.bak "s|^SIDEREAL_$(echo "$value" | tr a-z A-Z)_PATH=.*|SIDEREAL_$(echo "$value" | tr a-z A-Z)_PATH=|" "$envfile" && rm -f "$envfile.bak"
+    name="SIDEREAL_HOST_$(echo "$value" | tr a-z A-Z)_PATH"
+    sed -i.bak "s|^$name=.*|$name=|" "$envfile" && rm -f "$envfile.bak"
     refusal=$(compose config 2>&1) && fail "Compose accepted an empty $value path"
-    case "$refusal" in *SIDEREAL_*_PATH*) ;; *) fail "the refusal does not name the empty path: $refusal" ;; esac
+    case "$refusal" in *"$name"*) ;; *) fail "the refusal does not name $name: $refusal" ;; esac
 done
 settings binds
 compose config | grep -q 'create_host_path: false' || fail 'a bind override may create its host path'
-[ "$(compose config | grep -c 'create_host_path: false')" = 2 ] || fail 'both bind overrides must refuse to create host paths'
+[ "$(compose config | grep -c 'create_host_path: false')" = 3 ] \
+    || fail 'both bind overrides and the config file mount must refuse to create host paths'
 for option in '      - ALL' '      - no-new-privileges:true'; do
     compose config | grep -Fxq -- "$option" || fail "the bind overrides lost the app option '${option#*- }'"
 done
@@ -269,15 +356,52 @@ compose build >"$work/build.log" 2>&1 || {
     fail "the image build failed; see $work/build.log"
 }
 
+app_image="$project-app"
+docker image inspect "$app_image" >/dev/null 2>&1 || fail "the build did not tag $app_image"
+
+say 'checking the image'"'"'s default config file, environment and health check'
+docker run --rm --network none --entrypoint cat "$app_image" "$config_target" >"$work/image.toml" \
+    || fail "could not read $config_target from the image"
+cmp -s "$work/image.toml" "$root/sidereal.example.toml" \
+    || fail "the image's $config_target differs from sidereal.example.toml"
+docker run --rm --network none --user 10001:10001 --entrypoint sh "$app_image" \
+    -c "test -r $config_target && ! test -w $config_target" \
+    || fail "user 10001 cannot read $config_target, or can change it"
+docker image inspect --format '{{json .Config.Env}}' "$app_image" >"$work/image-env.json"
+jq -e 'all(.[]; test("^(PORT|WEB_ROOT|STORAGE_ROOT|DATABASE_URL)=|^SIDEREAL_") | not)' \
+    "$work/image-env.json" >/dev/null || fail "the image sets a setting in its environment: $(cat "$work/image-env.json")"
+docker image inspect --format '{{json .Config.Healthcheck.Test}}' "$app_image" >"$work/image-health.json"
+jq -e 'join(" ") | contains("http://localhost:5000/readyz") and (contains("$") | not)' \
+    "$work/image-health.json" >/dev/null || fail "the health check does not ask port 5000: $(cat "$work/image-health.json")"
+
+# --- A project folder with a .env but no sidereal.toml: Compose refuses,
+# creates no app container, and creates no sidereal.toml.
+say 'checking that Compose refuses a missing sidereal.toml'
+mkdir -p "$nofile"
+cp "$root/compose.yml" "$root/compose.app.yml" "$nofile/"
+printf 'POSTGRES_PASSWORD=%s\n' "$password" >"$nofile/.env"
+docker tag "$app_image" "$nofile_project-app"
+refusal=$(nofile_compose up -d --no-build 2>&1) && fail 'Compose started without sidereal.toml'
+case "$refusal" in *sidereal.toml*) ;; *) fail "the refusal does not name sidereal.toml: $refusal" ;; esac
+[ -z "$(docker ps -a -q --filter "label=com.docker.compose.project=$nofile_project" --filter 'label=com.docker.compose.service=app')" ] \
+    || fail 'Compose created an app container without sidereal.toml'
+if [ -e "$nofile/sidereal.toml" ] || [ -L "$nofile/sidereal.toml" ]; then
+    fail 'Compose created sidereal.toml'
+fi
+remove_nofile || fail "could not remove project $nofile_project; see $work/down.log"
+
 show_state() {
     compose ps -a >&2 2>/dev/null || true
     compose logs --no-color --tail 40 >&2 2>/dev/null || true
 }
 
-# start <label>: `docker compose up --wait`, stopped after $deadline seconds.
+# start <label> [up arguments]: `docker compose up --wait`, stopped after
+# $deadline seconds.
 start() {
-    say "starting the instance ($1, at most $deadline seconds)"
-    (run=exec && compose up -d --no-build --wait) >"$work/up.log" 2>&1 &
+    label=$1
+    shift
+    say "starting the instance ($label, at most $deadline seconds)"
+    (run=exec && compose up -d --no-build --wait "$@") >"$work/up.log" 2>&1 &
     up=$!
     waited=0
     while kill -0 "$up" 2>/dev/null; do
@@ -286,7 +410,7 @@ start() {
             wait "$up" 2>/dev/null || true
             up=''
             show_state
-            fail "the instance was not healthy within $deadline seconds ($1)"
+            fail "the instance was not healthy within $deadline seconds ($label)"
         fi
         sleep 1
         waited=$((waited + 1))
@@ -297,7 +421,7 @@ start() {
         up=''
         tail -n 20 "$work/up.log" >&2
         show_state
-        fail "the instance did not start ($1)"
+        fail "the instance did not start ($label)"
     fi
 }
 
@@ -342,7 +466,7 @@ retained() {
     echo '--- pairing'
     sql 'SELECT storage_id FROM sidereal_metadata'
     echo '--- storage'
-    compose exec -T app sh -c 'cat "$STORAGE_ROOT/'"$marker"'" && echo --- && cat "$STORAGE_ROOT/sentinel"'
+    compose exec -T app sh -c "cat $storage/$marker && echo --- && cat $storage/sentinel"
 }
 
 # instance <label> <app mount> <db mount>: check a first start, then
@@ -352,12 +476,14 @@ instance() {
     # The mount check runs first, before any `down`: when it fails, the exit
     # trap's `down --volumes` still removes an unnamed volume.
     say "checking the mounts ($1)"
-    [ "$(mounted app)" = "$2" ] || fail "the app mounts $(mounted app), not $2"
+    expect_app "$(mounted app)" "$2" 'running'
+    [ "$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "'"$config_target"'"}}{{.RW}}{{end}}{{end}}' "$(compose ps -q app)")" = false ] \
+        || fail "the running app can write $config_target"
     [ "$(mounted db)" = "$3" ] || fail "the db mounts $(mounted db), not $3"
 
     say "checking the home page and the health probes ($1)"
     page=$(fetch /) || fail 'the home page did not load'
-    [ "$page" = "$(compose exec -T app sh -c 'cat "$WEB_ROOT/index.html"')" ] || fail 'the home page is not index.html'
+    [ "$page" = "$(compose exec -T app cat "$web/index.html")" ] || fail 'the home page is not index.html'
     curl -fsSI --max-time 5 "http://127.0.0.1:$port/" | grep -iq '^content-type: text/html' \
         || fail 'the home page is not text/html'
     [ "$(fetch /healthz)" = '{"status":"ok"}' ] || fail '/healthz did not return {"status":"ok"}'
@@ -451,6 +577,33 @@ compose down --volumes --timeout 10 >"$work/down.log" 2>&1 || fail "docker compo
 settings volumes
 instance 'named volumes' "volume ${project}_storage $storage" "volume ${project}_database /var/lib/postgresql"
 preview 'named volumes'
+
+# --- A trusted proxy set in sidereal.toml, then removed: each change takes
+# effect after `docker compose up -d --force-recreate --wait app`.
+# forwarded: the status of a request from 127.0.0.1 with a forwarded header.
+forwarded() {
+    compose exec -T app curl -s -o /dev/null -w '%{http_code}' --max-time 5 \
+        -H 'X-Forwarded-For: 203.0.113.9' http://127.0.0.1:5000/healthz
+}
+say 'checking that a trusted proxy in sidereal.toml takes effect, and so does its removal'
+sed 's|^# trusted_proxies = .*|trusted_proxies = ["127.0.0.1"]|' "$root/sidereal.example.toml" >"$config"
+grep -Fqx 'trusted_proxies = ["127.0.0.1"]' "$config" || fail 'could not set trusted_proxies in the scratch config file'
+start 'trusted proxy set' --force-recreate app
+[ "$(forwarded)" = 200 ] || fail 'a forwarded request from the trusted proxy was not answered 200'
+example_config
+start 'trusted proxy removed' --force-recreate app
+[ "$(forwarded)" = 400 ] || fail 'a forwarded request was not refused after the proxy was removed'
+
+# --- The recovery command runs while the app is stopped, in a one-off
+# container with the app's mounts and environment.
+say 'checking the recovery command while the app is stopped'
+compose stop app >"$work/stop.log" 2>&1 || fail 'could not stop the app'
+new_password | compose run --rm --no-deps -T app siderealctl reset-admin-password \
+    --username verify --password-stdin >"$work/recovery.log" 2>&1 \
+    || fail "siderealctl did not reset the password with the app stopped; see $work/recovery.log"
+[ -z "$(docker ps -q --filter "label=com.docker.compose.project=$project" --filter 'label=com.docker.compose.service=app')" ] \
+    || fail 'the recovery command left the app running'
+start 'after recovery'
 
 # --- The app stays alive through a real database outage and recovers in place.
 say 'checking database outage and recovery'

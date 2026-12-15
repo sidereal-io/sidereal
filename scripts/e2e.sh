@@ -6,13 +6,15 @@
 # Each run makes its own stack and removes it afterwards:
 #   - a new database, sidereal_test_e2e_<random>, made through the
 #     fixture's test role;
-#   - a run folder from mktemp -d, holding an empty storage/ folder (the
-#     server's STORAGE_ROOT), one log for each server start (server-1.log,
-#     server-2.log, ...), server.pid and a ready-<n> file after each
-#     restart;
+#   - a run folder from mktemp -d, holding the server's sidereal.toml, an
+#     empty storage/ folder (the server's storage.root), one log for each
+#     server start (server-1.log, server-2.log, ...), server.pid and a
+#     ready-<n> file after each restart;
 #   - its own server and Vite, on ports derived from the checkout.
-# It never reuses a running `mise run dev`, and ignores an inherited
-# DATABASE_URL, STORAGE_ROOT and WEB_ROOT.
+# It never reuses a running `mise run dev`. The server takes its settings
+# only from the run's sidereal.toml: exported override variables, such as
+# SIDEREAL_DATABASE_URL, and old names, such as DATABASE_URL and
+# STORAGE_ROOT, never reach it.
 #
 # A browser test restarts the server by sending SIGUSR1 to the process id
 # in SIDEREAL_E2E_RUNNER_PID; it waits for ready-<n> in
@@ -22,7 +24,12 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 cd "$root"
 . "$root/scripts/e2e-lib.sh"
 
-unset DATABASE_URL STORAGE_ROOT WEB_ROOT
+unset SIDEREAL_HTTP_PORT SIDEREAL_HTTP_WEB_ROOT SIDEREAL_HTTP_ALLOWED_ORIGINS \
+  SIDEREAL_HTTP_TRUSTED_PROXIES SIDEREAL_DATABASE_URL \
+  SIDEREAL_DATABASE_STARTUP_TIMEOUT_SECONDS SIDEREAL_DATABASE_MIGRATION_TIMEOUT_SECONDS \
+  SIDEREAL_STORAGE_ROOT DATABASE_URL WEB_ROOT STORAGE_ROOT PORT \
+  DATABASE_STARTUP_TIMEOUT_SECONDS DATABASE_MIGRATION_TIMEOUT_SECONDS \
+  SIDEREAL_TRUSTED_PROXIES SIDEREAL_ALLOWED_ORIGINS
 e2e_ports "$root"
 server_port=$e2e_server_port
 web_port=$e2e_web_port
@@ -60,8 +67,8 @@ restart_requested=
 # its own log, and records its process id.
 start_server() {
   starts=$((starts + 1))
-  PORT=$server_port DATABASE_URL=$database_url STORAGE_ROOT=$run_dir/storage \
-    server/target/debug/sidereal-server >"$run_dir/server-$starts.log" 2>&1 &
+  server/target/debug/sidereal-server --config "$run_dir/sidereal.toml" \
+    >"$run_dir/server-$starts.log" 2>&1 &
   server_pid=$!
   echo "$server_pid" >"$run_dir/server.pid"
   if ! wait_for_server "$server_pid" "$run_dir/server-$starts.log" "$server_port"; then
@@ -140,6 +147,24 @@ if ! db_name=$(sh server/scripts/db-fixture.sh e2e-db-create); then
   finish 1
 fi
 database_url=$(sh server/scripts/db-fixture.sh e2e-db-url "$db_name")
+# The run folder goes into a TOML string as written, where a quote or a
+# backslash would break it and a dollar sign could start a reference.
+case "$run_dir" in
+  *'"'* | *'\'* | *'$'*)
+    echo "e2e: the run folder $run_dir holds a quote, a backslash or a dollar sign; set TMPDIR to a plainer folder" >&2
+    finish 1
+    ;;
+esac
+cat >"$run_dir/sidereal.toml" <<EOF || finish 1
+[http]
+port = $server_port
+
+[database]
+url = "$database_url"
+
+[storage]
+root = "$run_dir/storage"
+EOF
 echo "e2e: database $db_name, run folder $run_dir, server port $server_port, web port $web_port" >&2
 
 start_server || finish 1

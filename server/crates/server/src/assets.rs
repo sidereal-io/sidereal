@@ -75,7 +75,7 @@ pub struct Library {
 }
 
 impl Library {
-    /// The production Registry, with `objects` when `STORAGE_ROOT` is set.
+    /// The production Registry, with `objects` when `storage.root` is set.
     ///
     /// # Panics
     ///

@@ -1,5 +1,5 @@
-//! Check the web and storage roots, then initialize PostgreSQL and pair
-//! storage, before binding any HTTP listener.
+//! Read `sidereal.toml`, check the web and storage roots, then initialize
+//! PostgreSQL and pair storage, before binding any HTTP listener.
 use sidereal_core::{
     database::{initialize, initialize_with_storage},
     storage::objects::ObjectStore,
@@ -11,35 +11,65 @@ use sidereal_server::{
     },
     app_with_library,
     config::{
-        allowed_origins_from_env, check_overlap, storage_root_from_env, trusted_proxies_from_env,
-        web_root_from_env, DatabaseConfig,
+        check_config_outside, check_overlap, read_config_file, server_args,
+        settings::{read_reference, Settings},
+        storage_root, web_root, DatabaseConfig, ServerArgs, UsageError, SERVER_USAGE,
     },
     storage::cleanup_lines,
     with_trusted_proxies, with_web_root, Library, Log, Tuning,
 };
-use std::net::SocketAddr;
+use std::{net::SocketAddr, path::Path};
 
 #[tokio::main]
 async fn main() {
-    if let Err(error) = run().await {
+    // The command line is checked before any setting is read.
+    let config = match server_args(std::env::args_os().skip(1)) {
+        Ok(ServerArgs::Run { config }) => config,
+        Ok(ServerArgs::Help) => {
+            print!("{SERVER_USAGE}");
+            return;
+        }
+        Err(UsageError) => {
+            eprint!("{SERVER_USAGE}");
+            std::process::exit(2);
+        }
+    };
+    if let Err(error) = run(&config).await {
         eprintln!("{error}");
         std::process::exit(1);
     }
 }
 
-async fn run() -> Result<(), Box<dyn std::error::Error>> {
+async fn run(config_file: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let text = read_config_file(config_file)?;
+    let settings = Settings::load(
+        config_file,
+        &text,
+        &|name| std::env::var_os(name),
+        &read_reference,
+    )?;
+    // Before the database connection, which may then fail: the names show
+    // where a setting came from, and never the values.
+    if !settings.overrides.is_empty() {
+        eprintln!(
+            "settings from the environment: {}",
+            settings.overrides.join(", ")
+        );
+    }
     // A start that cannot serve its web shell or reach its storage directory
     // must not change the database first.
     // Both folders are resolved once, here, and only the resolved folders
     // are used from now on.
-    let web_root = web_root_from_env()?;
-    let storage = storage_root_from_env()?;
+    let web_root = web_root(settings.web_root.as_deref().map(Path::as_os_str))?;
+    let storage = storage_root(settings.storage_root.as_deref().map(Path::as_os_str))?;
     if let (Some(storage), Some(web_root)) = (&storage, &web_root) {
         check_overlap(storage, web_root)?;
     }
-    let allowed_origins = allowed_origins_from_env()?;
-    let trusted_proxies = trusted_proxies_from_env()?;
-    let config = DatabaseConfig::from_env()?;
+    if let Some(web_root) = &web_root {
+        check_config_outside(config_file, web_root)?;
+    }
+    let (allowed_origins, trusted_proxies) = (settings.allowed_origins, settings.trusted_proxies);
+    let config = DatabaseConfig::from_settings(&settings.database)?;
     let (options, startup, migration) = (
         config.options,
         config.startup_timeout,
@@ -75,11 +105,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     if database.claim_open().await == Ok(true) {
         eprintln!("instance unclaimed: open the web shell and claim it");
     }
-    let port = std::env::var("PORT")
-        .ok()
-        .and_then(|port| port.parse().ok())
-        .unwrap_or(5000);
-    let addr = SocketAddr::from(([0, 0, 0, 0], port));
+    let addr = SocketAddr::from(([0, 0, 0, 0], settings.port));
     let listener = match tokio::net::TcpListener::bind(addr).await {
         Ok(listener) => listener,
         Err(error) => {

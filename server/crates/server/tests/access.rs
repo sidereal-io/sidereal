@@ -25,7 +25,7 @@ mod test_support;
 use test_support::TestDatabase;
 
 mod common;
-use common::WebRoot;
+use common::{quote, ConfigFile, WebRoot};
 
 const PASSWORD: &str = "correct-horse-battery";
 
@@ -862,7 +862,7 @@ mod origin {
 mod untrusted_proxy {
     use super::*;
 
-    const REFUSED: &str = r#"{"error":"untrusted proxy: set SIDEREAL_TRUSTED_PROXIES"}"#;
+    const REFUSED: &str = r#"{"error":"untrusted proxy: set http.trusted_proxies"}"#;
 
     async fn sessions(db: &TestDatabase) -> i64 {
         let mut conn = PgConnection::connect_with(&db.options).await.unwrap();
@@ -1065,6 +1065,7 @@ mod secure_cookie {
 
 /// A running server binary, killed when the test ends.
 mod spawned {
+    use super::common::{quote, ConfigFile};
     use super::TestDatabase;
     use sqlx::ConnectOptions;
     use std::{
@@ -1077,6 +1078,7 @@ mod spawned {
     pub struct Server {
         child: Child,
         pub port: u16,
+        _config: ConfigFile,
     }
 
     impl Server {
@@ -1085,28 +1087,36 @@ mod spawned {
             Self::ready_with(db, &[])
         }
 
-        /// Start the server with extra environment variables and wait until
-        /// `/readyz` answers ready.
-        pub fn ready_with(db: &TestDatabase, env: &[(&str, &str)]) -> Self {
+        /// Start the server with extra settings in its config file, each a
+        /// dotted key and a TOML value, and wait until `/readyz` answers
+        /// ready.
+        pub fn ready_with(db: &TestDatabase, extra: &[(&str, &str)]) -> Self {
             let port = std::net::TcpListener::bind("127.0.0.1:0")
                 .unwrap()
                 .local_addr()
                 .unwrap()
-                .port();
-            let child = Command::new(env!("CARGO_BIN_EXE_sidereal-server"))
-                .env("DATABASE_URL", db.options.to_url_lossy().to_string())
-                .env("PORT", port.to_string())
-                .env("DATABASE_STARTUP_TIMEOUT_SECONDS", "10")
-                .env_remove("WEB_ROOT")
-                .env_remove("STORAGE_ROOT")
-                .env_remove("SIDEREAL_ALLOWED_ORIGINS")
-                .env_remove("SIDEREAL_TRUSTED_PROXIES")
-                .envs(env.iter().copied())
+                .port()
+                .to_string();
+            let url = quote(db.options.to_url_lossy().as_str());
+            let mut settings = vec![
+                ("http.port", port.as_str()),
+                ("database.url", url.as_str()),
+                ("database.startup_timeout_seconds", "10"),
+            ];
+            settings.extend_from_slice(extra);
+            let port: u16 = port.parse().unwrap();
+            let config = ConfigFile::new(&settings);
+            let child = config
+                .command(env!("CARGO_BIN_EXE_sidereal-server"))
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .spawn()
                 .unwrap();
-            let mut server = Self { child, port };
+            let mut server = Self {
+                child,
+                port,
+                _config: config,
+            };
             let deadline = Instant::now() + Duration::from_secs(20);
             while !server
                 .request("GET", "/readyz", None)
@@ -1293,20 +1303,21 @@ mod lifetime {
 mod allowed_origins_at_start {
     use super::*;
     use sqlx::ConnectOptions;
-    use std::{
-        process::{Command, Stdio},
-        time::Instant,
-    };
+    use std::{process::Stdio, time::Instant};
 
     #[tokio::test]
     async fn a_malformed_item_stops_the_server_before_the_database() {
         let db = TestDatabase::new();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_sidereal-server"))
-            .env("DATABASE_URL", db.options.to_url_lossy().to_string())
-            .env("PORT", "0")
-            .env_remove("WEB_ROOT")
-            .env_remove("STORAGE_ROOT")
-            .env("SIDEREAL_ALLOWED_ORIGINS", "https://distinctive.example/")
+        let config = ConfigFile::new(&[
+            ("http.port", "0"),
+            (
+                "http.allowed_origins",
+                r#"["https://distinctive.example/"]"#,
+            ),
+            ("database.url", &quote(db.options.to_url_lossy().as_str())),
+        ]);
+        let mut child = config
+            .command(env!("CARGO_BIN_EXE_sidereal-server"))
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
@@ -1322,7 +1333,7 @@ mod allowed_origins_at_start {
         let output = child.wait_with_output().unwrap();
         assert!(!output.status.success());
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains("SIDEREAL_ALLOWED_ORIGINS"), "{stderr}");
+        assert!(stderr.contains("http.allowed_origins"), "{stderr}");
         assert!(!stderr.contains("distinctive"), "{stderr}");
         let mut conn = PgConnection::connect_with(&db.options).await.unwrap();
         let tables: i64 = sqlx::query_scalar(
@@ -1340,8 +1351,8 @@ mod allowed_origins_at_start {
         let server = spawned::Server::ready_with(
             &db,
             &[(
-                "SIDEREAL_ALLOWED_ORIGINS",
-                "https://photos.example, http://localhost:5173",
+                "http.allowed_origins",
+                r#"["https://photos.example", "http://localhost:5173"]"#,
             )],
         );
         let body = credentials("sam", PASSWORD);
@@ -1356,21 +1367,18 @@ mod allowed_origins_at_start {
 mod spawned_trusted_proxy {
     use super::*;
     use sqlx::ConnectOptions;
-    use std::{
-        process::{Command, Stdio},
-        time::Instant,
-    };
+    use std::{process::Stdio, time::Instant};
 
     #[tokio::test]
     async fn spawned_trusted_proxy_malformed_item_stops_the_server_before_the_database() {
         let db = TestDatabase::new();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_sidereal-server"))
-            .env("DATABASE_URL", db.options.to_url_lossy().to_string())
-            .env("PORT", "0")
-            .env_remove("WEB_ROOT")
-            .env_remove("STORAGE_ROOT")
-            .env_remove("SIDEREAL_ALLOWED_ORIGINS")
-            .env("SIDEREAL_TRUSTED_PROXIES", "proxy.example")
+        let config = ConfigFile::new(&[
+            ("http.port", "0"),
+            ("http.trusted_proxies", r#"["proxy.example"]"#),
+            ("database.url", &quote(db.options.to_url_lossy().as_str())),
+        ]);
+        let mut child = config
+            .command(env!("CARGO_BIN_EXE_sidereal-server"))
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
@@ -1386,7 +1394,7 @@ mod spawned_trusted_proxy {
         let output = child.wait_with_output().unwrap();
         assert!(!output.status.success());
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains("SIDEREAL_TRUSTED_PROXIES"), "{stderr}");
+        assert!(stderr.contains("http.trusted_proxies"), "{stderr}");
         assert!(!stderr.contains("proxy.example"), "{stderr}");
         let mut conn = PgConnection::connect_with(&db.options).await.unwrap();
         let tables: i64 = sqlx::query_scalar(
@@ -1401,7 +1409,8 @@ mod spawned_trusted_proxy {
     #[tokio::test]
     async fn spawned_trusted_proxy_over_https_gets_a_secure_cookie() {
         let db = TestDatabase::new();
-        let server = spawned::Server::ready_with(&db, &[("SIDEREAL_TRUSTED_PROXIES", "127.0.0.1")]);
+        let server =
+            spawned::Server::ready_with(&db, &[("http.trusted_proxies", r#"["127.0.0.1"]"#)]);
         let body = credentials("sam", PASSWORD);
         let claimed = server.request("POST", "/api/claim", Some(&body)).unwrap();
         assert!(claimed.starts_with("HTTP/1.1 201"), "{claimed}");

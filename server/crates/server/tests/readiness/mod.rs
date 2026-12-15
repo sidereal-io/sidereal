@@ -10,6 +10,7 @@ use test_support::{Relay, RelayMode};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 struct Server {
+    _config: ConfigFile,
     child: Child,
     port: u16,
     lines: Arc<Mutex<Vec<String>>>,
@@ -18,11 +19,9 @@ struct Server {
 
 impl Server {
     async fn start(options: sqlx::postgres::PgConnectOptions) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_sidereal-server"))
-            .env("DATABASE_URL", options.to_url_lossy().as_str())
-            .env("PORT", "0")
-            .env_remove("WEB_ROOT")
-            .env_remove("STORAGE_ROOT")
+        let config = ConfigFile::database(options.to_url_lossy().as_str());
+        let mut child = config
+            .command(SERVER)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -49,6 +48,7 @@ impl Server {
             }
         });
         let mut server = Self {
+            _config: config,
             child,
             port: 0,
             lines,

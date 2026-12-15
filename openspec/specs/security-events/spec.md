@@ -85,7 +85,7 @@ In a `security event:` line, these fields SHALL hold these values:
 - `user_agent`: the request's `User-Agent` header, left out when the request has none.
 
 #### Scenario: An unresolved client address
-- **WHEN** the server started with `SIDEREAL_TRUSTED_PROXIES=172.18.0.1` and a request from `172.18.0.1` with `X-Forwarded-For: garbage` fails sign-in
+- **WHEN** the server started with `http.trusted_proxies = ["172.18.0.1"]` and a request from `172.18.0.1` with `X-Forwarded-For: garbage` fails sign-in
 - **THEN** the new line holds `kind=sign_in` and `outcome=wrong_credentials` and has no `client_address` field
 
 ### Requirement: The sessions and retry fields carry counts

@@ -131,7 +131,7 @@ impl Instance {
         self.lines.lock().unwrap().clone()
     }
 
-    /// A server started without `STORAGE_ROOT`.
+    /// A server started without `storage.root`.
     async fn without_storage() -> Self {
         let db = TestDatabase::new();
         let database = initialize(db.options.clone(), SECONDS, SECONDS)
@@ -1480,7 +1480,7 @@ mod original {
         let instance = Instance::new().await;
         let (id, _) = instance.uploaded("nebula.png", PNG).await;
         // The same database and session, served by a server started
-        // without STORAGE_ROOT.
+        // without storage.root.
         let database =
             sidereal_core::database::Database::open(instance.db.options.clone(), SECONDS)
                 .await
@@ -1896,7 +1896,7 @@ mod web_fallback {
     const INDEX: &str = "<!doctype html><title>first build</title>";
 
     /// A signed-in instance whose storage is `storage` and whose web shell
-    /// is served from `web`, resolved as startup resolves `WEB_ROOT`.
+    /// is served from `web`, resolved as startup resolves `http.web_root`.
     async fn serving(storage: &Path, web: &Path) -> Instance {
         let db = TestDatabase::new();
         let root = StorageRoot::new(storage).unwrap();

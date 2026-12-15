@@ -20,6 +20,14 @@ for port in 5000 5901 5902; do
   fi
 done
 
+# The server takes its settings only from the check's sidereal.toml.
+unset SIDEREAL_HTTP_PORT SIDEREAL_HTTP_WEB_ROOT SIDEREAL_HTTP_ALLOWED_ORIGINS \
+  SIDEREAL_HTTP_TRUSTED_PROXIES SIDEREAL_DATABASE_URL \
+  SIDEREAL_DATABASE_STARTUP_TIMEOUT_SECONDS SIDEREAL_DATABASE_MIGRATION_TIMEOUT_SECONDS \
+  SIDEREAL_STORAGE_ROOT DATABASE_URL WEB_ROOT STORAGE_ROOT PORT \
+  DATABASE_STARTUP_TIMEOUT_SECONDS DATABASE_MIGRATION_TIMEOUT_SECONDS \
+  SIDEREAL_TRUSTED_PROXIES SIDEREAL_ALLOWED_ORIGINS
+
 cargo build -p sidereal-server --manifest-path server/Cargo.toml
 (cd web && pnpm install --frozen-lockfile --reporter=append-only)
 
@@ -42,8 +50,14 @@ trap 'exit 143' TERM HUP
 
 fx=$(mktemp -d "${TMPDIR:-/tmp}/dev-proxy-check.XXXXXX")
 db_name=$(sh server/scripts/db-fixture.sh e2e-db-create)
-DATABASE_URL=$(sh server/scripts/db-fixture.sh e2e-db-url "$db_name") PORT=5901 \
-  server/target/debug/sidereal-server >"$fx/server.log" 2>&1 &
+cat >"$fx/sidereal.toml" <<EOF
+[http]
+port = 5901
+
+[database]
+url = "$(sh server/scripts/db-fixture.sh e2e-db-url "$db_name")"
+EOF
+server/target/debug/sidereal-server --config "$fx/sidereal.toml" >"$fx/server.log" 2>&1 &
 server_pid=$!
 wait_for_server "$server_pid" "$fx/server.log" 5901 || {
   cat "$fx/server.log" >&2

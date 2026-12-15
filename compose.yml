@@ -1,5 +1,6 @@
 # A private Sidereal instance: the app and its PostgreSQL database.
-# Settings come from .env. See .env.example and docs/install.md.
+# Host settings come from .env, and the app's settings from sidereal.toml.
+# See .env.example, sidereal.example.toml and docs/install.md.
 services:
   app:
     extends:
@@ -8,8 +9,10 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    # The only variable the app gets. sidereal.toml references it inside
+    # database.url, so the password stays in the private .env.
     environment:
-      DATABASE_URL: postgres://sidereal:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/sidereal?sslmode=disable
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
 
   db:
     # A copy of POSTGRES_IMAGE in server/postgres-image.env. Change both

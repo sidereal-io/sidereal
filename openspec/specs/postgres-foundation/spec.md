@@ -8,12 +8,12 @@ Sam can start Sidereal against a dedicated PostgreSQL database and retain its mi
 
 ### Requirement: Explicit database configuration
 
-The server SHALL require `DATABASE_URL` for a dedicated PostgreSQL 18 database. It SHALL reject missing, malformed, or unsupported configuration before database writes.
+The server SHALL require `database.url` for a dedicated PostgreSQL 18 database. It SHALL reject missing, malformed, or unsupported configuration before database writes.
 Errors SHALL identify the failure category without exposing credentials, connection strings, or raw database errors.
 
 #### Scenario: Missing configuration
-- **WHEN** Sam starts the server without `DATABASE_URL`
-- **THEN** the process exits unsuccessfully and reports missing database configuration
+- **WHEN** Sam starts the server with a config file that has no `database.url`, and no `SIDEREAL_DATABASE_URL` in the environment
+- **THEN** the process exits unsuccessfully and reports missing database configuration, naming `database.url`
 
 #### Scenario: Unsupported PostgreSQL
 - **WHEN** Sam connects to PostgreSQL with a major version other than 18
@@ -26,7 +26,7 @@ Errors SHALL identify the failure category without exposing credentials, connect
 ### Requirement: Database deadlines are configurable and bounded
 
 The server SHALL exit unsuccessfully when startup exceeds its configured connection deadline, defaulting to 30 seconds.
-`DATABASE_STARTUP_TIMEOUT_SECONDS` and `DATABASE_MIGRATION_TIMEOUT_SECONDS` SHALL accept positive seconds and default to 30.
+`database.startup_timeout_seconds` and `database.migration_timeout_seconds` SHALL accept a positive whole number of seconds and default to 30.
 Invalid timeout values SHALL fail before connecting.
 
 #### Scenario: Unavailable database
@@ -251,19 +251,27 @@ When startup cannot open its database connection, the server SHALL report which 
 
 #### Scenario: PostgreSQL is not running
 
-- **WHEN** Sam starts the server with `DATABASE_URL` naming a loopback port where nothing listens
+- **WHEN** Sam starts the server with `database.url` naming a loopback port where nothing listens
 - **THEN** the process exits unsuccessfully
-- **AND** its output starts with `database unreachable`
+- **AND** a line of its stderr starts with `database unreachable`
 
 #### Scenario: The host name does not resolve
 
-- **WHEN** Sam starts the server with a `DATABASE_URL` host under the `.invalid` domain
-- **THEN** the process exits unsuccessfully and its output starts with `database unreachable`
+- **WHEN** Sam starts the server with a `database.url` host under the `.invalid` domain
+- **THEN** the process exits unsuccessfully and a line of its stderr starts with `database unreachable`
 
 #### Scenario: The host never answers
 
 - **WHEN** Sam starts the server against a listener that accepts TCP connections but never replies, with a 1-second startup deadline
-- **THEN** the process exits unsuccessfully within 1.25 seconds and its output starts with `database unreachable`
+- **THEN** the process exits unsuccessfully within 1.25 seconds and a line of its stderr starts with `database unreachable`
+
+#### Scenario: An override and an unreachable database
+
+- **GIVEN** `SIDEREAL_DATABASE_URL` set to a URL naming a loopback port where nothing listens, and a valid config file
+- **WHEN** Sam starts the server
+- **THEN** the process exits unsuccessfully
+- **AND** a line of its stderr names `SIDEREAL_DATABASE_URL` as an override, and a later line starts with `database unreachable`
+- **AND** stderr does not contain the URL
 
 ### Requirement: A TLS or missing-database failure names its cause
 
@@ -277,13 +285,13 @@ A verified TLS mode with a trusted certificate SHALL still start.
 #### Scenario: The certificate does not verify
 
 - **WHEN** the database presents an untrusted certificate, or a certificate for another host, with `sslmode=verify-full`
-- **THEN** startup fails with output that starts with `database TLS verification failed`
+- **THEN** startup fails and a line of its stderr starts with `database TLS verification failed`
 - **AND** database objects and rows remain unchanged
 
 #### Scenario: The database name is wrong
 
 - **WHEN** Sam starts the server with valid credentials and a database name that does not exist
-- **THEN** the process exits unsuccessfully and its output starts with `database does not exist`
+- **THEN** the process exits unsuccessfully and a line of its stderr starts with `database does not exist`
 
 #### Scenario: A trusted CA certificate verifies
 
@@ -300,7 +308,7 @@ A deadline that expires after the connection opens SHALL keep the existing `data
 #### Scenario: The deadline expires after the connection opens
 
 - **WHEN** another session holds an exclusive lock on the migration table and Sam starts the server with a 1-second startup deadline
-- **THEN** the process exits unsuccessfully and its output starts with `database startup deadline exceeded`
+- **THEN** the process exits unsuccessfully and a line of its stderr starts with `database startup deadline exceeded`
 
 ### Requirement: A connection lost during startup checks is unreachable
 
@@ -309,7 +317,7 @@ A connection lost while startup checks ownership or migration history SHALL be r
 #### Scenario: PostgreSQL ends the session during startup
 
 - **WHEN** startup is reading migration history and PostgreSQL ends its session with SQLSTATE `57P01`
-- **THEN** the process exits unsuccessfully and its output starts with `database unreachable`
+- **THEN** the process exits unsuccessfully and a line of its stderr starts with `database unreachable`
 
 ### Requirement: Connection failure messages stay redacted
 
@@ -319,20 +327,28 @@ A failed connection SHALL leave database objects and rows unchanged.
 #### Scenario: The password is wrong
 
 - **WHEN** Sam starts the server with a distinctive wrong password for an existing role
-- **THEN** the process exits unsuccessfully and its output starts with `database login rejected`
-- **AND** the output contains neither that password nor the connection string
+- **THEN** the process exits unsuccessfully and a line of its stderr starts with `database login rejected`
+- **AND** stderr contains neither that password nor the connection string
+
+#### Scenario: An override sets a URL with a wrong password
+
+- **GIVEN** a config file whose `database.url` names a reachable database, and `SIDEREAL_DATABASE_URL` set to the same URL with a distinctive wrong password
+- **WHEN** Sam starts the server
+- **THEN** the process exits unsuccessfully
+- **AND** a line of its stderr names `SIDEREAL_DATABASE_URL` as an override, and a later line starts with `database login rejected`
+- **AND** stderr contains neither that password nor either URL
 
 ### Requirement: Certificate files are checked before connecting
 
 Before it connects, startup SHALL read every certificate or key file that the configuration names.
-That includes `sslrootcert`, `sslcert`, and `sslkey` in `DATABASE_URL`, and the `PGSSLROOTCERT`, `PGSSLCERT`, and `PGSSLKEY` environment variables.
+That includes `sslrootcert`, `sslcert`, and `sslkey` in `database.url`, and the `PGSSLROOTCERT`, `PGSSLCERT`, and `PGSSLKEY` environment variables.
 A certificate given inline as PEM text needs no file.
 When a named file is missing, cannot be read, is not a regular file, or is too large, startup SHALL fail without opening a database connection.
 
 #### Scenario: The CA path cannot be read
 
 - **WHEN** Sam starts the server with `sslrootcert` naming a directory
-- **THEN** the process exits unsuccessfully and its output starts with `database TLS certificate file unreadable`
+- **THEN** the process exits unsuccessfully and a line of its stderr starts with `database TLS certificate file unreadable`
 
 ### Requirement: Only a small regular file passes the certificate check
 
@@ -341,7 +357,7 @@ The certificate file check SHALL accept only regular files of at most 1 MiB, and
 #### Scenario: The CA path is a named pipe
 
 - **WHEN** Sam starts the server with `sslrootcert` naming a named pipe that nothing writes to
-- **THEN** the process exits unsuccessfully within 1 second and its output starts with `database TLS certificate file unreadable`
+- **THEN** the process exits unsuccessfully within 1 second and a line of its stderr starts with `database TLS certificate file unreadable`
 
 ### Requirement: An unreadable certificate file has one redacted message
 
@@ -351,8 +367,8 @@ The message SHALL NOT contain the path or any file content.
 #### Scenario: The CA file is missing
 
 - **WHEN** Sam starts the server with `sslmode=verify-full` and `sslrootcert` naming a file that does not exist
-- **THEN** the process exits unsuccessfully and its output starts with `database TLS certificate file unreadable`
-- **AND** the output does not contain the configured path
+- **THEN** the process exits unsuccessfully and a line of its stderr starts with `database TLS certificate file unreadable`
+- **AND** stderr does not contain the configured path
 
 ### Requirement: Readiness changes are logged
 

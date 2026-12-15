@@ -1,13 +1,16 @@
 //! `siderealctl`, the operator's command line on the box. Every database effect
 //! is a `core` method the HTTP routes could also call.
-use crate::config::DatabaseConfig;
+use crate::config::{settings::DEFAULT_PATH, DatabaseConfig};
 use args::{Options, Parsed, Usage, USAGE};
 use prompts::{Refusal, State};
 use sidereal_core::{
     access::{ClaimError, Reset, ResetError, Source, Unavailable},
-    database::{Database, DatabaseError},
+    database::Database,
 };
-use std::io::{self, Write};
+use std::{
+    io::{self, Write},
+    path::Path,
+};
 
 pub mod args;
 pub mod prompts;
@@ -25,11 +28,13 @@ pub trait Terminal {
 }
 
 /// Run one command line and answer its exit status: 0 done, 1 refused, 2 a
-/// usage error. `config` is read only once the command line is accepted, so
-/// help and usage never need a database.
+/// usage error. `config` loads the database settings from the config file it
+/// is given: the file `--config` names, or `/etc/sidereal/sidereal.toml`. It
+/// is called only once the command line is accepted, so help and usage never
+/// need a config file or a database.
 pub async fn run(
     args: impl IntoIterator<Item = String>,
-    config: impl FnOnce() -> Result<DatabaseConfig, DatabaseError>,
+    config: impl FnOnce(&Path) -> Result<DatabaseConfig, Box<dyn std::error::Error>>,
     terminal: &mut impl Terminal,
     out: &mut impl Write,
     err: &mut impl Write,
@@ -42,10 +47,15 @@ pub async fn run(
         Ok(Parsed::ResetAdminPassword(options)) => options,
         Err(Usage(message)) => return usage(err, &message),
     };
-    let database = match config() {
-        Ok(config) => Database::open(config.options, config.startup_timeout).await,
-        Err(error) => Err(error),
+    let file = options
+        .config
+        .as_deref()
+        .unwrap_or_else(|| Path::new(DEFAULT_PATH));
+    let config = match config(file) {
+        Ok(config) => config,
+        Err(error) => return refuse(err, &error.to_string()),
     };
+    let database = Database::open(config.options, config.startup_timeout).await;
     let database = match database {
         Ok(database) => database,
         Err(error) => return refuse(err, &error.to_string()),

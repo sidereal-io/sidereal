@@ -1,7 +1,7 @@
 ---
 id: adrs-adr007
 date: 2026-08-18
-amended: 2026-11-15
+amended: 2026-12-13
 status: accepted
 title: 'ADR007: Security and Plugin Trust Model'
 description: Architecture Decision Record (ADR) for the v2 trust boundary — built-in single-user authentication and explicit, per-install plugin capability grants.
@@ -66,6 +66,10 @@ Immich's default, trusting private ranges without a setting, was weighed and dro
 A table of security events was planned and dropped. Home Assistant, Frigate and Immich were compared, and none keeps a durable history of sign-ins: Home Assistant writes a failed sign-in to its log and raises a notice, Frigate only limits the rate, and Immich lists current sessions. A durable row for every sign-in would be a lasting record of when the one user uses their instance. Rows for only some events would still grow with every guess, and would still need a screen, retention and a pruning rule. The log already has a rotation policy that Docker and the operator control.
 
 The cost is that the record lasts only as long as the log. An operator who wants a longer history must keep the server's log. A later feature that shows events in the app decides its own store and retention, and does not change this line.
+
+## Amendment, 2026-12-13
+
+The trusted proxies are now named in the server's config file, as `http.trusted_proxies`, or by its `SIDEREAL_HTTP_TRUSTED_PROXIES` override. The server no longer reads `SIDEREAL_TRUSTED_PROXIES`. The rule of the 2026-11-02 amendment is unchanged: only named proxies are believed, an empty list trusts nobody, and a forwarded header from an unlisted peer gets the fixed 400, which now names `http.trusted_proxies`. The one required line behind a proxy moves from `.env` to `sidereal.toml`.
 
 ## Alternatives Considered
 

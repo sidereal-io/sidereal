@@ -13,7 +13,15 @@ mod test_support;
 use test_support::TestDatabase;
 
 mod common;
-use common::WebRoot;
+use common::{quote, ConfigFile, WebRoot};
+
+const SERVER: &str = env!("CARGO_BIN_EXE_sidereal-server");
+
+/// Whether a line of `stderr` starts with `phrase`. The override line may
+/// come first, so the failure need not start the output.
+fn line_starts_with(stderr: &str, phrase: &str) -> bool {
+    stderr.lines().any(|line| line.starts_with(phrase))
+}
 
 #[tokio::test]
 async fn health_routes_are_fixed_and_methods_do_not_mutate() {
@@ -102,15 +110,17 @@ fn startup_errors_do_not_disclose_credentials_or_bind_http() {
             "postgres://distinctive-user:distinctive-password@127.0.0.1:9/database?sslmode=disable",
         ),
     ] {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_sidereal-server"));
-        command
-            .env_remove("DATABASE_URL")
-            .env("PORT", port.to_string())
-            .env("DATABASE_STARTUP_TIMEOUT_SECONDS", "1");
-        if let Some(value) = value {
-            command.env("DATABASE_URL", value);
+        let port_text = port.to_string();
+        let mut settings = vec![
+            ("http.port", port_text.as_str()),
+            ("database.startup_timeout_seconds", "1"),
+        ];
+        let url = value.map(quote);
+        if let Some(url) = &url {
+            settings.push(("database.url", url));
         }
-        let output = command.output().unwrap();
+        let config = ConfigFile::new(&settings);
+        let output = config.command(SERVER).output().unwrap();
         assert!(!output.status.success());
         let captured = format!(
             "{}{}",
@@ -127,14 +137,27 @@ fn startup_errors_do_not_disclose_credentials_or_bind_http() {
         }
         assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
     }
-    let mut command = Command::new(env!("CARGO_BIN_EXE_sidereal-server"));
-    command.env(
-        "DATABASE_URL",
-        "postgres://distinctive-user:distinctive-password@localhost/database?sslmode=prefer",
-    );
-    let output = command.output().unwrap();
+    let config = ConfigFile::new(&[(
+        "database.url",
+        &quote(
+            "postgres://distinctive-user:distinctive-password@localhost/database?sslmode=prefer",
+        ),
+    )]);
+    let output = config.command(SERVER).output().unwrap();
     assert!(!output.status.success());
     assert!(!String::from_utf8_lossy(&output.stderr).contains("distinctive"));
+}
+
+#[test]
+fn missing_configuration_names_database_url() {
+    let config = ConfigFile::new(&[("http.port", "0")]);
+    let output = config.command(SERVER).output().unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        line_starts_with(&stderr, "missing database configuration: set database.url"),
+        "{stderr}"
+    );
 }
 
 #[test]
@@ -146,11 +169,11 @@ fn authentication_errors_are_safe() {
         .clone()
         .password("distinctive-authentication-secret");
     let url = options.to_url_lossy().to_string();
-    let output = Command::new(env!("CARGO_BIN_EXE_sidereal-server"))
-        .env("DATABASE_URL", &url)
-        .env("DATABASE_STARTUP_TIMEOUT_SECONDS", "2")
-        .output()
-        .unwrap();
+    let config = ConfigFile::new(&[
+        ("database.url", &quote(&url)),
+        ("database.startup_timeout_seconds", "2"),
+    ]);
+    let output = config.command(SERVER).output().unwrap();
     assert!(!output.status.success());
     let captured = format!(
         "{}{}",
@@ -263,13 +286,13 @@ async fn bad_web_root_fails_before_the_database_changes() {
     let root = WebRoot::new("startup");
     std::fs::remove_file(root.path.join("index.html")).unwrap();
     for web_root in [root.path.join("no-such-folder"), root.path.clone()] {
-        let output = Command::new(env!("CARGO_BIN_EXE_sidereal-server"))
-            .env("DATABASE_URL", &url)
-            .env("WEB_ROOT", &web_root)
-            .output()
-            .unwrap();
+        let config = ConfigFile::new(&[
+            ("database.url", &quote(&url)),
+            ("http.web_root", &quote(web_root.to_str().unwrap())),
+        ]);
+        let output = config.command(SERVER).output().unwrap();
         assert!(!output.status.success());
-        assert!(String::from_utf8_lossy(&output.stderr).contains("WEB_ROOT"));
+        assert!(String::from_utf8_lossy(&output.stderr).contains("http.web_root"));
     }
     let mut conn = PgConnection::connect_with(&db.options).await.unwrap();
     let tables: i64 = sqlx::query_scalar(
@@ -282,7 +305,8 @@ async fn bad_web_root_fails_before_the_database_changes() {
     conn.close().await.unwrap();
 }
 
-fn assert_startup_cause(options: sqlx::postgres::PgConnectOptions, phrase: &str) {
+/// The URL of `options`, with certificate paths written as plain paths.
+fn plain_url(options: &sqlx::postgres::PgConnectOptions) -> String {
     use sqlx::ConnectOptions;
     let mut url = options.to_url_lossy();
     let pairs: Vec<_> = url
@@ -295,24 +319,23 @@ fn assert_startup_cause(options: sqlx::postgres::PgConnectOptions, phrase: &str)
         })
         .collect();
     url.query_pairs_mut().clear().extend_pairs(pairs);
-    let url = url.to_string();
-    let output = Command::new(env!("CARGO_BIN_EXE_sidereal-server"))
-        .env("DATABASE_URL", &url)
-        .env("DATABASE_STARTUP_TIMEOUT_SECONDS", "1")
-        .env_remove("WEB_ROOT")
-        .env_remove("STORAGE_ROOT")
-        .output()
-        .unwrap();
+    url.to_string()
+}
+
+fn assert_startup_cause(options: sqlx::postgres::PgConnectOptions, phrase: &str) {
+    let url = plain_url(&options);
+    let config = ConfigFile::new(&[
+        ("database.url", &quote(&url)),
+        ("database.startup_timeout_seconds", "1"),
+    ]);
+    let output = config.command(SERVER).output().unwrap();
     assert!(!output.status.success());
-    let captured = format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        captured.starts_with(phrase),
-        "unexpected startup category: {captured}"
+        line_starts_with(&stderr, phrase),
+        "unexpected startup category: {stderr}"
     );
+    let captured = format!("{}{stderr}", String::from_utf8_lossy(&output.stdout));
     for secret in [
         "distinctive-authentication-secret",
         options.get_username(),
@@ -423,5 +446,67 @@ async fn verify_ca_with_trusted_certificate_starts_ready() {
     database.close().await;
 }
 
+/// Start the server with a valid config file and `SIDEREAL_DATABASE_URL`
+/// set to `override_url`. The override line names the variable, and a later
+/// line starts with `phrase`. Neither URL appears.
+fn assert_override_then_cause(file_url: &str, override_url: &str, phrase: &str, secret: &str) {
+    let config = ConfigFile::new(&[
+        ("database.url", &quote(file_url)),
+        ("database.startup_timeout_seconds", "2"),
+    ]);
+    let output = config
+        .command(SERVER)
+        .env("SIDEREAL_DATABASE_URL", override_url)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let lines: Vec<&str> = stderr.lines().collect();
+    let notice = lines
+        .iter()
+        .position(|line| line.contains("SIDEREAL_DATABASE_URL") && line.contains("environment"))
+        .unwrap_or_else(|| panic!("no override line: {stderr}"));
+    let cause = lines
+        .iter()
+        .position(|line| line.starts_with(phrase))
+        .unwrap_or_else(|| panic!("no {phrase} line: {stderr}"));
+    assert!(notice < cause, "{stderr}");
+    for leak in [file_url, override_url, secret, "postgres://"] {
+        assert!(!stderr.contains(leak), "disclosure: {stderr}");
+    }
+}
+
+#[test]
+fn an_override_and_an_unreachable_database() {
+    let db = TestDatabase::new();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let unreachable = plain_url(&db.options.clone().host("127.0.0.1").port(port));
+    assert_override_then_cause(
+        &plain_url(&db.options),
+        &unreachable,
+        "database unreachable",
+        "fixture_test",
+    );
+}
+
+#[test]
+fn an_override_sets_a_url_with_a_wrong_password() {
+    let db = TestDatabase::new();
+    let wrong = plain_url(&db.options.clone().password("distinctive-override-secret"));
+    assert_override_then_cause(
+        &plain_url(&db.options),
+        &wrong,
+        "database login rejected",
+        "distinctive-override-secret",
+    );
+}
+
 #[path = "readiness/mod.rs"]
 mod readiness;
+
+#[path = "settings/mod.rs"]
+mod settings;

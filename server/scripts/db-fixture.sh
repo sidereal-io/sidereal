@@ -84,5 +84,13 @@ SQL
         ;;
     e2e-db-url) e2e_name "${2:-}"; printf 'postgresql://fixture_test:fixture_test@127.0.0.1:%s/%s?sslmode=disable\n' "$SIDEREAL_DB_PORT" "$2" ;;
     e2e-db-drop) e2e_name "${2:-}"; e2e_drop "$2" ;;
-    *) echo 'Expected up, down, stop, clean, url, test-url, orphan-clean, e2e-db-create, e2e-db-list, e2e-db-url NAME, or e2e-db-drop NAME' >&2; exit 1 ;;
+    # The number of tables outside the system schemas in an end-to-end
+    # database, read through the test role.
+    e2e-db-tables)
+        e2e_name "${2:-}"
+        compose exec -T -e PGPASSWORD=fixture_test postgres \
+            psql -X -q -At -h 127.0.0.1 -U fixture_test -d "$2" -v ON_ERROR_STOP=1 \
+            -c "SELECT count(*) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema')"
+        ;;
+    *) echo 'Expected up, down, stop, clean, url, test-url, orphan-clean, e2e-db-create, e2e-db-list, e2e-db-url NAME, e2e-db-tables NAME, or e2e-db-drop NAME' >&2; exit 1 ;;
 esac
