@@ -1,6 +1,6 @@
 # 003: In-flight plate-solving jobs when the Astrometry API URL changes
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-15
 **Context:** #571 adds a configurable Astrometry.net API URL so plate solving can use a local instance.
 
@@ -45,4 +45,4 @@ Option C. It is correct by construction, and costs only a resubmit, which is che
 
 ## Decision
 
-Pending review.
+Accepted 2026-12-15: Option C. Changing the API URL marks processing jobs failed with a resubmit message. Revisit Option D if users switch instances often.
