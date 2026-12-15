@@ -23,7 +23,7 @@ function fixture(t: TestContext) {
     return job;
   });
   t.mock.method(configService, 'getAstrometryConfig', async () => ({
-    apiKey: 'test-key', enabled: true, autoEnabled: false,
+    apiUrl: 'https://nova.astrometry.net', apiKey: 'test-key', enabled: true, autoEnabled: false,
     checkInterval: 30, pollInterval: 5, maxConcurrent: 3, autoResubmit: false,
   }));
   const delays: number[] = [];

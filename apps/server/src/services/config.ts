@@ -1,4 +1,5 @@
 import { storage } from './storage';
+import { DEFAULT_ASTROMETRY_URL, normalizeAstrometryUrl } from '@shared/astrometry-url';
 
 export interface AppConfig {
   immich: {
@@ -16,6 +17,7 @@ export interface AppConfig {
     localMapping: string;  // The path where that same volume is mounted in Sidereal (e.g., /immich-upload)
   };
   astrometry: {
+    apiUrl: string; // Base URL of the Astrometry.net instance, without /api
     apiKey: string;
     enabled: boolean;
     autoEnabled: boolean;
@@ -65,6 +67,7 @@ class ConfigService {
         localMapping: process.env.LOCAL_MAPPING_PATH || adminSettings.immich?.localMapping || defaultConfig.immich.localMapping,
       },
       astrometry: {
+        apiUrl: this.resolveAstrometryUrl(adminSettings.astrometry?.apiUrl),
         apiKey: adminSettings.astrometry?.apiKey || defaultConfig.astrometry.apiKey,
         enabled: adminSettings.astrometry?.enabled ?? defaultConfig.astrometry.enabled,
         autoEnabled: adminSettings.astrometry?.autoEnabled ?? defaultConfig.astrometry.autoEnabled,
@@ -84,6 +87,15 @@ class ConfigService {
     };
 
     return this.config;
+  }
+
+  private resolveAstrometryUrl(stored: string | undefined): string {
+    try {
+      return normalizeAstrometryUrl(stored);
+    } catch {
+      console.warn('Ignoring invalid stored Astrometry API URL; using the default');
+      return DEFAULT_ASTROMETRY_URL;
+    }
   }
 
   private async getAdminSettings(): Promise<Partial<AppConfig>> {
@@ -115,6 +127,7 @@ class ConfigService {
         localMapping: '/immich-upload',
       },
       astrometry: {
+        apiUrl: DEFAULT_ASTROMETRY_URL,
         apiKey: "",  // Empty - user must configure
         enabled: false,  // Disabled until user provides API key
         autoEnabled: false,  // Disabled by default
