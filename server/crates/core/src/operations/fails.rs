@@ -237,6 +237,49 @@ async fn an_operator_that_makes_its_input_longer_publishes_no_preview() {
     fixture.assert_no_preview().await;
 }
 
+#[tokio::test]
+async fn a_changed_input_replaces_the_operators_failure_reason() {
+    static OBJECT: OnceLock<PathBuf> = OnceLock::new();
+    let (fixture, outcome) = run_over(&OBJECT, counting, |_| {
+        overwrite_first_byte(OBJECT.get().unwrap());
+        Err(OperatorError::Failed("could not read the header".into()))
+    })
+    .await;
+    let changed = "the stored object no longer matches its version";
+    assert_eq!(outcome, RunOutcome::Failed(changed.into()));
+    assert_eq!(fixture.failed_reason().await, changed);
+    assert!(fixture.values().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_changed_input_replaces_the_cancellation() {
+    static OBJECT: OnceLock<PathBuf> = OnceLock::new();
+    static CANCELLED: OnceLock<Arc<AtomicBool>> = OnceLock::new();
+    let cancelled = CANCELLED.get_or_init(Arc::default).clone();
+    let fixture = Fixture::new(|r| {
+        r.declare_facet(count("test.size"));
+        r.register_operator(counting(|c| {
+            overwrite_first_byte(OBJECT.get().unwrap());
+            size(c)?;
+            CANCELLED.get().unwrap().store(true, Ordering::SeqCst);
+            Ok(())
+        }));
+    })
+    .await;
+    let version = fixture.version(&THOUSAND).await;
+    OBJECT
+        .set(fixture.object(&version.version.content_hash))
+        .unwrap();
+    let outcome = fixture
+        .run_with(fixture.registry.clone(), "test.op", &version, cancelled)
+        .await
+        .unwrap();
+    let changed = "the stored object no longer matches its version";
+    assert_eq!(outcome, RunOutcome::Failed(changed.into()));
+    assert_eq!(fixture.failed_reason().await, changed);
+    assert!(fixture.values().await.is_empty());
+}
+
 #[test]
 fn one_function_cleans_every_reason() {
     assert_eq!(cleaned("could not read"), "could not read");
