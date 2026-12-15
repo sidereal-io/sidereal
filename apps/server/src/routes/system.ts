@@ -133,12 +133,14 @@ export default function systemRoutes(wsManager?: WsManager) {
         });
       }
     } catch (error: unknown) {
-      const err = error as Error & { code?: string };
+      const err = error as Error & { code?: string; cause?: { code?: string } };
+      // fetch() wraps network errors; the socket error code is on the cause
+      const code = err.code ?? err.cause?.code;
 
       let errorMessage = 'Connection failed';
-      if (err.code === 'ECONNREFUSED') {
+      if (code === 'ECONNREFUSED') {
         errorMessage = 'Cannot connect to Astrometry.net server.';
-      } else if (err.code === 'ENOTFOUND') {
+      } else if (code === 'ENOTFOUND') {
         errorMessage = 'Astrometry.net server not found.';
       } else if (err.message) {
         errorMessage = err.message;
