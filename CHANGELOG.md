@@ -7,11 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-15
+
+Plate solving can now use your own Astrometry.net instance, so images never have to leave your network or wait in nova.astrometry.net's public queue. (#571)
+
 ### Added
-- **Local Astrometry.net**: A new API URL setting under Admin → Astrometry lets plate solving use your own Astrometry.net instance instead of nova.astrometry.net. Result links follow the same URL. Changing the URL stops plate-solving jobs that are still in progress, so they can be resubmitted against the new instance (ADR-003). (#571)
+- **Local Astrometry.net**: Admin → Astrometry has a new **API URL** setting. Leave it blank to keep using nova.astrometry.net, or enter the address of a self-hosted instance, such as one running the [official Astrometry.net Docker image](https://github.com/dstndstn/astrometry.net/tree/main/docker): for example `http://192.168.1.10:8000`.
+  - Every plate-solving request goes to that URL: login, upload, status polling, calibration, annotations and tags. So does **Test Connection**.
+  - "View on Astrometry.net" links for submissions and annotated results open on the same instance. Use an address your browser can reach as well as the server.
+  - A pasted URL ending in `/api` or `/` is cleaned up automatically. Only `http` and `https` URLs are accepted.
+  - An API key is still required, as before.
+
+### Changed
+- **Switching instances**: when you change the API URL, plate-solving jobs still in progress are stopped and marked failed with a message to resubmit them. Their job numbers belong to the old instance, and checking them on the new one could attach another image's solve. See [ADR-003](docs/decisions/ADR-003-astrometry-url-change.md).
+- **Background worker**: the plate-solving worker now picks up changed settings on its next cycle, with no restart needed.
 
 ### Fixed
-- **Astrometry Connection Test**: Unreachable or unknown hosts now report "Cannot connect" or "not found" instead of "fetch failed". (#571)
+- **Astrometry Connection Test**: an unreachable or unknown host now reports "Cannot connect to Astrometry.net server." or "Astrometry.net server not found." instead of "fetch failed".
+- **Admin Settings**: errors when saving, such as an invalid Astrometry URL, are shown in the toast instead of a generic "Failed to save settings".
+
+### Upgrading
+No action needed: existing installs keep using nova.astrometry.net until an API URL is set.
 
 ## [0.10.6] - 2026-12-13
 
