@@ -184,7 +184,7 @@ npm run dev:worker:standalone
 - **Node.js**: 20+ (for building from source)
 
 ### Optional Integrations
-- **Astrometry.net API Key**: For automated plate solving capabilities
+- **Astrometry.net API Key**: For automated plate solving capabilities. Plate solving uses nova.astrometry.net by default; set the API URL in Admin → Astrometry to use a [local Astrometry.net instance](https://github.com/dstndstn/astrometry.net/tree/main/docker) instead.
 
 > **Note**: Support for additional photo sources beyond Immich is planned for future releases, but Immich is currently required as the primary photo library.
 
@@ -209,7 +209,7 @@ npm run dev:worker:standalone
 After startup, access the admin interface at `/admin` to configure:
 
 - **Immich Integration**: Server URL, API keys, album picker, sync schedules
-- **Astrometry Settings**: API credentials, job limits, auto-processing
+- **Astrometry Settings**: API URL (nova.astrometry.net or a local instance), API credentials, job limits, auto-processing
 - **Worker Management**: Enable/disable background processing
 - **Sync Scheduling**: Automated Immich synchronization frequency
 

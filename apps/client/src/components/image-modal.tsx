@@ -8,6 +8,8 @@ import { X, Crosshair, Loader, Eye } from "lucide-react";
 import type { AstroImage } from "@shared/schema";
 import { DeepZoomViewer } from "./deep-zoom-viewer";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { useAstrometryUrl } from "@/hooks/use-astrometry-url";
+import { astrometryStatusUrl } from "@shared/astrometry-url";
 
 interface ImageModalProps {
   image: AstroImage;
@@ -15,6 +17,7 @@ interface ImageModalProps {
 }
 
 export function ImageModal({ image, onClose }: ImageModalProps) {
+  const astrometryUrl = useAstrometryUrl();
   const [showAnnotations, setShowAnnotations] = useState(false);
   const queryClient = useQueryClient();
   const isMobile = useIsMobile();
@@ -197,7 +200,7 @@ export function ImageModal({ image, onClose }: ImageModalProps) {
                     <div className="text-green-400 flex items-center">
                       {plateSolvingJob?.submissionId ? (
                         <a
-                          href={`https://nova.astrometry.net/status/${plateSolvingJob.submissionId}`}
+                          href={astrometryStatusUrl(astrometryUrl, plateSolvingJob.submissionId)}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="hover:underline"
@@ -322,7 +325,7 @@ export function ImageModal({ image, onClose }: ImageModalProps) {
                     <div className="text-green-400 flex items-center">
                       {plateSolvingJob?.submissionId ? (
                         <a
-                          href={`https://nova.astrometry.net/status/${plateSolvingJob.submissionId}`}
+                          href={astrometryStatusUrl(astrometryUrl, plateSolvingJob.submissionId)}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="hover:underline"

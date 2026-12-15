@@ -392,6 +392,7 @@ GET /api/admin/settings
     "selectedAlbumIds": ["uuid1", "uuid2"]
   },
   "astrometry": {
+    "apiUrl": "https://nova.astrometry.net",
     "apiKey": "your-api-key",
     "enabled": true,
     "checkInterval": 30,

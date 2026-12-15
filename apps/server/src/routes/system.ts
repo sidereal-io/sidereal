@@ -6,6 +6,7 @@ import { workerManager } from '../services/worker-manager';
 import { astrometryService } from '../services/astrometry';
 import { filterRelevantTags } from '../services/tags-utils';
 import { handleRouteError } from './route-utils';
+import { astrometryApiUrl, astrometryUrlSchema } from '@shared/astrometry-url';
 import { isPostgres, sqliteDbPath } from '../db';
 import { stat, readFile } from 'node:fs/promises';
 import type { WsManager } from '../services/ws-manager';
@@ -43,6 +44,15 @@ export default function systemRoutes(wsManager?: WsManager) {
         }
       }
 
+      // Validate and normalize the Astrometry API URL if provided
+      if (settings.astrometry && 'apiUrl' in settings.astrometry) {
+        const parsed = astrometryUrlSchema.safeParse(settings.astrometry.apiUrl);
+        if (!parsed.success) {
+          return c.json({ message: parsed.error.issues[0].message }, 400);
+        }
+        settings.astrometry.apiUrl = parsed.data;
+      }
+
       // Preserve existing API keys if the client sends back redacted values
       if (settings.immich?.apiKey && isRedactedKey(settings.immich.apiKey)) {
         const currentConfig = await configService.getConfig();
@@ -53,7 +63,17 @@ export default function systemRoutes(wsManager?: WsManager) {
         settings.astrometry.apiKey = currentConfig.astrometry.apiKey;
       }
 
+      const previousUrl = (await configService.getAstrometryConfig()).apiUrl;
       await configService.updateConfig(settings);
+      const currentUrl = (await configService.getAstrometryConfig()).apiUrl;
+      if (currentUrl !== previousUrl) {
+        const abandoned = await astrometryService.abandonInFlightJobs();
+        if (abandoned > 0) {
+          return c.json({
+            message: `Settings saved. ${abandoned} plate-solving job(s) in progress were stopped because the Astrometry API URL changed; resubmit them.`,
+          });
+        }
+      }
       return c.json({ message: 'Settings saved successfully' });
     } catch (error) {
       return handleRouteError(c, error, 'Failed to save settings');
@@ -84,7 +104,13 @@ export default function systemRoutes(wsManager?: WsManager) {
   // Test Astrometry connection
   app.post('/test-astrometry-connection', async (c) => {
     try {
-      let { apiKey } = await c.req.json();
+      const body = await c.req.json();
+      let { apiKey } = body;
+
+      const parsedUrl = astrometryUrlSchema.safeParse(body.apiUrl);
+      if (!parsedUrl.success) {
+        return c.json({ message: parsedUrl.error.issues[0].message }, 400);
+      }
 
       // If a redacted key was sent, use the stored key
       if (apiKey && isRedactedKey(apiKey)) {
@@ -100,7 +126,7 @@ export default function systemRoutes(wsManager?: WsManager) {
       const loginData = new URLSearchParams();
       loginData.append('request-json', JSON.stringify({ apikey: apiKey }));
 
-      const response = await fetch('https://nova.astrometry.net/api/login', {
+      const response = await fetch(astrometryApiUrl(parsedUrl.data, 'login'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: loginData,
@@ -117,12 +143,14 @@ export default function systemRoutes(wsManager?: WsManager) {
         });
       }
     } catch (error: unknown) {
-      const err = error as Error & { code?: string };
+      const err = error as Error & { code?: string; cause?: { code?: string } };
+      // fetch() wraps network errors; the socket error code is on the cause
+      const code = err.code ?? err.cause?.code;
 
       let errorMessage = 'Connection failed';
-      if (err.code === 'ECONNREFUSED') {
+      if (code === 'ECONNREFUSED') {
         errorMessage = 'Cannot connect to Astrometry.net server.';
-      } else if (err.code === 'ENOTFOUND') {
+      } else if (code === 'ENOTFOUND') {
         errorMessage = 'Astrometry.net server not found.';
       } else if (err.message) {
         errorMessage = err.message;

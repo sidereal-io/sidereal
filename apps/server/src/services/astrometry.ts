@@ -5,6 +5,7 @@ import { getConstellationFromCoordinates } from './constellation-utils';
 import { filterRelevantTags } from './tags-utils';
 import { catalogService } from './catalog';
 import { checkAstrometrySubmission, normalizeJobId, parseCalibration } from './astrometry-polling';
+import { astrometryAnnotatedUrl, astrometryApiUrl, astrometryStatusUrl } from '@shared/astrometry-url';
 
 import type { WsManager } from './ws-manager';
 
@@ -77,6 +78,11 @@ export class AstrometryService {
     }
   }
 
+  /** Reads the configured base URL on every call, so admin changes apply without a restart. */
+  private async apiBase(): Promise<string> {
+    return (await configService.getAstrometryConfig()).apiUrl;
+  }
+
   private async login(): Promise<string> {
     await this.ensureConfigLoaded();
 
@@ -87,7 +93,7 @@ export class AstrometryService {
     const loginData = new URLSearchParams();
     loginData.append('request-json', JSON.stringify({ apikey: this.astrometryApiKey }));
 
-    const loginResponse = await fetch("https://nova.astrometry.net/api/login", {
+    const loginResponse = await fetch(astrometryApiUrl(await this.apiBase(), 'login'), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded',
@@ -148,7 +154,7 @@ export class AstrometryService {
     form.append('request-json', JSON.stringify({ session: sessionKey, apikey: this.astrometryApiKey }));
     form.append('file', new Blob([imageBuffer], { type: contentType }), image.filename || `image_${image.id}.jpg`);
 
-    const uploadResponse = await fetch('https://nova.astrometry.net/api/upload', {
+    const uploadResponse = await fetch(astrometryApiUrl(await this.apiBase(), 'upload'), {
       method: 'POST',
       body: form,
       signal: AbortSignal.timeout(60000),
@@ -192,7 +198,7 @@ export class AstrometryService {
     let selectedJobId: string | null = null;
     for (let attempt = 0; attempt < 720; attempt++) {
       try {
-        const observation = await checkAstrometrySubmission(submissionId, selectedJobId);
+        const observation = await checkAstrometrySubmission(config.apiUrl, submissionId, selectedJobId);
         if (observation.jobId && observation.jobId !== selectedJobId) {
           await onJobId?.(observation.jobId);
           selectedJobId = observation.jobId;
@@ -216,9 +222,10 @@ export class AstrometryService {
     const normalizedId = normalizeJobId(jobId);
     if (!normalizedId) throw new Error('Invalid Astrometry job ID');
     jobId = normalizedId;
+    const base = await this.apiBase();
     // Get calibration details
     const calibrationResponse = await fetch(
-      `https://nova.astrometry.net/api/jobs/${jobId}/calibration`,
+      astrometryApiUrl(base, `jobs/${jobId}/calibration`),
       { headers: HEADERS }
     );
     if (!calibrationResponse.ok) throw new Error(`Calibration ${jobId}: HTTP ${calibrationResponse.status}`);
@@ -228,7 +235,7 @@ export class AstrometryService {
     let annotations: AstrometryAnnotation[] = [];
     try {
       const annotationsResponse = await fetch(
-        `https://nova.astrometry.net/api/jobs/${jobId}/annotations`,
+        astrometryApiUrl(base, `jobs/${jobId}/annotations`),
         { headers: HEADERS }
       );
       let annotationsData = await annotationsResponse.json() as unknown;
@@ -255,7 +262,7 @@ export class AstrometryService {
     let machineTags: string[] = [];
     try {
       const tagsResponse = await fetch(
-        `https://nova.astrometry.net/api/jobs/${jobId}/machine_tags/`,
+        astrometryApiUrl(base, `jobs/${jobId}/machine_tags/`),
         { headers: HEADERS }
       );
       const tagsData = await tagsResponse.json() as unknown;
@@ -363,12 +370,26 @@ export class AstrometryService {
     return { status: 'success', result: outcome.result };
   }
 
+  /**
+   * Fails every processing job. Called when the API URL changes: their submission ids
+   * belong to the old instance, and polling the new one could attach another image's solve.
+   */
+  async abandonInFlightJobs(): Promise<number> {
+    const jobs = (await storage.getPlateSolvingJobs()).filter(job => job.status === 'processing');
+    const result = { error: 'Astrometry API URL changed while this job was in progress; resubmit it.' };
+    for (const job of jobs) {
+      await storage.updatePlateSolvingJob(job.id, { status: 'failed', result });
+      if (wsManager) wsManager.broadcast('plate-solving-update', { jobId: job.id, status: 'failed', result });
+    }
+    return jobs.length;
+  }
+
   async checkJobStatus(jobId: number, options?: { resumeProcessing?: boolean }): Promise<{ status: string; result?: PlateSolvingResult }> {
     const job = await storage.getPlateSolvingJob(jobId);
     if (!job) throw new Error(`Job ${jobId} not found`);
     const submissionId = normalizeJobId(job.astrometrySubmissionId);
     if (!submissionId) throw new Error('Invalid Astrometry submission ID');
-    const observation = await checkAstrometrySubmission(submissionId, normalizeJobId(job.astrometryJobId));
+    const observation = await checkAstrometrySubmission(await this.apiBase(), submissionId, normalizeJobId(job.astrometryJobId));
     const remoteJobId = normalizeJobId(observation.jobId);
     if (observation.status === 'processing') {
       const resume = options?.resumeProcessing === true && job.status === 'failed';
@@ -395,8 +416,8 @@ export class AstrometryService {
       error: observation.error,
       submissionId,
       astrometryJobId: remoteJobId,
-      submissionUrl: `https://nova.astrometry.net/status/${submissionId}`,
-      jobUrl: remoteJobId ? `https://nova.astrometry.net/annotated_full/${remoteJobId}` : null,
+      submissionUrl: astrometryStatusUrl(await this.apiBase(), submissionId),
+      jobUrl: remoteJobId ? astrometryAnnotatedUrl(await this.apiBase(), remoteJobId) : null,
     };
     await storage.updatePlateSolvingJob(job.id, {
       ...(remoteJobId !== null ? { astrometryJobId: remoteJobId } : {}),

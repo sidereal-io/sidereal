@@ -23,9 +23,11 @@ import {
 } from "lucide-react";
 import { Header } from "@/components/header";
 import type { AstroImage, PlateSolvingJob } from "@shared/schema";
+import { useAstrometryUrl } from "@/hooks/use-astrometry-url";
+import { astrometryAnnotatedUrl, astrometryStatusUrl } from "@shared/astrometry-url";
 
 // Astrometry identifiers are positive safe integers, including decimal strings.
-function validRemoteId(value: string | null): boolean {
+function validRemoteId(value: string | null): value is string {
   return value !== null && /^\d+$/.test(value) && Number.isSafeInteger(Number(value)) && Number(value) > 0;
 }
 
@@ -38,6 +40,7 @@ interface PlateSolvingStats {
 }
 
 export default function PlateSolvingPage() {
+  const astrometryUrl = useAstrometryUrl();
   const [selectedImages, setSelectedImages] = useState<Set<number>>(new Set());
   const [searchTerm, setSearchTerm] = useState("");
   const [showOnlyUnsolved, setShowOnlyUnsolved] = useState(true);
@@ -502,7 +505,7 @@ export default function PlateSolvingPage() {
                           <div className="flex gap-2 pt-1">
                             {validRemoteId(job.astrometrySubmissionId) && (
                               <a
-                                href={`https://nova.astrometry.net/status/${job.astrometrySubmissionId}`}
+                                href={astrometryStatusUrl(astrometryUrl, job.astrometrySubmissionId)}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="text-blue-400 hover:text-blue-300 underline"
@@ -512,7 +515,7 @@ export default function PlateSolvingPage() {
                             )}
                             {validRemoteId(job.astrometryJobId) && (
                               <a
-                                href={`https://nova.astrometry.net/annotated_full/${job.astrometryJobId}`}
+                                href={astrometryAnnotatedUrl(astrometryUrl, job.astrometryJobId)}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="text-blue-400 hover:text-blue-300 underline"

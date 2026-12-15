@@ -1,6 +1,7 @@
 import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import { checkAstrometrySubmission, normalizeJobId, parseCalibration } from './astrometry-polling';
+const NOVA = 'https://nova.astrometry.net';
 
 // A strict response queue catches invalid IDs, extra requests, and stale-job selection.
 function upstream(submission: unknown, job?: unknown, submissionStatus = 200, jobStatus = 200) {
@@ -26,7 +27,7 @@ for (const [name, submission] of [
 ] as const) {
   it(`keeps ${name} processing`, async () => {
     const h = upstream(submission);
-    assert.deepEqual(await checkAstrometrySubmission('10', null, h.fetchFn), { status: 'processing', jobId: null });
+    assert.deepEqual(await checkAstrometrySubmission(NOVA, '10', null, h.fetchFn), { status: 'processing', jobId: null });
     assert.equal(h.calls.length, 1);
   });
 }
@@ -38,37 +39,37 @@ for (const [name, jobs, selected] of [
 ] as const) {
   it(name, async () => {
     const h = upstream({ jobs }, { status: 'solving' });
-    assert.deepEqual(await checkAstrometrySubmission('10', selected, h.fetchFn), { status: 'processing', jobId: '123' });
+    assert.deepEqual(await checkAstrometrySubmission(NOVA, '10', selected, h.fetchFn), { status: 'processing', jobId: '123' });
     assert.equal(h.calls.length, 2);
   });
 }
 
 it('uses the calibrated job rather than a stale selected failure or calibration ID', async () => {
   const h = upstream({ jobs: [null], job_calibrations: [[123, 456]], error_message: 'stale failure' });
-  assert.deepEqual(await checkAstrometrySubmission('10', '999', h.fetchFn), { status: 'success', jobId: '123' });
+  assert.deepEqual(await checkAstrometrySubmission(NOVA, '10', '999', h.fetchFn), { status: 'success', jobId: '123' });
   assert.equal(h.calls.length, 1);
 });
 it('skips malformed calibration pairs before the first usable pair', async () => {
   const h = upstream({ job_calibrations: [null, {}, [123], [123, 456, 789], [null, 456], [123, 'None'], ['00123', 456]] });
-  assert.deepEqual(await checkAstrometrySubmission('10', null, h.fetchFn), { status: 'success', jobId: '123' });
+  assert.deepEqual(await checkAstrometrySubmission(NOVA, '10', null, h.fetchFn), { status: 'success', jobId: '123' });
 });
 it('malformed calibration pairs alone do not imply success', async () => {
   const h = upstream({ job_calibrations: [[null, 456], [123, 0]] });
-  assert.deepEqual(await checkAstrometrySubmission('10', null, h.fetchFn), { status: 'processing', jobId: null });
+  assert.deepEqual(await checkAstrometrySubmission(NOVA, '10', null, h.fetchFn), { status: 'processing', jobId: null });
 });
 it('reports an explicit submission failure without querying a job', async () => {
   const h = upstream({ jobs: [123], error_message: 'Unable to process submission' });
-  assert.deepEqual(await checkAstrometrySubmission('10', null, h.fetchFn), { status: 'failed', jobId: '123', error: 'Unable to process submission' });
+  assert.deepEqual(await checkAstrometrySubmission(NOVA, '10', null, h.fetchFn), { status: 'failed', jobId: '123', error: 'Unable to process submission' });
   assert.equal(h.calls.length, 1);
 });
 it('ignores blank submission error messages', async () => {
   const h = upstream({ error_message: '  ' });
-  assert.deepEqual(await checkAstrometrySubmission('10', null, h.fetchFn), { status: 'processing', jobId: null });
+  assert.deepEqual(await checkAstrometrySubmission(NOVA, '10', null, h.fetchFn), { status: 'processing', jobId: null });
 });
 for (const status of ['success', 'failure', 'mystery', undefined]) {
   it(`classifies selected job status ${status}`, async () => {
     const h = upstream({ jobs: [123] }, status === undefined ? {} : { status });
-    const outcome = await checkAstrometrySubmission('10', null, h.fetchFn);
+    const outcome = await checkAstrometrySubmission(NOVA, '10', null, h.fetchFn);
     assert.equal(outcome.status, status === 'success' ? 'success' : status === 'failure' ? 'failed' : 'processing');
     assert.equal(outcome.jobId, '123');
     if (outcome.status === 'failed') assert.match(outcome.error, /could not solve/i);
@@ -76,7 +77,7 @@ for (const status of ['success', 'failure', 'mystery', undefined]) {
 }
 it('classifies a valid selected job 404 as unavailable', async () => {
   const h = upstream({ jobs: [123] }, {}, 200, 404);
-  const outcome = await checkAstrometrySubmission('10', null, h.fetchFn);
+  const outcome = await checkAstrometrySubmission(NOVA, '10', null, h.fetchFn);
   assert.equal(outcome.status, 'failed');
   if (outcome.status === 'failed') {
     assert.match(outcome.error, /not found|unavailable/i);
@@ -86,11 +87,11 @@ it('classifies a valid selected job 404 as unavailable', async () => {
 for (const status of [400, 401, 404, 429, 500, 503]) {
   it(`throws a check error for submission HTTP ${status}`, async () => {
     const h = upstream({}, undefined, status);
-    await assert.rejects(checkAstrometrySubmission('10', null, h.fetchFn), new RegExp(`Submission 10.*${status}`));
+    await assert.rejects(checkAstrometrySubmission(NOVA, '10', null, h.fetchFn), new RegExp(`Submission 10.*${status}`));
   });
   if (status !== 404) it(`throws a check error for job HTTP ${status}`, async () => {
     const h = upstream({ jobs: [123] }, {}, 200, status);
-    await assert.rejects(checkAstrometrySubmission('10', null, h.fetchFn), new RegExp(`Job 123.*${status}`));
+    await assert.rejects(checkAstrometrySubmission(NOVA, '10', null, h.fetchFn), new RegExp(`Job 123.*${status}`));
   });
 }
 for (const [context, body] of [
@@ -101,14 +102,14 @@ for (const [context, body] of [
 ] as const) {
   it(`rejects malformed ${context} response ${JSON.stringify(body)}`, async () => {
     const h = context === 'Submission 10' ? upstream(body) : upstream({ jobs: [123] }, body);
-    await assert.rejects(checkAstrometrySubmission('10', null, h.fetchFn), new RegExp(context));
+    await assert.rejects(checkAstrometrySubmission(NOVA, '10', null, h.fetchFn), new RegExp(context));
   });
 }
 for (const context of ['Submission 10', 'Job 123']) {
   it(`retains JSON parse cause with ${context} diagnostics`, async () => {
     const fetchFn: typeof fetch = async input => String(input).includes('/submissions/') && context === 'Job 123'
       ? Response.json({ jobs: [123] }) : new Response('{');
-    await assert.rejects(checkAstrometrySubmission('10', null, fetchFn), error => {
+    await assert.rejects(checkAstrometrySubmission(NOVA, '10', null, fetchFn), error => {
       assert.ok(error instanceof Error);
       assert.match(error.message, new RegExp(context));
       assert.ok(error.cause instanceof SyntaxError);
@@ -119,7 +120,7 @@ for (const context of ['Submission 10', 'Job 123']) {
 it('propagates network errors without a terminal observation', async () => {
   const error = new Error('network offline');
   const fetchFn: typeof fetch = async () => { throw error; };
-  await assert.rejects(checkAstrometrySubmission('10', null, fetchFn), error);
+  await assert.rejects(checkAstrometrySubmission(NOVA, '10', null, fetchFn), error);
 });
 it('rejects unusable remote IDs', () => {
   for (const id of [null, undefined, '', 'null', 'None', 0, -1, 1.5, true, {}, 'abc', Number.MAX_SAFE_INTEGER + 1, '1e3', ' 123 ']) {

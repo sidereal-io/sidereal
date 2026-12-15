@@ -10,6 +10,7 @@ import {
 import { useToast } from '@/hooks/use-toast';
 import type { Notification } from '@shared/types';
 import { useQuery } from '@tanstack/react-query';
+import { queryClient } from '@/lib/queryClient';
 import { Header } from '@/components/header';
 import { NotificationsSection } from '@/components/admin/notifications-section';
 import { ImmichSection } from '@/components/admin/immich-section';
@@ -38,6 +39,7 @@ export interface AdminSettings {
     syncTags: boolean;
   };
   astrometry: {
+    apiUrl: string;
     apiKey: string;
     enabled: boolean;
     autoEnabled: boolean;
@@ -72,6 +74,7 @@ export default function AdminPage() {
       syncTags: true,
     },
     astrometry: {
+      apiUrl: '',
       apiKey: '',
       enabled: true,
       autoEnabled: false,
@@ -174,18 +177,23 @@ export default function AdminPage() {
       });
 
       if (response.ok) {
+        const data = await response.json().catch(() => null);
         toast({
           title: "Success",
-          description: "Settings saved successfully",
+          description: data?.message || "Settings saved successfully",
         });
+        // Show normalized values (e.g. the Astrometry API URL) and refresh links elsewhere
+        await queryClient.invalidateQueries({ queryKey: ['/api/admin/settings'] });
+        await loadSettings();
       } else {
-        throw new Error('Failed to save settings');
+        const data = await response.json().catch(() => null);
+        throw new Error(data?.message || 'Failed to save settings');
       }
     } catch (error) {
       console.error('Failed to save settings:', error);
       toast({
         title: "Error",
-        description: "Failed to save settings",
+        description: error instanceof Error ? error.message : "Failed to save settings",
         variant: "destructive",
       });
     } finally {
@@ -242,6 +250,7 @@ export default function AdminPage() {
         },
         body: JSON.stringify({
           apiKey: settings.astrometry.apiKey,
+          apiUrl: settings.astrometry.apiUrl,
         }),
       });
 

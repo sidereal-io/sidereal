@@ -22,10 +22,11 @@ function fixture(t: TestContext) {
     Object.assign(job, patch);
     return job;
   });
-  t.mock.method(configService, 'getAstrometryConfig', async () => ({
-    apiKey: 'test-key', enabled: true, autoEnabled: false,
+  const config = {
+    apiUrl: 'https://nova.astrometry.net', apiKey: 'test-key', enabled: true, autoEnabled: false,
     checkInterval: 30, pollInterval: 5, maxConcurrent: 3, autoResubmit: false,
-  }));
+  };
+  t.mock.method(configService, 'getAstrometryConfig', async () => ({ ...config }));
   const delays: number[] = [];
   t.mock.method(globalThis, 'setTimeout', (callback, ms) => {
     delays.push(Number(ms));
@@ -36,7 +37,7 @@ function fixture(t: TestContext) {
   t.mock.method(console, 'log', () => {});
   t.mock.method(console, 'warn', () => {});
   const service = new AstrometryService(false);
-  return { job, writes, delays, service };
+  return { job, writes, delays, service, config };
 }
 
 it('keeps null placeholders processing with a None timestamp', async (t) => {
@@ -196,7 +197,7 @@ for (const bad of [new Response('', { status: 503 }), new Response('{'), Respons
 
 it('mixed direct exhaustion retains ID and configured two-second delay', async t => {
   const h = fixture(t);
-  t.mock.method(configService, 'getAstrometryConfig', async () => ({ pollInterval: 2 }));
+  t.mock.method(configService, 'getAstrometryConfig', async () => ({ ...h.config, pollInterval: 2 }));
   let checks = 0; let jobChecks = 0;
   t.mock.method(globalThis, 'fetch', async url => {
     if (String(url) === `${base}submissions/16141301`) {
@@ -269,4 +270,51 @@ it('direct polling retains selected ID then prefers calibrated different job', a
   network(t, { 'submissions/16141301': [Response.json({ jobs: [null, 123] }), Response.json({ jobs: [] }), Response.json({ job_calibrations: [[456, 789]], error_message: 'stale' })], 'jobs/123': [Response.json({ status: 'solving' })], ...resultQueues('456') });
   assert.deepEqual(await h.service.pollForPlateSolvingResult('16141301', async id => { ids.push(id); }), { status: 'success', result: completeResult, remoteJobId: '456' });
   assert.deepEqual(ids, ['123', '456']); assert.deepEqual(h.delays, [5000, 5000]);
+});
+
+it('checkJobStatus polls the configured local instance', async (t) => {
+  const h = fixture(t);
+  h.config.apiUrl = 'http://localhost:8000';
+  const calls: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    calls.push(String(url));
+    return Response.json({ jobs: [null] });
+  });
+  assert.equal((await h.service.checkJobStatus(14)).status, 'processing');
+  assert.equal(calls[0], 'http://localhost:8000/api/submissions/16141301');
+});
+
+it('failed result links point at the configured instance', async (t) => {
+  const h = fixture(t);
+  h.config.apiUrl = 'http://localhost:8000';
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ error_message: 'bad image' }));
+  assert.equal((await h.service.checkJobStatus(14)).status, 'failed');
+  const result = h.job.result as { submissionUrl?: string };
+  assert.equal(result.submissionUrl, 'http://localhost:8000/status/16141301');
+});
+
+it('picks up a changed URL without a new service', async (t) => {
+  const h = fixture(t);
+  const calls: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    calls.push(String(url));
+    return Response.json({ jobs: [null] });
+  });
+  h.config.apiUrl = 'http://first:8000';
+  await h.service.checkJobStatus(14);
+  h.config.apiUrl = 'http://second:8000';
+  await h.service.checkJobStatus(14);
+  assert.equal(calls[0], 'http://first:8000/api/submissions/16141301');
+  assert.equal(calls[1], 'http://second:8000/api/submissions/16141301');
+});
+
+it('abandonInFlightJobs fails processing jobs so another instance is never polled for them', async (t) => {
+  const h = fixture(t);
+  const other = { ...h.job, id: 15, status: 'success' as const };
+  t.mock.method(storage, 'getPlateSolvingJobs', async () => [h.job, other]);
+  const count = await h.service.abandonInFlightJobs();
+  assert.equal(count, 1);
+  assert.equal(h.job.status, 'failed');
+  assert.match(String((h.job.result as { error?: string }).error), /API URL changed/);
+  assert.equal(h.writes.length, 1);
 });

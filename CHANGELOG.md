@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Local Astrometry.net**: A new API URL setting under Admin → Astrometry lets plate solving use your own Astrometry.net instance instead of nova.astrometry.net. Result links follow the same URL. Changing the URL stops plate-solving jobs that are still in progress, so they can be resubmitted against the new instance (ADR-003). (#571)
+
+### Fixed
+- **Astrometry Connection Test**: Unreachable or unknown hosts now report "Cannot connect" or "not found" instead of "fetch failed". (#571)
+
 ## [0.10.6] - 2026-12-13
 
 ### Security
