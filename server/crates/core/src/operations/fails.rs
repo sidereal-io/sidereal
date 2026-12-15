@@ -2,8 +2,9 @@
 //! that is never empty and holds no zero character, and stores no value.
 use super::fixture::*;
 use super::*;
-use sidereal_plugin_abi::{AssetContext, FacetValue, Operator, OperatorError};
+use sidereal_plugin_abi::{AssetContext, AssetProposal, FacetValue, Operator, OperatorError};
 use std::{
+    io::Write,
     os::unix::fs::{FileExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::{atomic::Ordering, OnceLock},
@@ -176,16 +177,22 @@ fn overwrite_first_byte(path: &Path) {
     file.write_all_at(&[THOUSAND[0] + 1], 0).unwrap();
 }
 
-/// Register `test.op`, writing `test.size`, with `script`; store a new
+/// `test.op`, which writes `test.size` and makes no preview.
+fn counting(script: Script) -> Box<dyn Operator> {
+    op(&["test.size"], script)
+}
+
+/// Register the Operator that `operator` makes from `script`; store a new
 /// 1,000-byte version; put its stored object's path in `object`, where
 /// `script` finds it; and run the Operator once over the version.
 async fn run_over(
     object: &'static OnceLock<PathBuf>,
-    script: fn(&mut AssetContext<'_>) -> Result<(), OperatorError>,
+    operator: fn(Script) -> Box<dyn Operator>,
+    script: Script,
 ) -> (Fixture, RunOutcome) {
     let fixture = Fixture::new(move |r| {
         r.declare_facet(count("test.size"));
-        r.register_operator(op(&["test.size"], script));
+        r.register_operator(operator(script));
     })
     .await;
     let version = fixture.version(&THOUSAND).await;
@@ -199,7 +206,7 @@ async fn run_over(
 #[tokio::test]
 async fn an_operator_that_overwrites_its_input_and_keeps_the_size_stores_nothing() {
     static OBJECT: OnceLock<PathBuf> = OnceLock::new();
-    let (fixture, outcome) = run_over(&OBJECT, |c| {
+    let (fixture, outcome) = run_over(&OBJECT, counting, |c| {
         overwrite_first_byte(OBJECT.get().unwrap());
         size(c)
     })
@@ -208,6 +215,26 @@ async fn an_operator_that_overwrites_its_input_and_keeps_the_size_stores_nothing
     assert_eq!(outcome, RunOutcome::Failed(changed.into()));
     assert_eq!(fixture.failed_reason().await, changed);
     assert!(fixture.values().await.is_empty());
+}
+
+#[tokio::test]
+async fn an_operator_that_makes_its_input_longer_publishes_no_preview() {
+    static OBJECT: OnceLock<PathBuf> = OnceLock::new();
+    let (fixture, outcome) = run_over(&OBJECT, previewing, |c| {
+        let path = OBJECT.get().unwrap();
+        writable(path);
+        let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+        file.write_all(&[0; 10]).unwrap();
+        c.propose_preview(AssetProposal::new("image", "image/png"))?;
+        c.write_preview(b"preview bytes")?;
+        size(c)
+    })
+    .await;
+    let changed = "the stored object no longer matches its version";
+    assert_eq!(outcome, RunOutcome::Failed(changed.into()));
+    assert_eq!(fixture.failed_reason().await, changed);
+    assert!(fixture.values().await.is_empty());
+    fixture.assert_no_preview().await;
 }
 
 #[test]

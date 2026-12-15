@@ -63,6 +63,20 @@ impl Operator for Scripted {
     }
 }
 
+pub(super) type Script = fn(&mut AssetContext<'_>) -> Result<(), OperatorError>;
+
+/// `test.op`, which makes previews and writes `test.size`.
+pub(super) fn previewing(script: Script) -> Box<dyn Operator> {
+    Box::new(Scripted {
+        id: "test.op",
+        version: "1.2.3",
+        writes: &["test.size"],
+        accepts: &["image/x-test"],
+        makes_previews: true,
+        script,
+    })
+}
+
 /// An Operator `test.op` at version `1.2.3`.
 pub(super) fn op(
     writes: &'static [&'static str],
@@ -346,5 +360,28 @@ impl Fixture {
             unit: row.get(10),
         })
         .collect()
+    }
+
+    /// No derived Asset, no Asset version beyond the original's and no
+    /// lineage row exists, and the storage folder's `tmp` is empty.
+    pub async fn assert_no_preview(&self) {
+        let counts: (i64, i64, i64, i64) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM public.assets), \
+             (SELECT count(*) FROM public.assets WHERE origin = 'derived'), \
+             (SELECT count(*) FROM public.asset_versions), \
+             (SELECT count(*) FROM public.asset_lineage)",
+        )
+        .fetch_one(&mut self.conn().await)
+        .await
+        .unwrap();
+        assert_eq!(counts, (1, 0, 1, 0));
+        assert_eq!(self.staging_files(), 0);
+    }
+
+    /// How many files the storage folder's `tmp` holds.
+    pub fn staging_files(&self) -> usize {
+        std::fs::read_dir(self.temp.path.join("tmp"))
+            .map(|entries| entries.count())
+            .unwrap_or(0)
     }
 }
