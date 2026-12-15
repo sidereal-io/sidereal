@@ -13,6 +13,8 @@ import { useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import type { AstroImage, Equipment, ImageAcquisitionRow } from "@shared/schema";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { useAstrometryUrl } from "@/hooks/use-astrometry-url";
+import { astrometryStatusUrl } from "@shared/astrometry-url";
 
 interface ImageOverlayProps {
   image: AstroImage;
@@ -27,6 +29,7 @@ interface EquipmentWithDetails extends Equipment {
 
 
 export function ImageOverlay({ image, onClose, onFilterByEquipment }: ImageOverlayProps) {
+  const astrometryUrl = useAstrometryUrl();
   const [showAnnotations, setShowAnnotations] = useState(false);
   const [showEquipmentManager, setShowEquipmentManager] = useState(false);
   const [showImageDetailsEditor, setShowImageDetailsEditor] = useState(false);
@@ -326,7 +329,7 @@ export function ImageOverlay({ image, onClose, onFilterByEquipment }: ImageOverl
                   <div className="text-green-400 flex items-center">
                     {plateSolvingJob?.submissionId ? (
                       <a
-                        href={`https://nova.astrometry.net/status/${plateSolvingJob.submissionId}`}
+                        href={astrometryStatusUrl(astrometryUrl, plateSolvingJob.submissionId)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="hover:underline"
@@ -500,7 +503,7 @@ export function ImageOverlay({ image, onClose, onFilterByEquipment }: ImageOverl
                       <div className="text-green-400 flex items-center mt-1">
                         {plateSolvingJob?.submissionId ? (
                           <a
-                            href={`https://nova.astrometry.net/status/${plateSolvingJob.submissionId}`}
+                            href={astrometryStatusUrl(astrometryUrl, plateSolvingJob.submissionId)}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="hover:underline"

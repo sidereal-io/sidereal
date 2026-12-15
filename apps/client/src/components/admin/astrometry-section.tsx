@@ -68,6 +68,23 @@ export function AstrometrySection({
         {settings.astrometry.enabled && (
           <>
             <div>
+              <Label htmlFor="astrometryApiUrl">API URL</Label>
+              <Input
+                id="astrometryApiUrl"
+                type="url"
+                placeholder="https://nova.astrometry.net"
+                value={settings.astrometry.apiUrl}
+                onChange={(e) => setSettings(prev => ({
+                  ...prev,
+                  astrometry: { ...prev.astrometry, apiUrl: e.target.value }
+                }))}
+              />
+              <p className="text-sm text-muted-foreground mt-1">
+                Leave blank to use nova.astrometry.net, or enter the address of your own Astrometry.net instance, e.g. http://192.168.1.10:8000.
+              </p>
+            </div>
+
+            <div>
               <Label htmlFor="astrometryApiKey">API Key</Label>
               <Input
                 id="astrometryApiKey"
