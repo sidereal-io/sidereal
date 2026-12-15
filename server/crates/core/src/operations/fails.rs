@@ -163,10 +163,11 @@ async fn a_stored_object_shorter_than_its_version_is_refused_without_running() {
 /// The bytes of every version whose stored object a test changes.
 const THOUSAND: [u8; 1000] = [7; 1000];
 
-/// Let the test write to the stored object at `path`, which core keeps
-/// read-only.
+/// Let the test write to the stored object or folder at `path`, which core
+/// keeps read-only.
 fn writable(path: &Path) {
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let mode = if path.is_dir() { 0o755 } else { 0o644 };
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
 }
 
 /// Overwrite the first byte of the stored object at `path` with a
@@ -278,6 +279,28 @@ async fn a_changed_input_replaces_the_cancellation() {
     assert_eq!(outcome, RunOutcome::Failed(changed.into()));
     assert_eq!(fixture.failed_reason().await, changed);
     assert!(fixture.values().await.is_empty());
+}
+
+#[tokio::test]
+async fn an_operator_that_deletes_its_input_stores_nothing_and_publishes_no_preview() {
+    static OBJECT: OnceLock<PathBuf> = OnceLock::new();
+    let (fixture, outcome) = run_over(&OBJECT, previewing, |c| {
+        let path = OBJECT.get().unwrap();
+        writable(path.parent().unwrap());
+        std::fs::remove_file(path).unwrap();
+        c.propose_preview(AssetProposal::new("image", "image/png"))?;
+        c.write_preview(b"preview bytes")?;
+        size(c)
+    })
+    .await;
+    let reason = fixture.failed_reason().await;
+    assert_eq!(outcome, RunOutcome::Failed(reason.clone()));
+    assert!(
+        reason.starts_with("the stored object could not be opened: "),
+        "{reason}"
+    );
+    assert!(fixture.values().await.is_empty());
+    fixture.assert_no_preview().await;
 }
 
 #[test]
