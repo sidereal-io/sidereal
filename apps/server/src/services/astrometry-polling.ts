@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { astrometryApiUrl } from '@shared/astrometry-url';
 
 const submissionSchema = z.object({
   jobs: z.array(z.unknown()).nullable().optional(),
@@ -29,10 +30,10 @@ export type PollObservation =
   | { status: 'failed'; jobId: string | null; error: string };
 
 export async function checkAstrometrySubmission(
-  submissionId: string, selectedJobId: string | null, fetchFn: typeof fetch = fetch,
+  baseUrl: string, submissionId: string, selectedJobId: string | null, fetchFn: typeof fetch = fetch,
 ): Promise<PollObservation> {
   const headers = { 'User-Agent': 'Mozilla/5.0 (compatible; Sidereal/1.0)' };
-  const response = await fetchFn(`https://nova.astrometry.net/api/submissions/${submissionId}`, { headers });
+  const response = await fetchFn(astrometryApiUrl(baseUrl, `submissions/${submissionId}`), { headers });
   if (!response.ok) throw new Error(`Submission ${submissionId}: HTTP ${response.status}`);
   const submission = await parseResponse(response, submissionSchema, `Submission ${submissionId}`);
   if (submission.status === 'error') throw new Error(`Submission ${submissionId}: API request error`);
@@ -49,7 +50,7 @@ export async function checkAstrometrySubmission(
     return { status: 'failed', jobId, error: submission.error_message };
   }
   if (!jobId) return { status: 'processing', jobId: null };
-  const jobResponse = await fetchFn(`https://nova.astrometry.net/api/jobs/${jobId}`, { headers });
+  const jobResponse = await fetchFn(astrometryApiUrl(baseUrl, `jobs/${jobId}`), { headers });
   if (jobResponse.status === 404) return {
     status: 'failed', jobId, error: 'Job not found on Astrometry.net. It may be unavailable.',
   };
