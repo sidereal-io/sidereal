@@ -3,7 +3,11 @@
 use super::fixture::*;
 use super::*;
 use sidereal_plugin_abi::{AssetContext, FacetValue, Operator, OperatorError};
-use std::{os::unix::fs::PermissionsExt, sync::atomic::Ordering};
+use std::{
+    os::unix::fs::{FileExt, PermissionsExt},
+    path::{Path, PathBuf},
+    sync::{atomic::Ordering, OnceLock},
+};
 
 /// Register `test.op`, writing `test.size`, with `script`; run it once over
 /// a new version; answer the failed run's reason after checking that no
@@ -152,6 +156,57 @@ async fn a_stored_object_shorter_than_its_version_is_refused_without_running() {
         "the stored object no longer matches its version"
     );
     assert!(!RAN.load(Ordering::SeqCst), "the operator ran");
+    assert!(fixture.values().await.is_empty());
+}
+
+/// The bytes of every version whose stored object a test changes.
+const THOUSAND: [u8; 1000] = [7; 1000];
+
+/// Let the test write to the stored object at `path`, which core keeps
+/// read-only.
+fn writable(path: &Path) {
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644)).unwrap();
+}
+
+/// Overwrite the first byte of the stored object at `path` with a
+/// different byte, keeping its size.
+fn overwrite_first_byte(path: &Path) {
+    writable(path);
+    let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+    file.write_all_at(&[THOUSAND[0] + 1], 0).unwrap();
+}
+
+/// Register `test.op`, writing `test.size`, with `script`; store a new
+/// 1,000-byte version; put its stored object's path in `object`, where
+/// `script` finds it; and run the Operator once over the version.
+async fn run_over(
+    object: &'static OnceLock<PathBuf>,
+    script: fn(&mut AssetContext<'_>) -> Result<(), OperatorError>,
+) -> (Fixture, RunOutcome) {
+    let fixture = Fixture::new(move |r| {
+        r.declare_facet(count("test.size"));
+        r.register_operator(op(&["test.size"], script));
+    })
+    .await;
+    let version = fixture.version(&THOUSAND).await;
+    object
+        .set(fixture.object(&version.version.content_hash))
+        .unwrap();
+    let outcome = fixture.run(&version).await.unwrap();
+    (fixture, outcome)
+}
+
+#[tokio::test]
+async fn an_operator_that_overwrites_its_input_and_keeps_the_size_stores_nothing() {
+    static OBJECT: OnceLock<PathBuf> = OnceLock::new();
+    let (fixture, outcome) = run_over(&OBJECT, |c| {
+        overwrite_first_byte(OBJECT.get().unwrap());
+        size(c)
+    })
+    .await;
+    let changed = "the stored object no longer matches its version";
+    assert_eq!(outcome, RunOutcome::Failed(changed.into()));
+    assert_eq!(fixture.failed_reason().await, changed);
     assert!(fixture.values().await.is_empty());
 }
 
