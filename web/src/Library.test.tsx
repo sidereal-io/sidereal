@@ -8,6 +8,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Library from "./Library.tsx";
+import { createLibraryFeed, type LibraryFeed } from "./libraryFeed.ts";
 import SignedIn from "./SignedIn.tsx";
 
 type Answer = [status: number, body?: unknown];
@@ -1154,5 +1155,314 @@ describe("Library", () => {
         1,
       );
     });
+  });
+});
+
+describe("Library with the events socket", () => {
+  // One Asset's list entry, as the list and an Asset message hold it.
+  function asset(
+    id: string,
+    name: string,
+    {
+      processing = "pending",
+      preview = false,
+      version = `${id}-v`,
+    }: { processing?: string; preview?: boolean; version?: string } = {},
+  ) {
+    return {
+      id,
+      kind: "image",
+      name,
+      current_version_id: version,
+      original_url: `/api/assets/${id}/original`,
+      preview_url: preview ? `/api/assets/${id}/preview` : null,
+      processing,
+    };
+  }
+
+  const message = (entry: unknown) =>
+    JSON.stringify({ type: "asset", asset: entry });
+
+  // Every list request, held until the test answers it.
+  function heldLists() {
+    const requests: ReturnType<typeof deferred>[] = [];
+    const fetch = vi.fn(() => {
+      const request = deferred();
+      requests.push(request);
+      return request.promise;
+    });
+    vi.stubGlobal("fetch", fetch);
+    const request = (index: number) => {
+      const held = requests.at(index);
+      if (!held) throw new Error(`list request ${String(index)} was not sent`);
+      return held;
+    };
+    return { requests, request };
+  }
+
+  const listOf = (...assets: unknown[]) => Response.json({ assets });
+
+  // Let the answered request's continuations run, `response.json()`
+  // included, without letting React render.
+  const flush = () =>
+    new Promise<void>((resolve) => {
+      setTimeout(resolve, 0);
+    });
+
+  // The Library, fed by `feed`, as the signed-in view shows it. `reload`
+  // stands for a saved upload, which loads the list again.
+  function showFed(feed: LibraryFeed) {
+    let saved = 0;
+    const props = {
+      onSessionLost: vi.fn(),
+      lines: [],
+      busy: false,
+      onUpload: vi.fn(),
+      feed,
+    };
+    const view = render(<Library {...props} saved={saved} />);
+    return {
+      reload() {
+        saved += 1;
+        view.rerender(<Library {...props} saved={saved} />);
+      },
+    };
+  }
+
+  // Answer the list request at `index` and let React show it.
+  async function answer(
+    server: ReturnType<typeof heldLists>,
+    index: number,
+    ...assets: unknown[]
+  ) {
+    await act(async () => {
+      server.request(index).answer(listOf(...assets));
+      await server.request(index).promise;
+      await flush();
+    });
+  }
+
+  function deliver(feed: LibraryFeed, ...data: string[]) {
+    act(() => {
+      for (const item of data) feed.message(item);
+    });
+  }
+
+  const names = () =>
+    screen
+      .queryAllByRole("link")
+      .map((link) => link.getAttribute("aria-label"));
+
+  const imageOf = (name: string) =>
+    screen.getByRole("img", { name }).getAttribute("src");
+
+  it("adds the image of a new Asset at the end, with no list request", async () => {
+    const server = heldLists();
+    const feed = createLibraryFeed();
+    showFed(feed);
+    await answer(server, 0, asset("a1", "nebula.png"));
+    deliver(feed, message(asset("a2", "m31.jpg")));
+    expect(names()).toEqual(["nebula.png", "m31.jpg"]);
+    expect(server.requests).toHaveLength(1);
+  });
+
+  it("changes an image's state from a message", async () => {
+    const server = heldLists();
+    const feed = createLibraryFeed();
+    showFed(feed);
+    await answer(server, 0, asset("a1", "nebula.png"));
+    deliver(
+      feed,
+      message(asset("a1", "nebula.png", { processing: "satisfied" })),
+    );
+    expect(caption("nebula.png")).toEqual(["nebula.png", "Done"]);
+    expect(server.requests).toHaveLength(1);
+  });
+
+  it("shows a preview that arrives, in the same place in the list", async () => {
+    const server = heldLists();
+    const feed = createLibraryFeed();
+    showFed(feed);
+    await answer(
+      server,
+      0,
+      asset("a3", "m42.tif", { processing: "running" }),
+      asset("a1", "nebula.png"),
+    );
+    deliver(
+      feed,
+      message(
+        asset("a3", "m42.tif", { processing: "satisfied", preview: true }),
+      ),
+    );
+    expect(names()).toEqual(["m42.tif", "nebula.png"]);
+    expect(imageOf("m42.tif")).toBe("/api/assets/a3/preview");
+    expect(caption("m42.tif")).toEqual(["m42.tif", "Done"]);
+  });
+
+  it("shows the list's own order after the next load", async () => {
+    const server = heldLists();
+    const feed = createLibraryFeed();
+    const library = showFed(feed);
+    await answer(server, 0, asset("a1", "nebula.png"));
+    deliver(
+      feed,
+      message(asset("a2", "m31.jpg")),
+      message(asset("a3", "m42.tif")),
+    );
+    expect(names()).toEqual(["nebula.png", "m31.jpg", "m42.tif"]);
+    library.reload();
+    await answer(
+      server,
+      1,
+      asset("a1", "nebula.png"),
+      asset("a3", "m42.tif"),
+      asset("a2", "m31.jpg"),
+    );
+    expect(names()).toEqual(["nebula.png", "m42.tif", "m31.jpg"]);
+  });
+
+  it("applies a message that arrives during a load over the list", async () => {
+    const server = heldLists();
+    const feed = createLibraryFeed();
+    showFed(feed);
+    deliver(
+      feed,
+      message(asset("a1", "nebula.png", { processing: "satisfied" })),
+    );
+    await answer(
+      server,
+      0,
+      asset("a1", "nebula.png", { processing: "running" }),
+    );
+    expect(caption("nebula.png")).toEqual(["nebula.png", "Done"]);
+  });
+
+  // image-upload "A message during the reload after an upload".
+  it("applies a message during the reload after an upload over its answer", async () => {
+    const server = heldLists();
+    const feed = createLibraryFeed();
+    const library = showFed(feed);
+    await answer(
+      server,
+      0,
+      asset("a1", "nebula.png", { processing: "running" }),
+    );
+    library.reload();
+    deliver(
+      feed,
+      message(
+        asset("a1", "nebula.png", { processing: "satisfied", preview: true }),
+      ),
+    );
+    await answer(
+      server,
+      1,
+      asset("a1", "nebula.png", { processing: "running" }),
+    );
+    expect(caption("nebula.png")).toEqual(["nebula.png", "Done"]);
+    expect(imageOf("nebula.png")).toBe("/api/assets/a1/preview");
+  });
+
+  // image-upload "A message just after the list answers".
+  it("applies a message that arrives before React shows the list's answer", async () => {
+    const server = heldLists();
+    const feed = createLibraryFeed();
+    showFed(feed);
+    await act(async () => {
+      server
+        .request(0)
+        .answer(listOf(asset("a1", "nebula.png", { processing: "running" })));
+      await server.request(0).promise;
+      await flush();
+      feed.message(
+        message(asset("a1", "nebula.png", { processing: "satisfied" })),
+      );
+    });
+    expect(caption("nebula.png")).toEqual(["nebula.png", "Done"]);
+  });
+
+  it("ignores a message it cannot use, and keeps its list", async () => {
+    const server = heldLists();
+    const feed = createLibraryFeed();
+    showFed(feed);
+    await answer(server, 0, asset("a1", "nebula.png"));
+    deliver(
+      feed,
+      "not json",
+      '{"type":"other"}',
+      message(asset("a1", "nebula.png", { processing: "finished" })),
+    );
+    expect(names()).toEqual(["nebula.png"]);
+    expect(caption("nebula.png")).toEqual(["nebula.png", "Pending"]);
+    expect(screen.queryByText(/could not be loaded/)).toBeNull();
+  });
+
+  it("ignores a message while it shows its library error", async () => {
+    const server = heldLists();
+    const feed = createLibraryFeed();
+    showFed(feed);
+    await act(async () => {
+      server.request(0).answer(Response.json({}, { status: 503 }));
+      await server.request(0).promise;
+      await flush();
+    });
+    await screen.findByText(/could not be loaded/);
+    deliver(feed, message(asset("a1", "nebula.png")));
+    screen.getByText(/could not be loaded/);
+    screen.getByRole("button", { name: "Retry" });
+    expect(names()).toEqual([]);
+  });
+
+  // image-upload "An older message does not hide a preview".
+  it("keeps a preview that an older message names no preview for", async () => {
+    const server = heldLists();
+    const feed = createLibraryFeed();
+    showFed(feed);
+    deliver(feed, message(asset("a3", "m42.tif", { processing: "running" })));
+    await answer(
+      server,
+      0,
+      asset("a3", "m42.tif", { processing: "running", preview: true }),
+    );
+    expect(imageOf("m42.tif")).toBe("/api/assets/a3/preview");
+    expect(caption("m42.tif")).toEqual(["m42.tif", "Running"]);
+  });
+
+  // image-upload "An older message does not take the state back".
+  it("ignores an older message's state for the same version", async () => {
+    const server = heldLists();
+    const feed = createLibraryFeed();
+    showFed(feed);
+    deliver(
+      feed,
+      message(asset("a1", "nebula.png", { processing: "pending" })),
+    );
+    await answer(
+      server,
+      0,
+      asset("a1", "nebula.png", { processing: "running" }),
+    );
+    expect(caption("nebula.png")).toEqual(["nebula.png", "Running"]);
+  });
+
+  // image-upload "A message for another version replaces the image".
+  it("replaces the image whole for a message about another version", async () => {
+    const server = heldLists();
+    const feed = createLibraryFeed();
+    showFed(feed);
+    await answer(
+      server,
+      0,
+      asset("a3", "m42.tif", { processing: "satisfied", preview: true }),
+    );
+    deliver(
+      feed,
+      message(
+        asset("a3", "m42.tif", { processing: "pending", version: "a3-w" }),
+      ),
+    );
+    expect(imageOf("m42.tif")).toBe("/api/assets/a3/original");
+    expect(caption("m42.tif")).toEqual(["m42.tif", "Pending"]);
   });
 });

@@ -2,10 +2,14 @@
 export interface Entry {
   id: string;
   name: string;
+  // The version the entry describes. A preview belongs to one version.
+  currentVersionId: string;
   originalUrl: string;
   // The address the image shows from: its preview, or else its original.
   imageUrl: string;
-  // The word for its processing state, as of the list's last load.
+  // Its processing state, as the server sends it.
+  processing: ProcessingState;
+  // The word for that state.
   state: ProcessingWord;
 }
 
@@ -68,8 +72,10 @@ export function toEntry(item: unknown): Entry | null {
   return {
     id: item.id,
     name: item.name,
+    currentVersionId: item.current_version_id,
     originalUrl: item.original_url,
     imageUrl,
+    processing: item.processing as ProcessingState,
     state,
   };
 }
