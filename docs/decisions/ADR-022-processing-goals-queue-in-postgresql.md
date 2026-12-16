@@ -28,8 +28,10 @@ claims a `pending` goal with `UPDATE … WHERE id = (SELECT … FOR UPDATE SKIP
 LOCKED LIMIT 1)`, commits that claim at once and carries the goal out. At
 each start, before it answers requests, the server records every run left
 `running` as failed, gives a goal to each original's version that has none,
-and sets every goal that is not `satisfied` back to `pending`. This start
-step assumes one server process per database.
+and sets every goal that is not `satisfied` back to `pending`. A server
+with no managed storage cannot carry out goals, so it sets each of those
+goals to `blocked` instead. This start step assumes one server process per
+database.
 
 ## Consequences
 
