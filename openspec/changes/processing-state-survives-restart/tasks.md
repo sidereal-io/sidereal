@@ -29,10 +29,10 @@ through `deli -- <command>`.
 
 ## 5. Integration [depends-on: 3, 4]
 
-- [ ] 5.1 [medium] `web/e2e/upload.spec.ts` uploads an image, sees one of `Pending`, `Running` or `Done` under its name (the worker may finish a small image before the list loads), reloads the Library until it shows `Done` and the preview, and opens the asset page to see `Processing` with `Done`. Every requirement in this change's specs has at least one test that names or proves it, and `mise run check` passes (verify: `mise run e2e`, then `mise run check`)
+- [x] 5.1 [medium] `web/e2e/upload.spec.ts` uploads an image, sees one of `Pending`, `Running` or `Done` under its name (the worker may finish a small image before the list loads), reloads the Library until it shows `Done` and the preview, and opens the asset page to see `Processing` with `Done`. Every requirement in this change's specs has at least one test that names or proves it, and `mise run check` passes (verify: `mise run e2e`, then `mise run check`) (✓ `mise run e2e` passed, 10 tests; `mise run check` passed)
 
 ## Deviations Ledger
 
 - **1.2, `ingest`'s arguments.** `ingest` takes one `IngestRequest { source, name, goal, actor }` in place of two more arguments, so it stays within clippy's argument limit. `actor` is an `Option<i64>`, as is `RunRequest.actor`, and `RunRequest.goal_id` is an `Option<Uuid>`: core's own tests still run Operators with no goal.
 - **3.1, the preview slot's admission.** With one worker, nothing calls `WorkerRunner::admit` any more, so `Admission`, `admit` and the test of two uploads' admissions went, as design decision 3 says. The test of two overlapping previews now proves that the second goal's runs wait for the first goal.
-
+- **5.1, the viewer tests wait for `Done`.** The e2e `upload` helper now reloads the Library until the image shows `Done`, so the image viewer tests still open each image through its preview, as they did when the upload waited for its runs. The gate also found that `list_after_upload_shows_the_committed_entry` raced the worker; it now lists once the goal is satisfied, as the "List after upload" scenario says (its own `test:` commit).
