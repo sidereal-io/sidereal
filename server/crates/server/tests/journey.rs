@@ -419,3 +419,90 @@ async fn journey_keeps_an_original_when_storage_root_is_a_link() {
         ("image/png".to_owned(), PNG.to_vec())
     );
 }
+
+/// Each run of `version`, in start order: its Operator and status.
+async fn runs_of(db: &TestDatabase, version: &str) -> Vec<(String, String)> {
+    let mut conn = PgConnection::connect_with(&db.options).await.unwrap();
+    let runs = sqlx::query_as(
+        "SELECT operator_id, status FROM public.operation_runs \
+         WHERE asset_version_id = $1::uuid ORDER BY started_at, id",
+    )
+    .bind(version)
+    .fetch_all(&mut conn)
+    .await
+    .unwrap();
+    conn.close().await.unwrap();
+    runs
+}
+
+#[tokio::test]
+async fn journey_finishes_a_goal_the_killed_server_left_unfinished() {
+    let db = TestDatabase::new();
+    let storage = Dir::new("killed");
+    let first = start(&db, &storage.0);
+    let cookie = claim_and_sign_in(&first);
+    // Hold back every lineage insert, but no read: the upload commits, the
+    // file-size and header runs succeed, and the preview run cannot end.
+    let mut locker = PgConnection::connect_with(&db.options).await.unwrap();
+    sqlx::raw_sql("BEGIN; LOCK TABLE public.asset_lineage IN SHARE MODE")
+        .execute(&mut locker)
+        .await
+        .unwrap();
+    let png = upload(&first, &cookie, "nebula.png", "image/png", PNG);
+    let version = png["current_version_id"].as_str().unwrap().to_owned();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let runs = runs_of(&db, &version).await;
+        if runs.iter().any(|run| run.0 == "image.make-preview") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the preview run never started");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    drop(first);
+    sqlx::raw_sql("ROLLBACK")
+        .execute(&mut locker)
+        .await
+        .unwrap();
+    locker.close().await.unwrap();
+    let killed = runs_of(&db, &version).await;
+    assert_eq!(
+        killed,
+        [
+            ("image.measure-file-size", "succeeded"),
+            ("image.read-header", "succeeded"),
+            ("image.make-preview", "running"),
+        ]
+        .map(|(operator, status)| (operator.to_owned(), status.to_owned()))
+    );
+
+    let second = start(&db, &storage.0);
+    settle(&db).await;
+    let mut conn = PgConnection::connect_with(&db.options).await.unwrap();
+    let state: String = sqlx::query_scalar(
+        "SELECT state FROM public.processing_goals WHERE asset_version_id = $1::uuid",
+    )
+    .bind(&version)
+    .fetch_one(&mut conn)
+    .await
+    .unwrap();
+    conn.close().await.unwrap();
+    assert_eq!(state, "satisfied");
+    assert_eq!(
+        runs_of(&db, &version).await,
+        [
+            ("image.measure-file-size", "succeeded"),
+            ("image.read-header", "succeeded"),
+            ("image.make-preview", "failed"),
+            ("image.make-preview", "succeeded"),
+        ]
+        .map(|(operator, status)| (operator.to_owned(), status.to_owned()))
+    );
+    let listed = list(&second, &cookie);
+    let id = png["id"].as_str().unwrap();
+    assert_eq!(listed["assets"][0]["processing"], "satisfied");
+    assert_eq!(
+        listed["assets"][0]["preview_url"],
+        format!("/api/assets/{id}/preview")
+    );
+}

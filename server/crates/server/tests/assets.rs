@@ -115,6 +115,30 @@ impl Instance {
         instance
     }
 
+    /// Stop this server's worker at once, as a stopped process would, then
+    /// start the server again over the same database and storage: the
+    /// start recovery runs, a new app is built with the production library
+    /// that `change` changes, and the session cookie still holds.
+    async fn restart(&mut self, change: impl FnOnce(Library) -> Library) {
+        if let Some(library) = self.library.take() {
+            library.stop_worker();
+        }
+        let (app, library) = start(&self.db, self.storage.as_ref(), &self.lines, change).await;
+        self.app = app;
+        self.library = Some(library);
+    }
+
+    /// Start the server again with no `storage.root`, over the same
+    /// database.
+    async fn restart_without_storage(&mut self) {
+        if let Some(library) = self.library.take() {
+            library.stop_worker();
+        }
+        let (app, library) = start(&self.db, None, &self.lines, |library| library).await;
+        self.app = app;
+        self.library = Some(library);
+    }
+
     /// Wait, at most a minute, until no goal is `pending` and the worker
     /// holds no goal. A goal left `running` after a run that could not be
     /// recorded does not hold it up.
@@ -1322,7 +1346,7 @@ mod processing_state {
     }
 
     impl Instance {
-        async fn read_asset(&self, id: &str) -> Value {
+        pub(super) async fn read_asset(&self, id: &str) -> Value {
             let response = self
                 .get(&format!("/api/assets/{id}"), Some(&self.cookie))
                 .await;
@@ -1432,6 +1456,275 @@ mod processing_state {
             instance.read_asset(&cmyk).await["processing"],
             "needs_attention"
         );
+    }
+}
+
+/// What each start does with the goals and runs a stopped server left.
+mod restart {
+    use super::*;
+    use tiff::{Image, Tiff};
+
+    const STOPPED: &str = "the server stopped before the run ended";
+
+    fn rgb_tiff() -> Vec<u8> {
+        Tiff::classic(vec![Image::rgb8(800, 600, |x, y| {
+            [(x % 256) as u8, (y % 256) as u8, 90]
+        })])
+        .bytes()
+    }
+
+    fn cmyk_tiff() -> Vec<u8> {
+        Tiff::classic(vec![Image::chunky(
+            800,
+            600,
+            8,
+            4,
+            5,
+            vec![40; 800 * 600 * 4],
+        )])
+        .bytes()
+    }
+
+    /// One run of the version `version`: Operator, status, reason, whether
+    /// it names a user, and whether it names the version's goal.
+    type RunRow = (String, String, Option<String>, bool, bool);
+
+    impl Instance {
+        async fn runs_of(&self, version: &str) -> Vec<RunRow> {
+            let mut conn = PgConnection::connect_with(&self.db.options).await.unwrap();
+            sqlx::query_as(
+                "SELECT r.operator_id, r.status, r.reason, r.actor_user_id IS NOT NULL, \
+                 r.goal_id IS NOT DISTINCT FROM g.id \
+                 FROM public.operation_runs r \
+                 LEFT JOIN public.processing_goals g ON g.asset_version_id = r.asset_version_id \
+                 WHERE r.asset_version_id = $1::uuid ORDER BY r.started_at, r.id",
+            )
+            .bind(version)
+            .fetch_all(&mut conn)
+            .await
+            .unwrap()
+        }
+
+        /// The state, messages and user of the version's goal.
+        async fn goal_of(&self, version: &str) -> (String, Vec<String>, Option<i64>) {
+            let mut conn = PgConnection::connect_with(&self.db.options).await.unwrap();
+            sqlx::query_as(
+                "SELECT state, messages, actor_user_id FROM public.processing_goals \
+                 WHERE asset_version_id = $1::uuid",
+            )
+            .bind(version)
+            .fetch_one(&mut conn)
+            .await
+            .unwrap()
+        }
+    }
+
+    fn ran(operator: &str, status: &str, reason: Option<&str>, user: bool) -> RunRow {
+        (
+            operator.to_owned(),
+            status.to_owned(),
+            reason.map(str::to_owned),
+            user,
+            true,
+        )
+    }
+
+    #[tokio::test]
+    async fn restart_a_run_a_stopped_server_left_running_fails_and_its_goal_runs_again() {
+        let scratch = Dir::new();
+        let (launches, release) = (scratch.0.join("launches"), scratch.0.join("release"));
+        let script = format!(
+            "echo launched >> '{}'; while [ ! -f '{}' ]; do sleep 0.05; done; exec cat",
+            launches.display(),
+            release.display()
+        );
+        let stalled = Arc::new(WorkerRunner::new(WorkerCommand {
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), script.into(), "worker".into()],
+        }));
+        let mut instance =
+            Instance::with_library(move |library| library.with_previews(stalled)).await;
+        let response = instance.upload("m42.tif", &rgb_tiff()).await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let asset = json(response).await["asset"].clone();
+        let (id, version) = (
+            asset["id"].as_str().unwrap(),
+            asset["current_version_id"].as_str().unwrap(),
+        );
+        instance
+            .eventually(
+                "SELECT count(*) = 1 FROM public.operation_runs \
+                 WHERE operator_id = 'image.make-preview' AND status = 'running'",
+            )
+            .await;
+        instance.restart(|library| library).await;
+        // The stopped server's helper may now end: nothing records its run.
+        std::fs::write(&release, b"").unwrap();
+        instance.settle().await;
+        assert_eq!(
+            instance.runs_of(version).await,
+            [
+                ran(FILE_SIZE, "succeeded", None, true),
+                ran(READ_HEADER, "succeeded", None, true),
+                ran(MAKE_PREVIEW, "failed", Some(STOPPED), true),
+                ran(MAKE_PREVIEW, "succeeded", None, true),
+            ]
+        );
+        assert_eq!(instance.goal_of(version).await.0, "satisfied");
+        let read = instance.read_asset(id).await;
+        assert_eq!(read["processing"], "satisfied");
+        assert_eq!(read["preview_url"], format!("/api/assets/{id}/preview"));
+    }
+
+    #[tokio::test]
+    async fn restart_runs_a_goal_that_needs_attention_again() {
+        let mut instance = Instance::new().await;
+        let (id, version) = instance.uploaded_ids("cmyk.tif", &cmyk_tiff()).await;
+        assert_eq!(instance.goal_of(&version).await.0, "needs_attention");
+        instance.restart(|library| library).await;
+        instance.settle().await;
+        let previews: Vec<_> = instance
+            .runs_of(&version)
+            .await
+            .into_iter()
+            .filter(|run| run.0 == MAKE_PREVIEW)
+            .collect();
+        let unsupported = Some("the TIFF image type is not supported");
+        assert_eq!(
+            previews,
+            [
+                ran(MAKE_PREVIEW, "failed", unsupported, true),
+                ran(MAKE_PREVIEW, "failed", unsupported, true),
+            ]
+        );
+        assert_eq!(instance.runs_of(&version).await.len(), 4);
+        let read = instance.read_asset(&id).await;
+        assert_eq!(read["processing"], "needs_attention");
+        assert_eq!(
+            read["processing_messages"],
+            serde_json::json!(["the TIFF image type is not supported"])
+        );
+    }
+
+    #[tokio::test]
+    async fn restart_leaves_a_satisfied_goal_and_repeats_none_of_its_runs() {
+        let mut instance = Instance::new().await;
+        let (_, version) = instance.uploaded_ids("nebula.png", PNG).await;
+        let before = instance.runs_of(&version).await;
+        assert_eq!(before.len(), 3);
+        instance.restart(|library| library).await;
+        instance.settle().await;
+        assert_eq!(instance.runs_of(&version).await, before);
+        assert_eq!(instance.goal_of(&version).await.0, "satisfied");
+    }
+
+    #[tokio::test]
+    async fn restart_gives_an_image_saved_before_goals_a_goal_that_reuses_its_file_size() {
+        let mut instance = Instance::with_library(|library| {
+            library.with_goal_operators(vec![FILE_SIZE.to_owned()])
+        })
+        .await;
+        let (id, version) = instance.uploaded_ids("nebula.png", PNG).await;
+        // As a database from before goals: the run names no goal, and the
+        // version has none.
+        instance
+            .execute(
+                "UPDATE public.operation_runs SET goal_id = NULL; \
+                 DELETE FROM public.processing_goals;",
+            )
+            .await;
+        instance.restart(|library| library).await;
+        instance.settle().await;
+        let (state, messages, user) = instance.goal_of(&version).await;
+        assert_eq!(
+            (state.as_str(), messages, user),
+            ("satisfied", vec![], None)
+        );
+        let runs = instance.runs_of(&version).await;
+        let file_size = (
+            FILE_SIZE.to_owned(),
+            "succeeded".to_owned(),
+            None,
+            true,
+            false,
+        );
+        assert_eq!(
+            runs,
+            [
+                file_size,
+                ran(READ_HEADER, "succeeded", None, false),
+                ran(MAKE_PREVIEW, "succeeded", None, false),
+            ]
+        );
+        let read = instance.read_asset(&id).await;
+        assert_eq!(read["facets"], upload_facets(PNG.len()));
+        assert_eq!(read["preview_url"], format!("/api/assets/{id}/preview"));
+        assert_eq!(read["processing"], "satisfied");
+    }
+
+    #[tokio::test]
+    async fn restart_without_storage_blocks_a_pending_goal_until_storage_returns() {
+        let mut instance = Instance::new().await;
+        // The worker stops before it takes the goal, so it stays pending.
+        instance.library.as_ref().unwrap().stop_worker();
+        let response = instance.upload("nebula.png", PNG).await;
+        let asset = json(response).await["asset"].clone();
+        let (id, version) = (
+            asset["id"].as_str().unwrap().to_owned(),
+            asset["current_version_id"].as_str().unwrap().to_owned(),
+        );
+        assert_eq!(instance.goal_of(&version).await.0, "pending");
+        instance.restart_without_storage().await;
+        instance.settle().await;
+        assert_eq!(instance.goal_of(&version).await.0, "blocked");
+        assert!(instance.runs_of(&version).await.is_empty());
+        assert_eq!(instance.read_asset(&id).await["processing"], "blocked");
+        assert!(
+            instance.logged().contains(
+                &"1 processing goals are blocked: this server has no managed storage".to_owned()
+            ),
+            "{:?}",
+            instance.logged()
+        );
+        instance.restart(|library| library).await;
+        instance.settle().await;
+        assert_eq!(instance.goal_of(&version).await.0, "satisfied");
+        assert_eq!(instance.runs_of(&version).await.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn restart_a_goal_whose_runs_could_not_be_recorded_ends_satisfied_at_the_next_start() {
+        let mut instance = Instance::new().await;
+        instance
+            .execute(
+                "CREATE FUNCTION public.refuse() RETURNS trigger LANGUAGE plpgsql \
+                 AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$; \
+                 CREATE TRIGGER refuse BEFORE INSERT ON public.operation_runs \
+                 FOR EACH ROW EXECUTE FUNCTION public.refuse();",
+            )
+            .await;
+        let (id, version) = instance.uploaded_ids("nebula.png", PNG).await;
+        assert_eq!(instance.goal_of(&version).await.0, "running");
+        for operator in [FILE_SIZE, READ_HEADER, MAKE_PREVIEW] {
+            let prefix = format!("{operator} run not recorded for asset {id}:");
+            assert!(
+                instance
+                    .logged()
+                    .iter()
+                    .any(|line| line.starts_with(&prefix)),
+                "{prefix} {:?}",
+                instance.logged()
+            );
+        }
+        assert_eq!(instance.list().await.status(), StatusCode::OK);
+        assert_eq!(instance.read_asset(&id).await["processing"], "running");
+        instance
+            .execute("DROP TRIGGER refuse ON public.operation_runs; DROP FUNCTION public.refuse();")
+            .await;
+        instance.restart(|library| library).await;
+        instance.settle().await;
+        assert_eq!(instance.goal_of(&version).await.0, "satisfied");
+        assert_eq!(instance.runs_of(&version).await.len(), 3);
     }
 }
 
