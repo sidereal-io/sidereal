@@ -33,7 +33,7 @@ export TEST_DATABASE_URL=$(mise run db-test-url)
 
 ## 4. Integration [depends-on: 2, 3]
 
-- [ ] 4.1 [easy] Run the whole gate, and check that every requirement and scenario in this change's four delta specs has at least one test from sections 1, 2 and 3: a black-box test, or, for "A failed read is logged once" and "A read that does not finish", the unit tests in task 1.1; add any test that is missing (verify: deli -- mise run check)
+- [x] 4.1 [easy] Run the whole gate, and check that every requirement and scenario in this change's four delta specs has at least one test from sections 1, 2 and 3: a black-box test, or, for "A failed read is logged once" and "A read that does not finish", the unit tests in task 1.1; add any test that is missing (verify: deli -- mise run check) (✓ deli -- mise run check passed; every scenario in the four delta specs maps to a test, and none was missing)
 
 ## Deviations Ledger
 
