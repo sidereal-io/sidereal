@@ -66,15 +66,20 @@ can swap the cards of two uploads that ran at the same time.
 
 ### Requirement: The Library keeps or ignores the messages it cannot apply
 
-An Asset message that arrives while a list load is pending SHALL be kept, and
-applied in the order it arrived once that list has loaded. While the Library
-shows its library error, it SHALL ignore Asset messages. It SHALL ignore a
+An Asset message that arrives while a list request is pending SHALL be kept,
+whatever the Library shows meanwhile, and applied over that list, in arrival
+order, once it has loaded. While the Library shows its library error and no
+list request is pending, it SHALL ignore Asset messages. It SHALL ignore a
 message that is not JSON, whose `type` is not `asset`, or whose `asset` is not
-a valid entry, as the list judges entries, and SHALL keep its list as it was.
+a valid list entry, and SHALL keep its list as it was.
 
 #### Scenario: A message during a load
 - **WHEN** a list request is pending, an Asset message arrives for `nebula.png` with `processing` `satisfied`, and the list then loads with `nebula.png` as `running`
 - **THEN** the Library shows `Done` under `nebula.png`
+
+#### Scenario: A message during the reload after an upload
+- **WHEN** the Library lists `nebula.png` as `running`, an upload is saved, so the Library requests the list again while it still shows `nebula.png`, an Asset message then arrives for `nebula.png` with `processing` `satisfied` and a `preview_url`, and the list request then answers with `nebula.png` as `running` and `preview_url` `null`
+- **THEN** the Library shows `Done` under `nebula.png`, and shows `nebula.png` from that `preview_url`
 
 #### Scenario: A message the Library does not use
 - **WHEN** the Library lists `nebula.png` as `pending`, and messages arrive with the text `not json`, with `{"type":"other"}`, and with an Asset whose `processing` is `finished`

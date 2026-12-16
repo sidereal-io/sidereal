@@ -35,8 +35,8 @@ When a first upload commits a new original and its goal, the server SHALL send t
 - **THEN** the socket receives an Asset message whose `asset.name` is `nebula.png` and whose `asset.id` is the 201 body's `asset.id`
 
 #### Scenario: The client that uploads goes away
-- **WHEN** Sam has the socket open on one connection, and a second connection sends Nova's upload of `nebula.png` and closes before the server answers
-- **THEN** within 5 seconds the socket receives an Asset message whose `asset.name` is `nebula.png`
+- **WHEN** Sam has the socket open on one connection, the `assets` table is locked, a second connection sends Nova's upload of `nebula.png`, and that connection closes while the upload's insert waits on the lock, after which the lock is released
+- **THEN** within 5 seconds the socket receives an Asset message whose `asset.name` is `nebula.png` and whose `asset.processing` is `pending`, which only the upload sends
 
 #### Scenario: A repeat upload
 - **WHEN** Nova uploads `nebula.png`, its goal ends `satisfied`, Sam then opens the socket, and Nova uploads the same bytes again and the server answers 409

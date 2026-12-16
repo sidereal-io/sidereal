@@ -4,7 +4,7 @@
 
 ### Requirement: The open socket closes when its session is gone
 
-While the socket is open, the server SHALL check its session again every 30 seconds, each time the client sends a text or binary message, and before it sends each Asset message. When the session's row is gone or has expired, the server SHALL close the socket with code 1008. A revoked session therefore closes its socket within 30 seconds, and receives no Asset message after its revocation. The server SHALL ignore what a client message says and SHALL send no reply to it.
+While the socket is open, the server SHALL check its session again every 30 seconds, each time the client sends a text or binary message, and before each Asset message, which it SHALL send only when that check finds the session live. When the session's row is gone or has expired, the server SHALL close the socket with code 1008. A revoked session therefore closes its socket within 30 seconds. The server SHALL ignore what a client message says and SHALL send no reply to it.
 
 #### Scenario: A session revoked mid-connection
 - **WHEN** Sam opens the socket, the session row is deleted from the `sessions` table, and Sam sends any text message
@@ -28,7 +28,7 @@ While the socket is open, the server SHALL check its session again every 30 seco
 
 #### Scenario: A revoked session gets no Asset message
 - **WHEN** Sam opens the socket, sends nothing, the session row is deleted from the `sessions` table, and Nova then uploads `nebula.png` through another session before the next heartbeat
-- **THEN** the server closes the socket with code 1008, and the client receives no Asset message
+- **THEN** the server closes the socket with code 1008, and no message the client receives before the close is an Asset message
 
 ### Requirement: The socket carries a heartbeat
 
@@ -62,13 +62,13 @@ The server SHALL subscribe a socket to Asset messages before it answers the upgr
 
 ### Requirement: A socket that misses an Asset message closes with 1011
 
-When the server cannot give an open socket every Asset message in order, it SHALL close that socket with code 1011, so the page reconnects and loads the library again. When the server cannot read an Asset's entry from PostgreSQL to build a message, it SHALL close every open socket, and log one line that names the Asset's id. When the server's task for one socket falls more than 256 messages behind the messages the server has sent, it SHALL close that socket only.
+When the server cannot give an open socket every Asset message in order, it SHALL close that socket with code 1011, or end the connection when the close frame cannot be sent within 5 seconds, so the page reconnects and loads the library again. When it cannot read an Asset's entry for a message, it SHALL close every open socket and log one line that names the Asset's id. When its task for one socket falls more than 256 messages behind, it SHALL close that socket only.
 
 #### Scenario: The entry cannot be read
 - **WHEN** Sam has the socket open, a goal changes state, and PostgreSQL refuses the read of that Asset's entry
 - **THEN** the server closes the socket with code 1011, and the server log gains a line that names the Asset's id
 
 #### Scenario: A socket that falls behind
-- **WHEN** Sam has the socket open, and the server sends 300 Asset messages in a row before that socket's task reads any of them
-- **THEN** the server closes that socket with code 1011
-- **AND** a socket that Sam opens afterwards stays open and receives the next Asset message
+- **WHEN** Sam has two sockets open, the server sends 300 Asset messages in a row, the first socket's task reads each one as it is sent, and the second socket's task reads none of them until all 300 are sent
+- **THEN** the server closes the second socket with code 1011
+- **AND** the first socket stays open and receives the next Asset message

@@ -64,6 +64,10 @@
     `web/src/eventsSocket.test.ts`, `web/src/Library.test.tsx`,
     `web/src/SignedIn.test.tsx` and `web/src/Access.test.tsx`. `FakeWebSocket` gains an `onopen` handler
     and an `open()` method that the test calls to play the server.
+- **New seam: the socket task gate.** `Tuning` gains `socket_gate`, an
+  optional `Arc<tokio::sync::Semaphore>` that is `None` by default. When a
+  test sets it, each socket's task waits for one permit before it runs, so
+  the test decides when each socket's task starts (decisions 1 and 5).
 
 ## Scrutiny Tier & Blast Radius
 
@@ -91,7 +95,7 @@ enum Notice {
 
 `Library` owns one `Announcer` and hands it to the worker, the upload and
 the events route. The route state becomes `(Database, EventTiming,
-Announcer)`. `Library::announcer()` returns it, and its `send(Notice)` is
+Announcer, Option<Arc<Semaphore>>)`. `Library::announcer()` returns it, and its `send(Notice)` is
 public, so a test can send notices directly.
 
 The route handler `open` subscribes before it answers 101, and moves the
@@ -100,6 +104,15 @@ the task would leave a gap: the client sees the 101, opens, and loads the
 list, while a change committed before the task first runs goes to no
 receiver. That load can read the state from before the change, so the page
 would show it until the Asset next changed.
+
+The route state also holds the socket task gate from `Tuning`, as it holds
+`EventTiming` today. Production builds the route with no gate. When a test
+sets one, each socket's task takes one permit from it before its loop
+starts. The 101 test uses it to hold the task back: it receives the 101,
+sends a notice with `send`, and only then adds a permit. With the
+subscription inside the task, that notice would reach no receiver and the
+test would fail. Without the gate the test could pass by chance, because
+the server's upgrade task may run before the client sees the 101.
 
 The channel holds 256 notices for each receiver. A receiver that falls
 further behind gets `RecvError::Lagged`, and its socket closes with 1011.
@@ -185,6 +198,12 @@ need.
   is gone, and with 1011 when PostgreSQL cannot be read, as the heartbeat
   does. Then send the text message, held to the same deadline. A send that
   fails or times out ends the connection, as for the heartbeat.
+  A check that finds the session live allows the one frame after it, as
+  the upgrade allows the socket. A sign-out can commit between the check
+  and the send, so the frame after that check still goes out. No lock
+  joins the two: the frame holds an entry the session could read when the
+  check ran, and the next message's check, or the 30-second recheck,
+  closes the socket.
 - `Ok(Notice::Lost)` or `Err(Lagged(_))`: close with `close_code::ERROR`
   (1011) through the existing `close`.
 - `Err(Closed)`: the `Library` is gone, so the router is gone; end the
@@ -195,39 +214,73 @@ session, as asset-library's "All library data requires an administrator
 session" requires. A new upload's name and id are data the revoked session
 never saw, so the 30-second recheck alone is not enough.
 
+The revocation test deletes the session row before the upload, so the
+check before the message finds the session gone. It reads every frame up
+to the close with a helper that keeps them, because the existing
+`close_code` helper skips text frames, and asserts that none of them is an
+Asset message.
+
 `close` holds the close frame's send to `CLOSING_GRACE`, and drops the
 connection when the send does not finish in time. Today that send has no
-limit, so a client that reads nothing would keep the task waiting.
+limit, so a client that reads nothing would keep the task waiting. So a
+socket that falls behind closes with 1011 when its close frame goes out
+within `CLOSING_GRACE`, 5 seconds, and otherwise its connection ends with
+no close frame. The page reconnects either way.
+
+The lag test uses the socket task gate to make one socket fall behind and
+keep another up to date. It opens socket B, then socket A, and adds one
+permit, so B's task runs and A's does not. It sends 300 notices with
+`send`, yielding after each, so B reads each one as it comes. Then it adds
+a permit for A, whose receiver is now more than 256 notices behind, and
+checks that A closes with 1011 and B stays open and receives the next
+notice. A server that closed every socket on one receiver's lag would fail
+this test.
 
 ### 6. The web passes messages and openings to the Library
 
 - `watchSession(onSignedOut, feed)` takes a second argument with two
   callbacks: `opened()`, called from the socket's `onopen`, and
   `message(data)`, called from `onmessage` after `hush()`.
-- `Access` makes one feed for each signed-in username, with
+- `Access` makes one feed for each signed-in view, with
   `createLibraryFeed()` in a new `web/src/libraryFeed.ts`: a small
   publisher that the Library can subscribe to and unsubscribe from. It
   passes the feed to `watchSession` and to `SignedIn`, which passes it to
   `Library` only. `AssetPage` gets nothing (D8).
-- The feed lives as long as the socket's effect, which is keyed on the
-  username. A second sign-in for the same username can mount a new
-  signed-in view, with a new `key`, while the socket stays open. That new
-  view gets the same feed, so its Library subscribes to the socket that is
-  open. A feed made per view would leave the new Library on a feed that no
-  socket feeds.
+- The socket's effect and the feed are keyed on the signed-in view's key,
+  the number of its session controller, not on the username. Today the
+  socket's effect is keyed on the username (`web/src/Access.tsx`). But a
+  sign-out and a second sign-in for the same username can both land before
+  React re-renders, so the new view would keep the old session's socket.
+  That socket's token no longer names a session, so its next check closes
+  it with 1008, and `sessionLost` would then sign out the new session.
+  Keyed on the view's key:
+  - a second sign-in that keeps the controller, as after a double submit,
+    keeps the view, its socket and its feed;
+  - a new session gets a new controller and key, so a new socket and a new
+    feed, and the old socket's effect is cleaned up. A late 1008 from the
+    old socket then reaches a `watchSession` that has stopped, so it does
+    not sign out the new view.
 - `Library` subscribes in an effect:
   - On `opened`, it clears the kept messages and loads the list again, by
     raising `generation`. The existing effect aborts any pending load, so
     that load gives way. The kept messages are cleared because the new
     list is read after the socket opened, so it is at least as new as any
     of them.
+  - A ref, `pendingRef`, says whether a list request is pending. The load
+    effect sets it when it starts a request and clears it when that request
+    lands or is aborted. It does not depend on what the Library shows: the
+    reload after a saved upload (`saved`) keeps the loaded list on screen
+    while its request is pending.
   - On `message`, it parses the JSON, checks `type === "asset"`, and checks
     `asset` with the existing `toEntry`. A message that fails any check is
-    ignored. While the list is loading, the entry is kept in a ref, in
-    arrival order. While the list is loaded, the entry is applied at once.
-    While the list has failed, the entry is dropped.
-  - When a list load lands, the Library applies the kept entries in order,
-    then clears them.
+    ignored. While a list request is pending, the entry is kept in a ref,
+    in arrival order, whatever the Library shows. Otherwise, while the list
+    is loaded, the entry is applied at once, and while the list has failed,
+    the entry is dropped.
+  - When a list load lands, the Library applies the kept entries in order
+    over it, then clears them. So a reload whose answer is older than a
+    message, such as `running` after a `satisfied` message, does not
+    overwrite that message.
   - Applying an entry replaces the item with the same id in place, or
     appends it. The list sorts by ingest time, the transaction's `now()`,
     while messages arrive in commit order. So two uploads that run at the
@@ -249,6 +302,14 @@ state words keep the styles they have.
 - [Each Asset message costs every open socket one session read.] → A
   single administrator has few tabs open, and each read is one indexed
   lookup. The read keeps a revoked session from receiving library data.
+- [A sign-out that commits between a message's session check and its send
+  lets that one frame out.] → The check is the point of authorization, as
+  the upgrade is for the socket. The frame holds an entry the session could
+  read when the check ran, and the next check closes the socket with 1008.
+  Closing the gap would need a lock shared with sign-out, for one frame.
+- [The socket task gate is test code in the production route state.] → It
+  is `None` unless a test sets it, as `EventTiming` is a test's to change,
+  and with `None` the task starts at once, as it does today.
 - [Each change costs one PostgreSQL read, and the worker and the upload
   wait for it under one lock.] → One read is small next to an Operator's
   run. The lock is held only for the read and the send, which does not
