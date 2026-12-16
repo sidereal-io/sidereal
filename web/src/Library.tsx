@@ -83,7 +83,10 @@ function Picture({ entry }: { entry: Entry }) {
             }}
           />
         )}
-        <figcaption className="library-name">{entry.name}</figcaption>
+        <figcaption>
+          <span className="library-name">{entry.name}</span>
+          <span className="library-state">{entry.state}</span>
+        </figcaption>
       </figure>
     </Link>
   );

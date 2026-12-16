@@ -61,6 +61,7 @@ const entry = (id: string, name: string) => ({
   current_version_id: `${id}-v`,
   original_url: `/api/assets/${id}/original`,
   preview_url: null,
+  processing: "pending",
 });
 
 const nebula = entry("a1", "nebula.png");
@@ -69,6 +70,14 @@ const andromeda = entry("a2", "m31.jpg");
 const listAnswer = (...assets: unknown[]): Answer => [200, { assets }];
 
 const button = (name: string) => screen.queryByRole("button", { name });
+
+// The lines under an image, in order: its name, then its processing state.
+const caption = (name: string) =>
+  Array.from(
+    screen.getByRole("link", { name }).querySelector("figcaption")?.children ??
+      [],
+    (line) => line.textContent,
+  );
 
 // The body of the image pack's 415.
 const refusedFormat = {
@@ -136,6 +145,54 @@ describe("Library", () => {
       true,
     );
     expect(link.contains(screen.getByText("nebula.png"))).toBe(true);
+  });
+
+  it("shows each image's processing state as a word under its name", async () => {
+    stubServer({
+      "GET /api/assets": listAnswer(
+        { ...entry("a1", "pending.png"), processing: "pending" },
+        { ...entry("a2", "running.png"), processing: "running" },
+        { ...entry("a3", "blocked.png"), processing: "blocked" },
+        { ...entry("a4", "satisfied.png"), processing: "satisfied" },
+        { ...entry("a5", "attention.png"), processing: "needs_attention" },
+      ),
+    });
+    showLibrary();
+    await screen.findByRole("img", { name: "pending.png" });
+    expect(caption("pending.png")).toEqual(["pending.png", "Pending"]);
+    expect(caption("running.png")).toEqual(["running.png", "Running"]);
+    expect(caption("blocked.png")).toEqual(["blocked.png", "Blocked"]);
+    expect(caption("satisfied.png")).toEqual(["satisfied.png", "Done"]);
+    expect(caption("attention.png")).toEqual([
+      "attention.png",
+      "Needs attention",
+    ]);
+  });
+
+  it("keeps the state of the list's last load until the list loads again", async () => {
+    const fetch = stubServer({
+      "GET /api/assets": [
+        listAnswer(nebula),
+        listAnswer({ ...nebula, processing: "satisfied" }),
+      ],
+    });
+    const props = {
+      onSessionLost: vi.fn(),
+      lines: [],
+      busy: false,
+      onUpload: vi.fn(),
+    };
+    const { rerender } = render(<Library {...props} saved={0} />);
+    await screen.findByRole("img", { name: "nebula.png" });
+    expect(caption("nebula.png")).toEqual(["nebula.png", "Pending"]);
+    rerender(<Library {...props} saved={0} />);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(caption("nebula.png")).toEqual(["nebula.png", "Pending"]);
+    rerender(<Library {...props} saved={1} />);
+    await waitFor(() => {
+      expect(caption("nebula.png")).toEqual(["nebula.png", "Done"]);
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 
   it("shows a name holding markup as literal text", async () => {
@@ -223,6 +280,28 @@ describe("Library", () => {
       "an entry with no preview URL",
       {
         "GET /api/assets": listAnswer({ ...nebula, preview_url: undefined }),
+      },
+    ],
+    [
+      "a processing state the Library does not know",
+      {
+        "GET /api/assets": listAnswer({ ...nebula, processing: "finished" }),
+      },
+    ],
+    [
+      "a processing state that names an object property",
+      {
+        "GET /api/assets": listAnswer({ ...nebula, processing: "toString" }),
+      },
+    ],
+    [
+      "a processing state that is not text",
+      { "GET /api/assets": listAnswer({ ...nebula, processing: 1 }) },
+    ],
+    [
+      "an entry with no processing state",
+      {
+        "GET /api/assets": listAnswer({ ...nebula, processing: undefined }),
       },
     ],
   ] satisfies [string, Answers][])(
@@ -739,6 +818,7 @@ describe("Library", () => {
       choose(png());
       await screen.findByRole("img", { name: "nebula.png" });
       expect(lines()).toEqual(["nebula.png was uploaded."]);
+      expect(caption("nebula.png")).toEqual(["nebula.png", "Pending"]);
       expect(
         fetch.mock.calls.filter(
           ([url, init]) => url === "/api/assets" && !init?.method,
@@ -900,6 +980,10 @@ describe("Library", () => {
         { asset: { ...nebula, original_url: "/api/assets/a2/original" } },
       ],
       ["a list instead of an entry", { asset: [nebula] }],
+      [
+        "a processing state it does not know",
+        { asset: { ...nebula, processing: "finished" } },
+      ],
     ])(
       "gives the short notice, with no name from the body, for a 409 with %s",
       async (_, body) => {
