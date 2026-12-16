@@ -1192,6 +1192,7 @@ mod goal_worker {
         assert!(!release.load(Ordering::SeqCst));
         let asset = json(response).await["asset"].clone();
         assert_eq!(asset["preview_url"], Value::Null);
+        assert_eq!(asset["processing"], "pending");
         wait_for(&started).await;
         instance
             .eventually(
@@ -1228,6 +1229,7 @@ mod goal_worker {
             asset["id"].as_str().unwrap(),
             asset["current_version_id"].as_str().unwrap(),
         );
+        assert_eq!(asset["processing"], "pending");
         assert_eq!(instance.goal_state(second).await, "pending");
         let read = instance
             .get(&format!("/api/assets/{id}"), Some(&instance.cookie))
@@ -1235,6 +1237,7 @@ mod goal_worker {
         let read = json(read).await["asset"].clone();
         assert_eq!(read["facets"], serde_json::json!([]));
         assert_eq!(read["preview_url"], Value::Null);
+        assert_eq!(read["processing"], "pending");
         release.store(true, Ordering::SeqCst);
         instance.settle().await;
         let first = first.as_str().unwrap();
@@ -1288,6 +1291,147 @@ mod goal_worker {
         let read = json(read).await["asset"].clone();
         assert_eq!(read["facets"], upload_facets(PNG.len()));
         assert_eq!(read["preview_url"], format!("/api/assets/{id}/preview"));
+    }
+}
+
+/// The processing state in every Asset answer.
+mod processing_state {
+    use super::*;
+    use tiff::{Image, Tiff};
+
+    /// An 8-bit CMYK TIFF of 800 by 600, whose preview run fails.
+    fn cmyk_tiff() -> Vec<u8> {
+        Tiff::classic(vec![Image::chunky(
+            800,
+            600,
+            8,
+            4,
+            5,
+            vec![40; 800 * 600 * 4],
+        )])
+        .bytes()
+    }
+
+    /// 1,000 bytes that start with the JPEG signature and hold no readable
+    /// frame header.
+    fn start_of_a_jpeg() -> Vec<u8> {
+        let mut bytes =
+            b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00".to_vec();
+        bytes.resize(1_000, 0);
+        bytes
+    }
+
+    impl Instance {
+        async fn read_asset(&self, id: &str) -> Value {
+            let response = self
+                .get(&format!("/api/assets/{id}"), Some(&self.cookie))
+                .await;
+            assert_eq!(response.status(), StatusCode::OK);
+            json(response).await["asset"].clone()
+        }
+    }
+
+    #[tokio::test]
+    async fn processing_the_201_body_is_pending_and_the_list_and_read_follow_the_goal() {
+        let instance = Instance::new().await;
+        let response = instance.upload("nebula.png", PNG).await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let uploaded = json(response).await["asset"].clone();
+        assert_eq!(uploaded["processing"], "pending");
+        assert_eq!(uploaded["preview_url"], Value::Null);
+        assert!(uploaded.get("processing_messages").is_none(), "{uploaded}");
+        instance.settle().await;
+        let listed = json(instance.list().await).await["assets"][0].clone();
+        assert_eq!(listed["processing"], "satisfied");
+        assert!(listed.get("processing_messages").is_none(), "{listed}");
+        let id = uploaded["id"].as_str().unwrap();
+        let read = instance.read_asset(id).await;
+        assert_eq!(read["processing"], "satisfied");
+        assert_eq!(read["processing_messages"], serde_json::json!([]));
+    }
+
+    #[tokio::test]
+    async fn processing_a_failed_preview_run_reads_needs_attention_with_its_reason() {
+        let instance = Instance::new().await;
+        let (id, _) = instance.uploaded_ids("cmyk.tif", &cmyk_tiff()).await;
+        let read = instance.read_asset(&id).await;
+        assert_eq!(read["processing"], "needs_attention");
+        assert_eq!(
+            read["processing_messages"],
+            serde_json::json!(["the TIFF image type is not supported"])
+        );
+        assert_eq!(read["preview_url"], Value::Null);
+        let facts: Vec<_> = read["facets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|facet| facet["name"] != "image.file-size")
+            .map(|facet| (facet["name"].clone(), facet["value"].clone()))
+            .collect();
+        assert_eq!(
+            facts,
+            [
+                (serde_json::json!("image.height"), serde_json::json!(600)),
+                (serde_json::json!("image.width"), serde_json::json!(800)),
+            ]
+        );
+        let listed = json(instance.list().await).await["assets"][0].clone();
+        assert_eq!(listed["processing"], "needs_attention");
+        assert_eq!(listed["preview_url"], Value::Null);
+        assert!(listed.get("processing_messages").is_none(), "{listed}");
+    }
+
+    #[tokio::test]
+    async fn processing_two_failed_runs_read_both_messages_in_run_order() {
+        let instance = Instance::new().await;
+        let (id, _) = instance.uploaded_ids("m31.jpg", &start_of_a_jpeg()).await;
+        let read = instance.read_asset(&id).await;
+        assert_eq!(read["processing"], "needs_attention");
+        assert_eq!(
+            read["processing_messages"],
+            serde_json::json!([
+                "the JPEG header could not be read",
+                "the JPEG image could not be decoded"
+            ])
+        );
+    }
+
+    #[tokio::test]
+    async fn processing_a_repeat_upload_answers_409_with_the_goals_state_and_changes_no_goal() {
+        let instance = Instance::new().await;
+        let (id, version) = instance.uploaded_ids("nebula.png", PNG).await;
+        let response = instance.upload("m31-final.png", PNG).await;
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let found = json(response).await["asset"].clone();
+        assert_eq!(found["id"], id);
+        assert_eq!(found["name"], "nebula.png");
+        assert_eq!(found["preview_url"], format!("/api/assets/{id}/preview"));
+        assert_eq!(found["processing"], "satisfied");
+
+        let (cmyk, cmyk_version) = instance.uploaded_ids("cmyk.tif", &cmyk_tiff()).await;
+        let runs = |version: &str| {
+            format!(
+                "SELECT count(*) FROM public.operation_runs WHERE asset_version_id = '{version}'"
+            )
+        };
+        let before = instance.count(&runs(&cmyk_version)).await;
+        let response = instance.upload("again.tif", &cmyk_tiff()).await;
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let found = json(response).await["asset"].clone();
+        assert_eq!(found["id"], cmyk);
+        assert_eq!(found["preview_url"], Value::Null);
+        assert_eq!(found["processing"], "needs_attention");
+        instance.settle().await;
+        assert_eq!(instance.count(&runs(&cmyk_version)).await, before);
+        assert_eq!(instance.count(&runs(&version)).await, 3);
+        let goals = instance
+            .count("SELECT count(*) FROM public.processing_goals")
+            .await;
+        assert_eq!(goals, 2);
+        assert_eq!(
+            instance.read_asset(&cmyk).await["processing"],
+            "needs_attention"
+        );
     }
 }
 
@@ -2223,9 +2367,12 @@ mod get_asset {
         let mut asset = body["asset"].clone();
         assert!(asset["facets"].is_array());
         assert_eq!(asset["media_type"], "image/png");
-        asset.as_object_mut().unwrap().remove("facets");
-        asset.as_object_mut().unwrap().remove("media_type");
+        assert_eq!(asset["processing_messages"], serde_json::json!([]));
+        for field in ["facets", "media_type", "processing_messages"] {
+            asset.as_object_mut().unwrap().remove(field);
+        }
         assert_eq!(asset, listed);
+        assert_eq!(listed["processing"], "satisfied");
     }
 
     impl Instance {
@@ -2466,9 +2613,13 @@ mod upload_run {
     async fn uploaded(instance: &Instance) -> String {
         let response = instance.upload("nebula.png", PNG).await;
         assert_eq!(response.status(), StatusCode::CREATED);
-        let body = json(response).await;
+        let mut body = json(response).await;
+        assert_eq!(body["asset"]["processing"], "pending");
         instance.settle().await;
-        let listed = json(instance.list().await).await["assets"].clone();
+        let mut listed = json(instance.list().await).await["assets"].clone();
+        // Only the goal's state moved on since the answer.
+        listed[0].as_object_mut().unwrap().remove("processing");
+        body["asset"].as_object_mut().unwrap().remove("processing");
         assert_eq!(listed, serde_json::json!([body["asset"]]));
         body["asset"]["id"].as_str().unwrap().to_owned()
     }

@@ -236,7 +236,8 @@ fn production_registry(previews: &Arc<WorkerRunner>) -> Registry {
 }
 
 /// One Asset as the API shows it. `preview_url` is `null` when its current
-/// version has no preview.
+/// version has no preview; `processing` is the state of that version's
+/// goal.
 fn entry(record: &AssetRecord) -> Value {
     json!({
         "id": record.id.to_string(),
@@ -247,6 +248,7 @@ fn entry(record: &AssetRecord) -> Value {
         "preview_url": record
             .has_preview
             .then(|| format!("/api/assets/{}/preview", record.id)),
+        "processing": record.processing.as_str(),
     })
 }
 
@@ -264,8 +266,9 @@ async fn list(State(assets): State<Assets>) -> Response {
     }
 }
 
-/// One Asset with its current version's media type and the facet values of
-/// the Asset and that version.
+/// One Asset with its current version's media type, the facet values of
+/// the Asset and that version, and its goal's messages: the reasons of the
+/// runs that failed when the goal needs attention, and none otherwise.
 /// A database failure is 503, so it never reads as a missing Asset or as an
 /// Asset with no facets.
 async fn read(State(assets): State<Assets>, Path(id): Path<String>) -> Response {
@@ -291,6 +294,7 @@ async fn read(State(assets): State<Assets>, Path(id): Path<String>) -> Response 
     };
     let mut asset = entry(&record);
     asset["media_type"] = json!(record.version.media_type);
+    asset["processing_messages"] = json!(record.processing_messages);
     asset["facets"] = facets
         .iter()
         .map(|facet| {
