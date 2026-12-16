@@ -100,6 +100,7 @@ pub fn app_with_library(
         .announcer()
         .start(database.clone(), tuning.log.clone(), tuning.announce_read);
     processing::start(&library, database.clone(), tuning.log.clone());
+    let announcer = library.announcer();
     let assets = assets::routes(database.clone(), library, tuning.log.clone());
     app().merge(
         Router::new()
@@ -107,7 +108,11 @@ pub fn app_with_library(
             .merge(access::routes(
                 database.clone(),
                 allowed_origins,
-                tuning.events,
+                access::events::EventsSetup {
+                    timing: tuning.events,
+                    announcer,
+                    gate: tuning.socket_gate,
+                },
                 limiter,
                 tuning.log,
                 assets,
