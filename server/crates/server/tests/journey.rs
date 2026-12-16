@@ -280,6 +280,28 @@ async fn rows(db: &TestDatabase, sql: &'static str) -> Vec<Vec<String>> {
         .collect()
 }
 
+/// Wait, at most a minute, until every goal has ended: none is `pending`
+/// or `running`.
+async fn settle(db: &TestDatabase) {
+    let mut conn = PgConnection::connect_with(&db.options).await.unwrap();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let unfinished: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM public.processing_goals \
+             WHERE state IN ('pending', 'running')",
+        )
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+        if unfinished == 0 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the goals never ended");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    conn.close().await.unwrap();
+}
+
 async fn stored_id(db: &TestDatabase) -> String {
     let mut conn = PgConnection::connect_with(&db.options).await.unwrap();
     let id: String = sqlx::query_scalar("SELECT storage_id::text FROM public.sidereal_metadata")
@@ -300,6 +322,11 @@ async fn journey_keeps_a_png_and_a_jpeg_across_a_restart() {
     let png = upload(&first, &cookie, "nebula.png", "image/png", PNG);
     // A JPEG named .png is still a JPEG: the bytes decide.
     let jpeg = upload(&first, &cookie, "m31.png", "image/png", JPEG);
+    // The upload answers before its runs; the worker makes the previews.
+    for entry in [&png, &jpeg] {
+        assert_eq!(entry["preview_url"], Value::Null);
+    }
+    settle(&db).await;
     let listed = list(&first, &cookie);
     let before = records(&db).await;
     assert_eq!(before.len(), 2);
@@ -312,7 +339,7 @@ async fn journey_keeps_a_png_and_a_jpeg_across_a_restart() {
         assert_eq!(preview[6], record[3]);
         assert_eq!(preview[7], "preview");
     }
-    for entry in [&png, &jpeg] {
+    for entry in listed["assets"].as_array().unwrap() {
         let id = entry["id"].as_str().unwrap();
         assert_eq!(entry["preview_url"], format!("/api/assets/{id}/preview"));
     }

@@ -23,6 +23,7 @@ pub mod assets;
 pub mod config;
 pub mod preview;
 pub mod preview_worker;
+pub mod processing;
 pub mod siderealctl;
 pub mod storage;
 
@@ -74,7 +75,9 @@ pub fn app_with_tuning(
 }
 
 /// The production routes with the Asset library's object store and
-/// Registry.
+/// Registry. With managed storage, this starts the library's worker, which
+/// carries out processing goals until the runtime ends; run
+/// [`processing::recover`] first.
 pub fn app_with_library(
     database: Database,
     allowed_origins: AllowedOrigins,
@@ -82,6 +85,7 @@ pub fn app_with_library(
     library: Library,
 ) -> Router {
     let limiter = Arc::new(Limiter::new(tuning.clock));
+    processing::start(&library, database.clone(), tuning.log.clone());
     let assets = assets::routes(database.clone(), library, tuning.log.clone());
     app().merge(
         Router::new()
