@@ -50,6 +50,15 @@ Shared vocabulary for Sidereal. A spec folder under `openspec/specs/` may hold i
 - **Processing goal** — an outcome that must become true for one asset version, such as
   "metadata extracted". Its state is `pending`, `running`, `blocked`, `satisfied` or
   `needs_attention`.
+- **Goal state** — where a processing goal stands. Nova sees each state's word in the
+  library and on the asset page.
+  - `pending` (Pending): waiting for a worker.
+  - `running` (Running): a worker is carrying it out.
+  - `blocked` (Blocked): the server cannot run it for a reason outside the image, such as
+    no managed storage or an operator that is not registered. It runs at the next start once
+    that reason is gone.
+  - `satisfied` (Done): every run it needs has succeeded.
+  - `needs_attention` (Needs attention): a run failed. The goal keeps that run's message.
 - **Operation run** — the record of one attempt by an operator: which operator and version ran,
   which goal it served, which versions it read and produced, and how it ended.
 - **Lineage** — a recorded link that says which asset versions another version was made from.
