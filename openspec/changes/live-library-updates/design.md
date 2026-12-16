@@ -349,8 +349,9 @@ gone, and closes with 1011, also within 35 seconds of the deletion. So the
 spec promises that the check starts within 30 seconds and the close within
 35, as the heartbeat's own scenario already allows 35 seconds for a
 30-second interval. The 30 seconds that instance-access promised before
-this change could not hold for a lookup that takes any time. Either way the page reconnects,
-and a reconnect with a revoked session is refused, so it signs out.
+this change could not hold for a lookup that takes any time. On 1008 the
+page signs out at once. On 1011 it asks `GET /api/session`, signs out when
+that answers 401, and reconnects only when it answers 200.
 
 `close` holds the close frame's send to `CLOSING_GRACE`, 5 seconds, so the
 connection ends at most 5 seconds after the close starts. A client that
