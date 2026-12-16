@@ -17,7 +17,7 @@ use sidereal_plugin_abi::{
     Registry,
 };
 use sidereal_server::{
-    announce::Notice,
+    announce::{Notice, READ_LIMIT},
     app_with_library,
     config::AllowedOrigins,
     preview::{WorkerCommand, WorkerRunner},
@@ -149,6 +149,12 @@ async fn served(db: &TestDatabase, timing: EventTiming) -> Served {
     serve(db, timing, None, None, |library| library).await
 }
 
+/// A served instance with no managed storage whose reading task allows
+/// `read_limit` for each Asset read.
+async fn reading(db: &TestDatabase, timing: EventTiming, read_limit: Duration) -> Served {
+    serve_with(db, timing, read_limit, None, None, |library| library).await
+}
+
 /// A served instance with no managed storage whose socket tasks each wait
 /// for a permit from `gate`.
 async fn gated(db: &TestDatabase, timing: EventTiming, gate: &Arc<Semaphore>) -> Served {
@@ -168,6 +174,17 @@ async fn stored(
 async fn serve(
     db: &TestDatabase,
     timing: EventTiming,
+    gate: Option<Arc<Semaphore>>,
+    storage: Option<Dir>,
+    change: impl FnOnce(Library) -> Library,
+) -> Served {
+    serve_with(db, timing, READ_LIMIT, gate, storage, change).await
+}
+
+async fn serve_with(
+    db: &TestDatabase,
+    timing: EventTiming,
+    read_limit: Duration,
     gate: Option<Arc<Semaphore>>,
     storage: Option<Dir>,
     change: impl FnOnce(Library) -> Library,
@@ -203,6 +220,7 @@ async fn serve(
                 events: timing,
                 log,
                 socket_gate: gate,
+                announce_read: read_limit,
                 ..Tuning::default()
             },
             library.clone(),
@@ -1443,5 +1461,56 @@ mod worker_messages {
             }
         }
         assert!(texts >= 3, "{texts} heartbeats");
+    }
+}
+
+/// instance-access "A socket that misses an Asset message closes with 1011".
+mod lost_messages {
+    use super::*;
+
+    /// instance-access "The entry cannot be read".
+    #[tokio::test]
+    async fn lost_closes_every_socket_with_1011() {
+        let db = TestDatabase::new();
+        let served = served(&db, SLOW).await;
+        let mut first = served.open().await.unwrap();
+        let mut second = served.open().await.unwrap();
+        served.library.announcer().send(Notice::Lost);
+        for socket in [&mut first, &mut second] {
+            assert_eq!(close_code(socket, PROMPTLY).await, CloseCode::Error);
+        }
+    }
+
+    /// instance-access "A read that does not finish".
+    #[tokio::test]
+    async fn a_read_that_does_not_finish_closes_every_socket_with_1011() {
+        let db = TestDatabase::new();
+        let read_limit = Duration::from_secs(1);
+        let served = reading(&db, SLOW, read_limit).await;
+        let mut first = served.open().await.unwrap();
+        let mut second = served.open().await.unwrap();
+        let mut locker = PgConnection::connect_with(&db.options).await.unwrap();
+        sqlx::raw_sql("BEGIN; LOCK TABLE public.assets IN ACCESS EXCLUSIVE MODE")
+            .execute(&mut locker)
+            .await
+            .unwrap();
+        let announcer = served.library.announcer();
+        let (one, two) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+        let asked = Instant::now();
+        announcer.request("processed", one);
+        announcer.request("processed", two);
+        assert!(asked.elapsed() < Duration::from_millis(100));
+        for socket in [&mut first, &mut second] {
+            let within = (asked + read_limit + PROMPTLY).saturating_duration_since(Instant::now());
+            let (_, ending) = frames_to_end(socket, within).await;
+            assert_eq!(ending, Ending::Closed(CloseCode::Error));
+        }
+        let logged: Vec<String> = served
+            .logged()
+            .into_iter()
+            .filter(|line| line.starts_with("the Asset message for asset "))
+            .collect();
+        assert_eq!(logged.len(), 1, "{logged:?}");
+        assert!(logged[0].contains(&one.to_string()), "{}", logged[0]);
     }
 }
