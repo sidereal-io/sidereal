@@ -210,8 +210,9 @@ async fn serve(
         Default::default(),
     );
     let credentials = serde_json::json!({ "username": "sam", "password": PASSWORD }).to_string();
+    // A second server over the same database finds the instance claimed.
     let claimed = post(&app, "/api/claim", &credentials).await;
-    assert_eq!(claimed.status(), StatusCode::CREATED);
+    assert!(!claimed.status().is_server_error(), "{}", claimed.status());
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let served_app = app.clone();
@@ -325,6 +326,26 @@ impl Served {
 
     fn logged(&self) -> Vec<String> {
         self.lines.lock().unwrap().clone()
+    }
+
+    /// Wait, at most a minute, until no goal is `pending` and the worker
+    /// holds no goal, so the test ends with no preview in flight.
+    async fn settle(&self) {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let mut conn = PgConnection::connect_with(&self.options).await.unwrap();
+        loop {
+            let pending: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM public.processing_goals WHERE state = 'pending'",
+            )
+            .fetch_one(&mut conn)
+            .await
+            .unwrap();
+            if pending == 0 && !self.library.holds_goal() {
+                return;
+            }
+            assert!(Instant::now() < deadline, "the goals never settled");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
     }
 
     /// Wait, at most ten seconds, until `sql`, a boolean query, is true.
@@ -895,5 +916,292 @@ mod asset_messages {
         let within = (opened + STALL.heartbeat + Duration::from_secs(2)) - Instant::now();
         let (_, ending) = frames_to_end(&mut socket, within).await;
         assert_eq!(ending, Ending::Closed(CloseCode::Error));
+    }
+}
+
+/// A test Operator's runs, each held until the test releases it. Goals run
+/// one at a time, so the n-th release ends the n-th run.
+#[derive(Clone, Default)]
+struct Hold {
+    started: Arc<AtomicUsize>,
+    released: Arc<AtomicUsize>,
+}
+
+impl Hold {
+    /// Wait, at most ten seconds, until `runs` runs have started.
+    async fn started(&self, runs: usize) {
+        let deadline = Instant::now() + SECONDS;
+        while self.started.load(Ordering::SeqCst) < runs {
+            assert!(Instant::now() < deadline, "the run never started");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    /// Let the next held run end.
+    fn release(&self) {
+        self.released.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Run the held Operator first, then the production ones.
+    fn first(&self) -> impl FnOnce(Library) -> Library {
+        let hold = self.clone();
+        move |library| {
+            let mut registry = Registry::new();
+            registry
+                .register_pack(&ImagePack::new(library.previews()))
+                .unwrap();
+            registry.register_pack(&HoldPack(hold)).unwrap();
+            library.with_registry(registry).with_goal_operators(vec![
+                HELD.to_owned(),
+                FILE_SIZE.to_owned(),
+                READ_HEADER.to_owned(),
+                MAKE_PREVIEW.to_owned(),
+            ])
+        }
+    }
+}
+
+const HELD: &str = "test.hold";
+
+/// A pack `test` with one Operator, which waits for its release and then
+/// proposes the version's size as `test.size`.
+struct HoldPack(Hold);
+impl Pack for HoldPack {
+    fn id(&self) -> &str {
+        "test"
+    }
+    fn register(&self, registry: &mut Registry) {
+        registry.declare_facet(FacetSchema {
+            name: "test.size".into(),
+            label: "Size".into(),
+            value_type: FacetType::Count,
+            unit: "bytes".into(),
+            version: 1,
+            scope: FacetScope::AssetVersion,
+        });
+        registry.register_operator(Box::new(Held(self.0.clone())));
+    }
+}
+
+struct Held(Hold);
+impl Operator for Held {
+    fn id(&self) -> &str {
+        HELD
+    }
+    fn version(&self) -> &str {
+        "1"
+    }
+    fn writes(&self) -> &[&str] {
+        &["test.size"]
+    }
+    fn accepts(&self) -> &[&str] {
+        &["image/png", "image/jpeg", "image/tiff"]
+    }
+    fn run(&self, context: &mut AssetContext<'_>) -> Result<(), OperatorError> {
+        let run = self.0.started.fetch_add(1, Ordering::SeqCst) + 1;
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while self.0.released.load(Ordering::SeqCst) < run && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let size = context.candidate_size() as i64;
+        context
+            .propose_facet("test.size", FacetValue::Integer(size))
+            .map_err(|_| OperatorError::Failed("proposal".into()))
+    }
+}
+
+/// The Asset messages a socket receives, kept in arrival order.
+struct Feed {
+    socket: Socket,
+    seen: Vec<Value>,
+}
+
+impl Feed {
+    async fn open(served: &Served) -> Self {
+        Self {
+            socket: served.open().await.unwrap(),
+            seen: Vec::new(),
+        }
+    }
+
+    /// Read until an Asset message whose `asset` matches `wanted` arrives,
+    /// which must happen within `within`, and answer its `asset`.
+    async fn until(&mut self, within: Duration, wanted: impl Fn(&Value) -> bool) -> Value {
+        let deadline = Instant::now() + within;
+        loop {
+            let asset = tokio::time::timeout_at(deadline, self.next_asset())
+                .await
+                .unwrap_or_else(|_| panic!("no such Asset message in time; seen {:?}", self.seen));
+            if wanted(&asset) {
+                return asset;
+            }
+        }
+    }
+
+    /// Read for `within`, and answer the `asset` of each Asset message that
+    /// arrives meanwhile.
+    async fn during(&mut self, within: Duration) -> Vec<Value> {
+        let deadline = Instant::now() + within;
+        let mut arrived = Vec::new();
+        while let Ok(asset) = tokio::time::timeout_at(deadline, self.next_asset()).await {
+            arrived.push(asset);
+        }
+        arrived
+    }
+
+    /// The `asset` of the next Asset message, skipping heartbeats.
+    async fn next_asset(&mut self) -> Value {
+        loop {
+            match self.socket.next().await {
+                Some(Ok(Message::Text(text))) => {
+                    let message: Value = serde_json::from_str(&text).unwrap();
+                    if message["type"] == "asset" {
+                        self.seen.push(message["asset"].clone());
+                        return message["asset"].clone();
+                    }
+                    assert_eq!(message["type"], "heartbeat", "{message}");
+                }
+                Some(Ok(Message::Binary(_))) => panic!("a binary message"),
+                Some(Ok(_)) => {}
+                other => panic!("the socket ended: {other:?}"),
+            }
+        }
+    }
+
+    /// The Asset messages received so far for the Asset named `name`.
+    fn of(&self, name: &str) -> Vec<Value> {
+        self.seen
+            .iter()
+            .filter(|asset| asset["name"] == name)
+            .cloned()
+            .collect()
+    }
+}
+
+/// Matches the `asset` of a message for `name` in the state `processing`.
+fn state_of(name: &'static str, processing: &'static str) -> impl Fn(&Value) -> bool {
+    move |asset| asset["name"] == name && asset["processing"] == processing
+}
+
+/// The fields of a list entry, in order.
+const ENTRY_FIELDS: [&str; 7] = [
+    "current_version_id",
+    "id",
+    "kind",
+    "name",
+    "original_url",
+    "preview_url",
+    "processing",
+];
+
+/// asset-library "A new original is announced on the events socket".
+mod upload_messages {
+    use super::*;
+
+    /// asset-library "A first upload" and "A message holds the list's
+    /// fields".
+    #[tokio::test]
+    async fn a_first_upload_sends_its_entry() {
+        let db = TestDatabase::new();
+        let served = stored(&db, SLOW, |library| library).await;
+        let mut feed = Feed::open(&served).await;
+        let (status, body) = served.upload("nebula.png", PNG).await;
+        assert_eq!(status, StatusCode::CREATED);
+        let asset = feed.until(SECONDS, |_| true).await;
+        let mut fields: Vec<&str> = asset
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        fields.sort_unstable();
+        assert_eq!(fields, ENTRY_FIELDS);
+        assert_eq!(asset["name"], "nebula.png");
+        assert_eq!(asset["id"], body["asset"]["id"]);
+        served.settle().await;
+    }
+
+    /// asset-library "Two sockets get the same message".
+    #[tokio::test]
+    async fn two_sockets_get_the_same_message() {
+        let db = TestDatabase::new();
+        let served = stored(&db, SLOW, |library| library).await;
+        let mut first = Feed::open(&served).await;
+        let mut second = Feed::open(&served).await;
+        let (status, _) = served.upload("nebula.png", PNG).await;
+        assert_eq!(status, StatusCode::CREATED);
+        for feed in [&mut first, &mut second] {
+            let asset = feed.until(SECONDS, |_| true).await;
+            assert_eq!(asset["name"], "nebula.png");
+        }
+        served.settle().await;
+    }
+
+    /// asset-library "A refused upload".
+    #[tokio::test]
+    async fn a_refused_upload_sends_nothing() {
+        let db = TestDatabase::new();
+        let served = stored(&db, SLOW, |library| library).await;
+        let mut feed = Feed::open(&served).await;
+        let (status, _) = served.upload("notes.txt", b"just some text").await;
+        assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        assert_eq!(
+            feed.during(Duration::from_secs(2)).await,
+            Vec::<Value>::new()
+        );
+    }
+
+    /// asset-library "The client that uploads goes away".
+    #[tokio::test]
+    async fn an_upload_whose_client_goes_away_still_sends_its_message() {
+        let db = TestDatabase::new();
+        let hold = Hold::default();
+        let served = stored(&db, SLOW, hold.first()).await;
+        let mut feed = Feed::open(&served).await;
+        let (status, _) = served.upload("m31.jpg", JPEG).await;
+        assert_eq!(status, StatusCode::CREATED);
+        hold.started(1).await;
+        let mut locker = PgConnection::connect_with(&db.options).await.unwrap();
+        sqlx::raw_sql("BEGIN; LOCK TABLE public.assets IN SHARE MODE")
+            .execute(&mut locker)
+            .await
+            .unwrap();
+        let request = upload_request(&served.cookie, "nebula.png", PNG);
+        let app = served.app.clone();
+        let upload = tokio::spawn(async move { app.oneshot(request).await.unwrap() });
+        served
+            .eventually(
+                "SELECT count(*) > 0 FROM pg_locks \
+                 WHERE relation = 'public.assets'::regclass \
+                 AND mode = 'RowExclusiveLock' AND NOT granted",
+            )
+            .await;
+        upload.abort();
+        assert!(upload.await.unwrap_err().is_cancelled());
+        sqlx::raw_sql("ROLLBACK")
+            .execute(&mut locker)
+            .await
+            .unwrap();
+        feed.until(Duration::from_secs(5), state_of("nebula.png", "pending"))
+            .await;
+        hold.release();
+        hold.release();
+        served.settle().await;
+    }
+
+    /// instance-access "A revoked session gets no Asset message".
+    #[tokio::test]
+    async fn a_revoked_session_gets_no_asset_message() {
+        let db = TestDatabase::new();
+        let served = stored(&db, STILL, |library| library).await;
+        let mut socket = served.open().await.unwrap();
+        execute(&db, "DELETE FROM public.sessions").await;
+        let nova = served.sign_in().await;
+        let (status, _) = served.upload_as(&nova, "nebula.png", PNG).await;
+        assert_eq!(status, StatusCode::CREATED);
+        let (frames, ending) = frames_to_end(&mut socket, SECONDS).await;
+        assert_eq!(ending, Ending::Closed(CloseCode::Policy));
+        assert!(!frames.iter().any(is_asset), "{frames:?}");
+        served.settle().await;
     }
 }

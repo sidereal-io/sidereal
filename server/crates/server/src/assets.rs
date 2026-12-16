@@ -645,7 +645,9 @@ async fn upload(
 /// transaction whatever it answered: a commit that succeeded but reported
 /// an error still leaves a goal to carry out, and a wake that finds none
 /// costs one claim. `cancelled` reaches ingest only. A repeat upload runs
-/// nothing and changes no goal.
+/// nothing and changes no goal. A new original's Asset message is asked
+/// for here, in the spawned task, so a client that goes away does not stop
+/// it.
 async fn save(
     assets: Assets,
     actor: i64,
@@ -672,6 +674,15 @@ async fn save(
         cancelled,
     )
     .await;
+    // Ask for the new original's message after its commit and before the
+    // wake, so its read comes before any the worker asks for. A repeat, a
+    // refusal or an error announces nothing.
+    if let Ok(Ingested::Created(record)) = &ingested {
+        assets
+            .library
+            .announcer
+            .request(&assets.library.plan.name, record.id);
+    }
     assets.library.worker.wake();
     ingested
 }
