@@ -1,0 +1,89 @@
+<!-- Plain language: Name the actor, condition and observable result. Explain necessary domain terms using the agreed glossary. Keep requirement and scenario headings and WHEN/THEN syntax exactly as required. -->
+
+## MODIFIED Requirements
+
+### Requirement: The Library shows each image's processing state
+
+The Library SHALL show, under each image's name, the word for its
+`processing` state: `Pending`, `Running`, `Blocked`, `Done` for `satisfied`,
+or `Needs attention` for `needs_attention`. It SHALL show the state that the
+latest of these gave for the image: the list's last load, or the last Asset
+message the Library applied for it, as "The Library applies each Asset
+message" says. A list entry whose `processing` is not one of the five states
+SHALL make the list not valid, so the Library shows its library error and
+Retry control.
+
+#### Scenario: A new upload shows Pending
+- **WHEN** Nova uploads `nebula.png`, the server answers 201, and the list that the answer causes gives it `processing` `pending`
+- **THEN** the Library shows `Pending` under the name `nebula.png`
+
+#### Scenario: The state as of the last load
+- **WHEN** the Library lists `nebula.png` as `pending`, the socket is closed, and its goal then becomes `satisfied` with no new list request
+- **THEN** the Library still shows `Pending` under `nebula.png`
+- **AND** after the list loads again, it shows `Done`
+
+#### Scenario: A message changes the state
+- **WHEN** the Library lists `nebula.png` as `pending`, and an Asset message for `nebula.png` then arrives with `processing` `satisfied`, with no new list request
+- **THEN** the Library shows `Done` under `nebula.png`
+
+#### Scenario: Each state's word
+- **WHEN** the list gives five images the states `pending`, `running`, `blocked`, `satisfied` and `needs_attention`
+- **THEN** the Library shows `Pending`, `Running`, `Blocked`, `Done` and `Needs attention` under their names
+
+#### Scenario: A state the Library does not know
+- **WHEN** the list gives an image the `processing` value `finished`
+- **THEN** the Library shows its library error and Retry control
+
+## ADDED Requirements
+
+### Requirement: The Library applies each Asset message
+
+While the Library shows a loaded list, each Asset message whose `asset` is a
+valid entry SHALL change the list at once, with no list request:
+
+- when the list holds an image with the entry's `id`, the Library SHALL
+  replace that image, in the same place, with the entry's name, image and
+  state;
+- otherwise the Library SHALL add the entry at the end of the list.
+
+An Asset message that arrives while a list load is pending SHALL be kept, and
+applied in the order it arrived once that list has loaded. While the Library
+shows its library error, it SHALL ignore Asset messages. It SHALL ignore a
+message that is not JSON, whose `type` is not `asset`, or whose `asset` is not
+a valid entry, as the list judges entries, and SHALL keep its list as it was.
+
+#### Scenario: A new image appears
+- **WHEN** the Library lists `nebula.png`, and an Asset message arrives for a new Asset named `m31.jpg`
+- **THEN** the Library shows `nebula.png` and then `m31.jpg`, and starts no list request
+
+#### Scenario: A preview appears
+- **WHEN** the Library lists `m42.tif` with `preview_url` `null` and `processing` `running`, and an Asset message for it arrives with `preview_url` `/api/assets/<id>/preview` and `processing` `satisfied`
+- **THEN** the Library shows `m42.tif` from `/api/assets/<id>/preview`, with `Done` under its name, in the same place in the list
+
+#### Scenario: A message during a load
+- **WHEN** a list request is pending, an Asset message arrives for `nebula.png` with `processing` `satisfied`, and the list then loads with `nebula.png` as `running`
+- **THEN** the Library shows `Done` under `nebula.png`
+
+#### Scenario: A message the Library does not use
+- **WHEN** the Library lists `nebula.png` as `pending`, and messages arrive with the text `not json`, with `{"type":"other"}`, and with an Asset whose `processing` is `finished`
+- **THEN** the Library still shows `nebula.png` with `Pending`, and shows no library error
+
+#### Scenario: The asset page does not change
+- **WHEN** Nova shows the asset page of `nebula.png` with `Pending`, and an Asset message for it arrives with `processing` `satisfied`
+- **THEN** the asset page still shows `Pending`
+
+### Requirement: The Library loads the list again each time the socket opens
+
+Each time the events socket opens, the first time included, the Library SHALL
+load the list again, so it holds every change it could have missed while no
+socket was open. A list load still pending when the socket opens SHALL give
+way to the new one. While the socket is closed, the Library SHALL keep
+showing its list, and SHALL show no message about the socket.
+
+#### Scenario: The socket comes back
+- **WHEN** the Library lists `nebula.png` as `running`, the socket closes with code 1006, the goal of `nebula.png` becomes `satisfied`, and the socket then opens again
+- **THEN** the Library starts a list request, and once it answers, shows `Done` under `nebula.png`
+
+#### Scenario: While the socket is down
+- **WHEN** the Library lists `nebula.png`, and the socket closes with code 1006
+- **THEN** the Library still shows `nebula.png` and its state, and shows no message about the socket
