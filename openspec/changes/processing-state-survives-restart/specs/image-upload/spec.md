@@ -53,7 +53,7 @@ list not valid, so the Library shows its library error and Retry control.
 
 The processing goal of each new version SHALL include a run of the image
 pack's file-size Operator over that version, started by the uploading
-administrator, after the upload has answered. When the run succeeded,
+administrator. The upload does not wait for the run. When the run succeeded,
 reading the Asset SHALL return its file size; when it did not, "A failed
 Operator run does not fail the upload" applies. Images saved before goals
 existed SHALL get their file size when their goal is carried out, if they
@@ -104,8 +104,8 @@ SHALL get their width and height when their goal is carried out.
 
 ### Requirement: A failed Operator run does not fail the upload
 
-The upload's answer SHALL NOT depend on any Operator run: it answers before
-they start. When a goal's file-size, header or preview run fails, its
+The upload's answer SHALL NOT depend on any Operator run: it does not wait
+for them. When a goal's file-size, header or preview run fails, its
 Operator stops abnormally, or core refuses what it proposed, the Asset and
 its version SHALL remain. Core SHALL record the run failed, with its reason
 and none of its values or Assets, when it can. No run SHALL stop the next

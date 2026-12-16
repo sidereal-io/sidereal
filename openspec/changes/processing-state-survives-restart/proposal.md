@@ -8,16 +8,17 @@ added the slow preview run.
 
 ## What Changes
 
-- The upload answers once the Asset and its version are committed (D1). Its
-  201 body has `preview_url` `null`, and reading the Asset straight after
-  has no facets yet.
+- The upload answers once the Asset, its version and its goal are
+  committed, and does not wait for any run (D1). Its 201 body has
+  `preview_url` `null` and `processing` `pending`, and reading the Asset
+  before the worker has taken the goal has no facets yet.
 - Each original's version gets one processing goal, `processed`, which
   covers the file-size, header and preview runs (D2). Its state is
   `pending`, `running`, `blocked`, `satisfied` or `needs_attention`, as
   `openspec/glossary.md` defines them (D12).
 - Goals wait in a durable queue in PostgreSQL, with no external broker (D3).
-  A worker in the server process carries each goal out after the upload
-  has answered.
+  A worker in the server process carries each goal out apart from the
+  upload, and may take it before the 201 reaches the client.
 - At each start, the server runs again every goal that is not `satisfied`,
   including goals left `running` when it stopped and goals that need
   attention (D4). A run left `running` by a stopped server is recorded
