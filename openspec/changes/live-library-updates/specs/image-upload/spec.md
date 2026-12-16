@@ -101,16 +101,20 @@ entry at the end. The next list load SHALL show the order that `GET /api/assets`
 ### Requirement: A message never takes an image backwards
 
 This rule SHALL override the other Asset message rules, for a message
-applied at once or kept during a load. For an image with the message's
-`current_version_id`, the Library SHALL ignore a message whose `processing`
-state comes before the image's, in the order `pending`, `running`, then any
-final state.
-Otherwise, when the image has a `preview_url` and the message's is `null`,
-it SHALL keep the image's preview and take the rest from the message.
+applied at once or kept during a load. For a message with the image's
+`current_version_id`, the Library SHALL ignore it when its `processing`
+state comes before the image's (`pending`, `running`, then any final
+state), and otherwise SHALL keep the image's `preview_url` when the
+message's is `null`. A message for another version SHALL replace the image
+whole.
 
 #### Scenario: An older message does not hide a preview
 - **WHEN** a list request is pending, an Asset message arrives for `m42.tif` with `processing` `running` and `preview_url` `null`, and the list then loads with `m42.tif` as `running` with `preview_url` `/api/assets/<id>/preview` and the same `current_version_id`
 - **THEN** the Library shows `m42.tif` from `/api/assets/<id>/preview`, with `Running` under its name
+
+#### Scenario: A message for another version replaces the image
+- **WHEN** the Library lists `m42.tif` as `satisfied` with `preview_url` `/api/assets/<id>/preview`, and an Asset message arrives for it with another `current_version_id`, `processing` `pending` and `preview_url` `null`
+- **THEN** the Library shows `m42.tif` from `/api/assets/<id>/original`, with `Pending` under its name
 
 #### Scenario: An older message does not take the state back
 - **WHEN** a list request is pending, an Asset message arrives for `nebula.png` with `processing` `pending`, the list then loads with `nebula.png` as `running` with the same `current_version_id`, and no further message arrives

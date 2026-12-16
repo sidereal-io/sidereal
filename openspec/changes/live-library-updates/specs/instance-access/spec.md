@@ -4,7 +4,7 @@
 
 ### Requirement: The open socket closes when its session is gone
 
-While the socket is open, the server SHALL check its session every 30 seconds, on each text or binary client message, and before each Asset message, which it SHALL send only to a live session. When the session's row is gone or has expired, it SHALL close the socket with code 1008. A revoked session's socket SHALL start to close within 30 seconds of the deletion, or 35 seconds, with 1011, when PostgreSQL does not answer. It SHALL ignore what a client message says and send no reply.
+While the socket is open, the server SHALL check its session every 30 seconds, on each text or binary client message, and before each Asset message, which it SHALL send only to a live session. When the session's row is gone or has expired, it SHALL close the socket with code 1008. After a deletion, the next check SHALL start within 30 seconds, and the close within 35 seconds: 1008, or 1011 when PostgreSQL does not answer. It SHALL ignore what a client message says and send no reply.
 
 #### Scenario: A session revoked mid-connection
 - **WHEN** Sam opens the socket, the session row is deleted from the `sessions` table, and Sam sends any text message
@@ -16,11 +16,11 @@ While the socket is open, the server SHALL check its session every 30 seconds, o
 
 #### Scenario: Revocation with a silent client
 - **WHEN** Sam opens the socket, sends nothing, and the session row is deleted from the `sessions` table
-- **THEN** the server closes the socket with code 1008 within 30 seconds of the deletion
+- **THEN** the server closes the socket with code 1008 within 35 seconds of the deletion
 
 #### Scenario: Access recovery ends the socket
 - **WHEN** Sam has the socket open and an operator runs `siderealctl reset-admin-password`
-- **THEN** the server closes the socket with code 1008 within 30 seconds
+- **THEN** the server closes the socket with code 1008 within 35 seconds
 
 #### Scenario: Revocation while PostgreSQL stalls
 - **WHEN** Sam opens the socket and sends nothing, the session row is deleted from the `sessions` table, and another transaction then holds a lock that blocks every read of the `sessions` table
@@ -66,7 +66,7 @@ The server SHALL subscribe a socket to Asset messages before it answers the upgr
 
 ### Requirement: A socket that misses an Asset message closes with 1011
 
-When the server cannot give an open socket every Asset message in order, it SHALL close that socket with code 1011, or end the connection when the close frame cannot be sent within 5 seconds, so the page reloads. When a read of an Asset's entry for a message fails or is not done 5 seconds after the message was asked for, it SHALL close every open socket and log one line naming the Asset's id. When its task for one socket falls more than 256 messages behind, it SHALL close that socket only.
+When the server cannot give an open socket every Asset message in order, it SHALL close it with code 1011 once it has sent the earlier messages, or end the connection if the close frame takes over 5 seconds, so the page reloads. When a read of an Asset's entry for a message fails or is not done 5 seconds after it was asked for, it SHALL close every open socket and log one line naming the Asset's id. When one socket's task falls over 256 messages behind, it SHALL close that socket only.
 
 #### Scenario: The entry cannot be read
 - **WHEN** Sam has two sockets open, and the server cannot build an Asset message because its read of the Asset's entry fails
@@ -77,7 +77,7 @@ When the server cannot give an open socket every Asset message in order, it SHAL
 - **THEN** the server log gains exactly one line that names the Asset's id
 
 #### Scenario: A read that does not finish
-- **WHEN** Sam has two sockets open whose clients read, another transaction holds a lock that blocks every read of the `assets` table, and the server is asked for Asset messages for two Assets
+- **WHEN** Sam has two sockets open whose clients read and that have no earlier Asset message still to send, another transaction holds a lock that blocks every read of the `assets` table, and the server is asked for Asset messages for two Assets
 - **THEN** each request returns at once, both clients receive a close with code 1011 within 10 seconds of the first request, and the log gains exactly one line, which names the first Asset's id
 
 #### Scenario: A socket that falls behind

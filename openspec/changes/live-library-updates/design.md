@@ -199,12 +199,15 @@ tests in `announce.rs` run the reading task:
   the first Asset's id. A task that read the second request after the
   first timed out would send its `Lost` after 2 seconds, or log a second
   line, and fail.
-- that a request made after a subscriber has received `Notice::Lost` is
-  read and sent: the test requests a message for an Asset id that does
-  not exist, so the task sends `Lost`; on receiving it, the test subscribes a second receiver and makes
-  a request for an Asset it can read, and that receiver gets the Asset's
-  message. A task that discarded after it sent `Lost` could discard this
-  request, and the test would fail.
+- that a request made while `Lost` is sent survives. A test that waits to
+  receive `Lost` cannot catch the wrong order: the task can send and then
+  discard in one turn, before the test runs. So the step that discards
+  the queue and sends `Lost` is one function, which takes the send as a
+  closure. The test's closure puts a new request on the queue and then
+  sends, so it stands for a page that subscribes and asks at that moment.
+  After the step returns, that request is still in the queue. A step that
+  sent before it discarded would discard it, and the test fails every
+  time.
 
 An integration test in `events.rs` sends `Notice::Lost` with `send` while
 two sockets are open, and checks that both close with 1011. A second
@@ -216,7 +219,13 @@ of the request (instance-access "A read that does not finish").
 The time to that close has two parts: the read limit, by which `Lost` goes
 out, and the close that follows, which `close` holds to `CLOSING_GRACE`,
 5 seconds. So the scenario allows 10 seconds with the default 5-second read
-limit. The test's clients read, so they receive the close as soon as the
+limit. A third part comes first when a socket's task still has earlier
+Asset messages to send: the broadcast keeps order, so the task takes the
+`Lost` only after it has sent them, each after its session check. That
+keeps every earlier message, which the page can still use, and the close
+follows them. The scenario names sockets with no earlier message to send,
+so this part is zero there; the requirement says that the close follows
+the earlier messages. The test's clients read, so they receive the close as soon as the
 socket sends it; the test allows the 1-second read limit plus 1 second.
 
 Alternatives:
@@ -329,10 +338,15 @@ So the close of a revoked session's socket starts within 35 seconds of the
 deletion. The first check that starts after the deletion starts by the next
 heartbeat tick, at most 30 seconds later: a send in progress ends by that
 tick, and a check in progress ends within 5 seconds, which is still before
-it. When PostgreSQL answers that check, the server closes with 1008, within
-30 seconds of the deletion. When PostgreSQL does not answer it within
-5 seconds, the server cannot tell that the session is gone, and closes with
-1011, within 35 seconds of the deletion. Either way the page reconnects,
+it. That check then takes up to 5 seconds. When PostgreSQL answers it, the
+server closes with 1008, within 35 seconds of the deletion: 30 seconds to
+the check's start, plus the time the lookup takes. When PostgreSQL does not
+answer it within 5 seconds, the server cannot tell that the session is
+gone, and closes with 1011, also within 35 seconds of the deletion. So the
+spec promises that the check starts within 30 seconds and the close within
+35, as the heartbeat's own scenario already allows 35 seconds for a
+30-second interval. The 30 seconds that instance-access promised before
+this change could not hold for a lookup that takes any time. Either way the page reconnects,
 and a reconnect with a revoked session is refused, so it signs out.
 
 `close` holds the close frame's send to `CLOSING_GRACE`, 5 seconds, so the
@@ -463,6 +477,12 @@ one.
   view's `session` controller, and calls `sessionLost` only when
   `sessionRef.current` is still that controller. A 1008 from an old socket
   then does nothing, before its cleanup or after it.
+- The old view's Library has the same gap. Its list load, which this change
+  starts again each time the socket opens, can answer 401 in that window,
+  and `Library` calls its `onSessionLost`. So `Access` makes the bound
+  callback once for each view, keyed on the view's key, and passes the same
+  callback to `watchSession` and to `SignedIn` as `onSessionLost`. A 401
+  from the old view's load then does nothing either.
 - A double submit whose second answer keeps the controller also keeps the
   socket, which holds the first answer's token until it reopens. That is
   how the socket works today (`web/src/eventsSocket.ts`), any reconnect
@@ -510,6 +530,11 @@ one.
     keeps that: the next load shows the list's order (D6). The card's key
     is already `id` plus `imageUrl`, so a new preview gives a new card, as
     it does after a list load today.
+  - `toEntry` keeps two more fields, so the rule below can be applied:
+    `currentVersionId`, from `current_version_id`, and `processing`, the
+    state as the server sends it. `Entry` gains both.
+  - An entry whose `current_version_id` differs from the item's replaces
+    it as a whole, preview included: a preview belongs to one version.
   - Applying an entry never takes an image backwards. When the item with
     the same id has the same `current_version_id`:
     - an entry whose `processing` state comes earlier than the item's, in
@@ -589,7 +614,7 @@ state words keep the styles they have.
 - [A send that is cut off at the next check ends a slow but live client's
   connection.] → The page reconnects and reloads the list. A client that
   cannot take a message in a whole heartbeat interval, 30 seconds, is
-  rare, and the 30-second revocation promise needs the bound.
+  rare, and the revocation promise, a check within 30 seconds, needs the bound.
 - [A failed read closes every socket, and the page reloads the list while
   PostgreSQL may still be down.] → The page's existing reconnect asks
   `GET /api/session` every 5 seconds until it answers 200, and the list
