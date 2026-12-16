@@ -87,7 +87,8 @@ pub async fn open(
 ///
 /// The loop runs one wait at a time, and while it waits it runs no other
 /// check, so each wait is bounded: a session check by the earlier of the
-/// silence deadline and `timing.check` after it starts, and a send by the
+/// silence deadline and `timing.check` after it starts, the heartbeat's
+/// check by `timing.check` after its tick was due, and a send by the
 /// connection deadline, the earlier of the silence deadline and the next
 /// heartbeat check, `next_check`. A check still waiting closes with 1011; a
 /// send still waiting ends the connection with no close frame, since a
@@ -108,9 +109,13 @@ async fn watch(
     loop {
         tokio::select! {
             () = &mut silence => return,
-            _ = beat.tick() => {
+            due = beat.tick() => {
                 next_check = Instant::now() + timing.heartbeat;
-                let deadline = check_deadline(silence.deadline());
+                // Counted from when the tick was due, not from now: a check
+                // already running at the tick, such as one before an Asset
+                // message, cannot push this one, and so the close of a
+                // revoked session's socket, past the tick plus `timing.check`.
+                let deadline = std::cmp::min(silence.deadline(), due + timing.check);
                 if let Some(code) = recheck(&database, &token, deadline).await {
                     return close(socket, code).await;
                 }

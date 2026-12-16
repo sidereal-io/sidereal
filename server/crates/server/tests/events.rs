@@ -935,6 +935,93 @@ mod asset_messages {
         let (_, ending) = frames_to_end(&mut socket, within).await;
         assert_eq!(ending, Ending::Closed(CloseCode::Error));
     }
+
+    /// How many lock requests on `public.sessions` wait now.
+    async fn waiting_on_sessions(db: &TestDatabase) -> i64 {
+        let mut conn = PgConnection::connect_with(&db.options).await.unwrap();
+        sqlx::query_scalar(
+            "SELECT count(*) FROM pg_locks \
+             WHERE relation = 'public.sessions'::regclass AND NOT granted",
+        )
+        .fetch_one(&mut conn)
+        .await
+        .unwrap()
+    }
+
+    /// Wait, at most ten seconds, until `count` lock requests on
+    /// `public.sessions` wait.
+    async fn until_waiting(db: &TestDatabase, count: i64) {
+        let deadline = Instant::now() + SECONDS;
+        while waiting_on_sessions(db).await < count {
+            assert!(Instant::now() < deadline, "no lock request waits");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    /// instance-access "The open socket closes when its session is gone":
+    /// the close is held to the heartbeat tick plus the check limit, even
+    /// when a check before an Asset message runs past the tick.
+    #[tokio::test]
+    async fn a_check_past_the_tick_does_not_delay_the_heartbeat_check() {
+        // A heartbeat of 4 seconds and a check limit of 3 seconds.
+        const LATE: EventTiming = EventTiming {
+            heartbeat: Duration::from_secs(4),
+            silence: Duration::from_secs(60),
+            check: Duration::from_secs(3),
+        };
+        let db = TestDatabase::new();
+        let served = served(&db, LATE).await;
+        let mut socket = served.open().await.unwrap();
+        let opened = Instant::now();
+        // Each client message runs a session check. The pool hands out its
+        // idle connections in turn, and holds at most five, so ten checks
+        // prepare the check's statement on each of them. A check that must
+        // still prepare it would let the second lock in between the prepare
+        // and the read, and stall.
+        for _ in 0..10 {
+            socket.send(Message::text("warm")).await.unwrap();
+        }
+        // The check before the Asset message starts a second before the tick
+        // and waits behind the first lock.
+        tokio::time::sleep_until(opened + Duration::from_secs(3)).await;
+        let mut first = lock_sessions(&db).await;
+        served.library.announcer().send(notice("held"));
+        until_waiting(&db, 1).await;
+        // The second lock waits behind that check, and so holds the
+        // heartbeat's check once the first lock goes.
+        let second = tokio::spawn(lock_sessions_owned(db.options.clone()));
+        until_waiting(&db, 2).await;
+        // The check before the message ends past the tick, which was due 4
+        // seconds after the open, and finds the session alive.
+        tokio::time::sleep_until(opened + Duration::from_millis(5500)).await;
+        sqlx::raw_sql("ROLLBACK").execute(&mut first).await.unwrap();
+        let (frames, ending) = frames_to_end(&mut socket, Duration::from_secs(5)).await;
+        let ended = Instant::now();
+        assert!(
+            frames.contains(&Message::text("held")),
+            "{frames:?} {ending:?}"
+        );
+        assert_eq!(ending, Ending::Closed(CloseCode::Error));
+        // Due at 4 seconds, held to 3 more: the close starts by 7 seconds,
+        // not 3 seconds after the earlier check ended, at 8.5.
+        assert!(
+            ended < opened + Duration::from_millis(7800),
+            "closed {:?} after the open",
+            ended - opened
+        );
+        second.abort();
+    }
+
+    /// [`lock_sessions`] over a connection of its own, for a spawned task.
+    /// The lock is held until the task is aborted.
+    async fn lock_sessions_owned(options: sqlx::postgres::PgConnectOptions) {
+        let mut locker = PgConnection::connect_with(&options).await.unwrap();
+        sqlx::raw_sql("BEGIN; LOCK TABLE public.sessions IN ACCESS EXCLUSIVE MODE")
+            .execute(&mut locker)
+            .await
+            .unwrap();
+        std::future::pending::<()>().await;
+    }
 }
 
 /// A test Operator's runs, each held until the test releases it. Goals run

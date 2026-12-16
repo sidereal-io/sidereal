@@ -325,7 +325,8 @@ revoked session would keep its socket that long. Two limits stop that:
   connection with no close frame. This covers the Asset message's send and
   the heartbeat's text and ping.
 - **A session check** is held to the earlier of the silence deadline and
-  5 seconds after the check starts. `EventTiming` gains `check`, 5 seconds
+  5 seconds after the check starts; the heartbeat's own check, to 5 seconds
+  after its tick was due. `EventTiming` gains `check`, 5 seconds
   by default, so a test can make it short. A check still waiting then
   counts as PostgreSQL that cannot be read, as `recheck` already treats a
   check still waiting at its deadline, so the socket closes with 1011. This
@@ -337,8 +338,10 @@ revoked session would keep its socket that long. Two limits stop that:
 So the close of a revoked session's socket starts within 35 seconds of the
 deletion. The first check that starts after the deletion starts by the next
 heartbeat tick, at most 30 seconds later: a send in progress ends by that
-tick, and a check in progress ends within 5 seconds, which is still before
-it. That check then takes up to 5 seconds. When PostgreSQL answers it, the
+tick. A check in progress at the tick, such as one before an Asset message,
+can run past it, so the heartbeat's check is held to 5 seconds after its
+tick was due, not after it starts. That check then ends within 5 seconds of
+the tick. When PostgreSQL answers it, the
 server closes with 1008, within 35 seconds of the deletion: 30 seconds to
 the check's start, plus the time the lookup takes. When PostgreSQL does not
 answer it within 5 seconds, the server cannot tell that the session is
