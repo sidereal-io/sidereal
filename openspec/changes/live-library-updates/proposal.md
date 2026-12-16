@@ -1,0 +1,67 @@
+<!-- Plain language: Lead with the problem and resulting behavior. Give a reader enough context to decide whether the scope solves that problem. Keep the required headings. -->
+
+## Why
+
+Nova uploads an image and the library shows `Pending` under it. The worker
+then carries out the goal, but the library keeps showing `Pending`, and the
+preview stays missing, until Nova reloads the list. The events socket from
+#388 is already open in every signed-in tab and carries only a heartbeat, so
+it can tell the library what changed.
+
+## What Changes
+
+- The server sends a message on every open events socket (D7) when an
+  upload adds a new original (D3, D4), and each time the worker sets a goal
+  to `running` or to its final state (D9). The start step sends none (D5).
+- Each message carries the Asset's whole entry, with the same fields as
+  `GET /api/assets` gives (D10). The server passes messages to the sockets
+  inside its own process (D2).
+- A socket that cannot be given every message is closed with code 1011.
+  The page then reconnects, as it already does after such a close.
+- The heartbeat requirement no longer says the heartbeat is the only
+  message the socket sends (D1).
+- The library adds a card for a new Asset at the end of the list (D6), and
+  replaces a card when its Asset changes, so the state word and the preview
+  change without a reload. The library no longer keeps the state "as of the
+  list's last load".
+- The library loads the whole list again each time the socket opens again,
+  so it catches up on anything it missed while the socket was down (D12).
+  It shows no indicator while the socket is down (D11).
+- The asset page does not update from messages. It shows the current state
+  each time it is opened (D8).
+
+## Capabilities
+
+### New Capabilities
+
+None.
+
+### Modified Capabilities
+
+- `instance-access`: the socket's heartbeat requirement allows the library's
+  messages, and a socket that misses a message closes with 1011.
+- `asset-library`: a new original's entry is sent on the events socket,
+  with the message's form.
+- `processing-goals`: the worker sends the Asset's entry each time it sets a
+  goal's state; the start step sends nothing.
+- `image-upload`: the Library updates its cards from the socket's messages,
+  and loads the list again when the socket opens again. The requirement
+  "The Library shows each image's processing state" changes, because the
+  state no longer waits for the next list load.
+
+## Impact
+
+- Server: `server/crates/server/src/access/events.rs` (the socket's loop
+  sends messages), `server/crates/server/src/assets.rs` (the upload sends a
+  message for a new original), `server/crates/server/src/processing.rs`
+  (the worker sends a message after each state it sets), and the wiring in
+  `server/crates/server/src/lib.rs`. `core`, `plugin-abi` and the packs do
+  not change.
+- Web: `web/src/eventsSocket.ts` (passes messages and each opening to the
+  signed-in view), `web/src/Access.tsx`, `web/src/SignedIn.tsx` and
+  `web/src/Library.tsx` (applies messages, loads the list again on each
+  opening). `web/src/AssetPage.tsx` does not change.
+- API: `GET /api/events` sends a new kind of text message. No HTTP route
+  changes. No new dependency, table or setting.
+- Tests: `server/crates/server/tests/events.rs`, the server's Asset and
+  worker tests, and the web unit tests for the socket and the Library.
