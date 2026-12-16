@@ -402,3 +402,216 @@ async fn claim_two_concurrent_claims_never_take_the_same_goal() {
     taken.dedup();
     assert_eq!(taken.len(), 8);
 }
+
+impl Fixture {
+    async fn set_goal(&self, version: &AssetRecord, state: &str, messages: &[&str]) {
+        sqlx::query(
+            "UPDATE public.processing_goals SET state = $2, messages = $3 \
+             WHERE asset_version_id = $1",
+        )
+        .bind(version.version.id)
+        .bind(state)
+        .bind(messages)
+        .execute(&mut self.conn().await)
+        .await
+        .unwrap();
+    }
+
+    async fn recover(&self, has_storage: bool) -> Recovered {
+        recover(&self.database, has_storage, &plan(&["test.size"]))
+            .await
+            .unwrap()
+    }
+
+    /// Every goal and run row, as text, for comparing whole states.
+    async fn snapshot(&self) -> String {
+        sqlx::query_scalar(
+            "SELECT coalesce((SELECT string_agg(g::text, ';' ORDER BY g.id) \
+             FROM public.processing_goals g), '') || '|' || \
+             coalesce((SELECT string_agg(r::text, ';' ORDER BY r.id) \
+             FROM public.operation_runs r), '')",
+        )
+        .fetch_one(&mut self.conn().await)
+        .await
+        .unwrap()
+    }
+
+    /// Insert a `running` run of `test.size` over `version`, as a server
+    /// that stopped mid-run leaves it.
+    async fn running_run(&self, version: &AssetRecord) -> Uuid {
+        sqlx::query_scalar(
+            "INSERT INTO public.operation_runs \
+             (id, operator_id, operator_version, asset_version_id, actor_user_id, status, \
+              started_at) \
+             VALUES (gen_random_uuid(), 'test.size', '1', $1, $2, 'running', now()) \
+             RETURNING id",
+        )
+        .bind(version.version.id)
+        .bind(self.nova)
+        .fetch_one(&mut self.conn().await)
+        .await
+        .unwrap()
+    }
+}
+
+#[tokio::test]
+async fn recover_records_a_run_a_stopped_server_left_running_failed() {
+    let fixture = Fixture::new(|_| {}).await;
+    let version = fixture.version(b"abc").await;
+    let run = fixture.running_run(&version).await;
+    let recovered = fixture.recover(true).await;
+    assert_eq!(recovered.stopped_runs, 1);
+    let runs = fixture.runs().await;
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].id, run);
+    assert_eq!(runs[0].status, "failed");
+    assert_eq!(
+        runs[0].reason.as_deref(),
+        Some("the server stopped before the run ended")
+    );
+    assert_eq!(runs[0].ended_after_start, Some(true));
+}
+
+#[tokio::test]
+async fn recover_gives_each_original_with_no_goal_a_pending_one_and_a_derived_version_none() {
+    let fixture = Fixture::new(|_| {}).await;
+    let older = fixture.version(b"older").await;
+    let current = fixture.version(b"current").await;
+    sqlx::query("DELETE FROM public.processing_goals WHERE asset_version_id = $1")
+        .bind(older.version.id)
+        .execute(&mut fixture.conn().await)
+        .await
+        .unwrap();
+    let derived = Uuid::new_v4();
+    fixture
+        .conn()
+        .await
+        .execute(sqlx::AssertSqlSafe(format!(
+            "BEGIN; \
+             INSERT INTO public.assets (id, kind, name, current_version_id, origin) \
+             VALUES ('{derived}', 'image', 'older.png', '{derived}', 'derived'); \
+             INSERT INTO public.asset_versions (id, asset_id, content_hash, byte_size, \
+             media_type, source_id, source_version, ingested_at) \
+             VALUES ('{derived}', '{derived}', '{}', 1, 'image/jpeg', 'test.preview', '1', now()); \
+             COMMIT;",
+            "e".repeat(64)
+        )))
+        .await
+        .unwrap();
+    let recovered = fixture.recover(true).await;
+    assert_eq!(recovered.new_goals, 1);
+    assert_eq!(
+        fixture.goal_of(&older).await,
+        ("pending".to_owned(), vec![], None)
+    );
+    assert_eq!(
+        fixture.goal_of(&current).await,
+        ("pending".to_owned(), vec![], Some(fixture.nova))
+    );
+    let derived_goals: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM public.processing_goals WHERE asset_version_id = $1",
+    )
+    .bind(derived)
+    .fetch_one(&mut fixture.conn().await)
+    .await
+    .unwrap();
+    assert_eq!(derived_goals, 0);
+}
+
+#[tokio::test]
+async fn recover_with_storage_requeues_every_goal_that_is_not_satisfied() {
+    let fixture = Fixture::new(|_| {}).await;
+    let running = fixture.version(b"running").await;
+    let blocked = fixture.version(b"blocked").await;
+    let attention = fixture.version(b"attention").await;
+    let satisfied = fixture.version(b"satisfied").await;
+    fixture.set_goal(&running, "running", &[]).await;
+    fixture.set_goal(&blocked, "blocked", &[]).await;
+    fixture
+        .set_goal(
+            &attention,
+            "needs_attention",
+            &["the TIFF image type is not supported"],
+        )
+        .await;
+    fixture.set_goal(&satisfied, "satisfied", &[]).await;
+    let recovered = fixture.recover(true).await;
+    assert_eq!(recovered.requeued, 3);
+    for version in [&running, &blocked, &attention] {
+        assert_eq!(fixture.goal_of(version).await.0, "pending");
+        assert!(fixture.goal_of(version).await.1.is_empty());
+    }
+    assert_eq!(fixture.goal_of(&satisfied).await.0, "satisfied");
+}
+
+#[tokio::test]
+async fn recover_without_storage_blocks_every_goal_that_is_not_satisfied() {
+    let fixture = Fixture::new(|_| {}).await;
+    let pending = fixture.version(b"pending").await;
+    let running = fixture.version(b"running").await;
+    let attention = fixture.version(b"attention").await;
+    let satisfied = fixture.version(b"satisfied").await;
+    fixture.set_goal(&running, "running", &[]).await;
+    fixture
+        .set_goal(&attention, "needs_attention", &["a run failed"])
+        .await;
+    fixture.set_goal(&satisfied, "satisfied", &[]).await;
+    let recovered = fixture.recover(false).await;
+    assert_eq!(recovered.blocked, 3);
+    assert_eq!(recovered.requeued, 0);
+    for version in [&pending, &running, &attention] {
+        assert_eq!(
+            fixture.goal_of(version).await,
+            ("blocked".to_owned(), vec![], Some(fixture.nova))
+        );
+    }
+    assert_eq!(fixture.goal_of(&satisfied).await.0, "satisfied");
+    assert!(fixture.runs().await.is_empty());
+}
+
+#[tokio::test]
+async fn recover_a_second_call_changes_nothing_more() {
+    for has_storage in [true, false] {
+        let fixture = Fixture::new(|_| {}).await;
+        let attention = fixture.version(b"attention").await;
+        let orphan = fixture.version(b"orphan").await;
+        fixture.running_run(&attention).await;
+        fixture
+            .set_goal(&attention, "needs_attention", &["a run failed"])
+            .await;
+        sqlx::query("DELETE FROM public.processing_goals WHERE asset_version_id = $1")
+            .bind(orphan.version.id)
+            .execute(&mut fixture.conn().await)
+            .await
+            .unwrap();
+        fixture.recover(has_storage).await;
+        let after_first = fixture.snapshot().await;
+        let second = fixture.recover(has_storage).await;
+        assert_eq!(
+            (second.stopped_runs, second.new_goals, second.requeued),
+            (0, 0, 0)
+        );
+        assert_eq!(fixture.snapshot().await, after_first);
+    }
+}
+
+#[tokio::test]
+async fn recover_then_carry_out_ends_a_stopped_goal_satisfied() {
+    let fixture = Fixture::new(|r| r.register_operator(scripted("test.size", "1", succeeds))).await;
+    let version = fixture.version(b"abc").await;
+    let claimed = claim_next(&fixture.database, GOAL).await.unwrap().unwrap();
+    assert_eq!(claimed.asset_version_id, version.version.id);
+    fixture.running_run(&version).await;
+    fixture.recover(true).await;
+    let (_, state) = fixture
+        .carry(&plan(&["test.size"]), &Lines::default())
+        .await;
+    assert_eq!(state, GoalState::Satisfied);
+    assert_eq!(
+        fixture.runs_of("test.size").await,
+        [
+            ("failed".to_owned(), "1".to_owned()),
+            ("succeeded".to_owned(), "1".to_owned())
+        ]
+    );
+}

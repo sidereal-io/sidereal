@@ -276,5 +276,98 @@ pub async fn carry_out(
     }
 }
 
+/// The reason core records for a run that a stopped server left `running`.
+pub const STOPPED: &str = "the server stopped before the run ended";
+
+/// What one start recovery changed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Recovered {
+    /// Runs left `running` by a stopped server, now `failed`.
+    pub stopped_runs: u64,
+    /// Versions of originals that had no goal and now have a `pending` one.
+    pub new_goals: u64,
+    /// Goals put back in the queue: `running`, `blocked` and
+    /// `needs_attention` goals when the server has managed storage.
+    pub requeued: u64,
+    /// Without managed storage, the goals that are now `blocked`: every
+    /// goal that is not `satisfied`.
+    pub blocked: u64,
+}
+
+/// The start step, run before the server answers requests, in one
+/// transaction:
+///
+/// 1. every `running` run is recorded `failed` with the reason [`STOPPED`];
+/// 2. each version of an original with no goal named `plan.name` gets a
+///    `pending` one that no user asked for, queued at its ingest time;
+/// 3. with managed storage, every `running`, `blocked` and
+///    `needs_attention` goal becomes `pending` with no messages; without
+///    it, every goal that is not `satisfied` becomes `blocked`.
+///
+/// A `satisfied` goal is never changed. Safe only with one server process
+/// per database: a second process would see its peer's live runs marked
+/// failed (ADR-022). A second call changes nothing more.
+pub async fn recover(
+    database: &Database,
+    has_storage: bool,
+    plan: &GoalPlan,
+) -> Result<Recovered, DatabaseError> {
+    let mut tx = database.pool().begin().await?;
+    let stopped_runs = sqlx::query(
+        "UPDATE public.operation_runs \
+         SET status = 'failed', reason = $1, ended_at = greatest(now(), started_at) \
+         WHERE status = 'running'",
+    )
+    .bind(STOPPED)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    let new_goals = sqlx::query(
+        "INSERT INTO public.processing_goals \
+         (id, asset_version_id, goal, state, actor_user_id, queued_at, updated_at) \
+         SELECT gen_random_uuid(), v.id, $1, 'pending', NULL, v.ingested_at, now() \
+         FROM public.asset_versions v \
+         JOIN public.assets a ON a.id = v.asset_id AND a.origin = 'source' \
+         WHERE NOT EXISTS (SELECT 1 FROM public.processing_goals g \
+                           WHERE g.asset_version_id = v.id AND g.goal = $1)",
+    )
+    .bind(&plan.name)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    let (requeued, blocked) = if has_storage {
+        let requeued = sqlx::query(
+            "UPDATE public.processing_goals \
+             SET state = 'pending', messages = '{}', updated_at = now() \
+             WHERE state IN ('running', 'blocked', 'needs_attention')",
+        )
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        (requeued, 0)
+    } else {
+        sqlx::query(
+            "UPDATE public.processing_goals \
+             SET state = 'blocked', messages = '{}', updated_at = now() \
+             WHERE state NOT IN ('satisfied', 'blocked')",
+        )
+        .execute(&mut *tx)
+        .await?;
+        let blocked: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM public.processing_goals WHERE state = 'blocked'",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        (0, blocked as u64)
+    };
+    tx.commit().await?;
+    Ok(Recovered {
+        stopped_runs,
+        new_goals,
+        requeued,
+        blocked,
+    })
+}
+
 #[cfg(test)]
 mod tests;
