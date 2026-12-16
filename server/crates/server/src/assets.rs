@@ -31,7 +31,7 @@ use sidereal_core::{
     access::User,
     assets::{AssetRecord, VersionRecord},
     database::Database,
-    ingest::{ingest, IngestError, Ingested},
+    ingest::{ingest, IngestError, IngestRequest, Ingested},
     operations::{run_operator, OperationError, RunOutcome, RunRequest},
     storage::objects::{ObjectStore, StageError, Staged, Staging, MAX_UPLOAD_BYTES},
 };
@@ -53,6 +53,9 @@ use tower_http::limit::RequestBodyLimitLayer;
 /// The most bytes one upload request may hold, multipart framing and any
 /// epilogue included: the 100 MiB file plus 1 MiB.
 pub const TRANSPORT_LIMIT: usize = 105_906_176;
+
+/// The processing goal each new original's version gets.
+const PROCESSED: &str = "processed";
 
 /// Staged writes go to disk in chunks of about this size.
 const WRITE_CHUNK: usize = 1024 * 1024;
@@ -204,7 +207,7 @@ fn entry(record: &AssetRecord) -> Value {
 
 /// Every committed Asset. A database failure is 503, never an empty list.
 async fn list(State(assets): State<Assets>) -> Response {
-    match assets.database.assets().await {
+    match assets.database.assets(PROCESSED).await {
         Ok(records) => {
             let entries: Vec<Value> = records.iter().map(entry).collect();
             Json(json!({ "assets": entries })).into_response()
@@ -228,7 +231,7 @@ async fn read(State(assets): State<Assets>, Path(id): Path<String>) -> Response 
         assets.log.line(&format!("asset read failed: {error}"));
         unavailable()
     };
-    let record = match assets.database.asset(id).await {
+    let record = match assets.database.asset(id, PROCESSED).await {
         Ok(Some(record)) => record,
         Ok(None) => return not_found(),
         Err(error) => return failed(&error),
@@ -265,7 +268,7 @@ async fn original(State(assets): State<Assets>, Path(id): Path<String>) -> Respo
     let Ok(id) = uuid::Uuid::try_parse(&id) else {
         return not_found();
     };
-    let version = match assets.database.asset(id).await {
+    let version = match assets.database.asset(id, PROCESSED).await {
         Ok(Some(record)) => record.version,
         Ok(None) => return not_found(),
         Err(error) => {
@@ -599,8 +602,12 @@ async fn save(
         &assets.database,
         objects,
         assets.library.registry.clone(),
-        MANUAL_UPLOAD,
-        &name,
+        IngestRequest {
+            source: MANUAL_UPLOAD,
+            name: &name,
+            goal: PROCESSED,
+            actor: Some(actor),
+        },
         staged,
         cancelled,
     )
@@ -623,7 +630,8 @@ async fn save(
             RunRequest {
                 operator_id: operator.clone(),
                 asset_version_id: record.version.id,
-                actor,
+                goal_id: None,
+                actor: Some(actor),
             },
             Arc::new(AtomicBool::new(false)),
         )

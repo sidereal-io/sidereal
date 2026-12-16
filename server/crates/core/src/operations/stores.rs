@@ -26,7 +26,8 @@ async fn a_test_operator_stores_the_first_byte_it_read() {
     assert_eq!(run.operator_id, "test.op");
     assert_eq!(run.operator_version, "1.2.3");
     assert_eq!(run.asset_version_id, version.version.id);
-    assert_eq!(run.actor, fixture.nova);
+    assert_eq!(run.actor, Some(fixture.nova));
+    assert_eq!(run.goal_id, None);
     assert_eq!(run.status, "succeeded");
     assert_eq!(run.reason, None);
     assert_eq!(run.ended_after_start, Some(true));

@@ -16,6 +16,19 @@ use std::{
 };
 
 const SECONDS: Duration = Duration::from_secs(3);
+/// The goal every test upload records.
+const GOAL: &str = "processed";
+
+/// An ingest through `source` of a file named `name`, which records the
+/// goal `GOAL` with no user who asked for it.
+fn request<'a>(source: &'a str, name: &'a str) -> IngestRequest<'a> {
+    IngestRequest {
+        source,
+        name,
+        goal: GOAL,
+        actor: None,
+    }
+}
 const ABC: &str = "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85";
 
 /// A Source registered through the public contract. It proposes an image
@@ -158,8 +171,7 @@ impl Fixture {
             &self.database,
             objects,
             self.registry.clone(),
-            "test.recorder",
-            name,
+            request("test.recorder", name),
             staged,
             Arc::new(AtomicBool::new(cancelled)),
         )
@@ -251,10 +263,10 @@ mod ingest_commit {
         let fixture = Fixture::new().await;
         let record = fixture.create("nebula.png", b"abc").await;
         assert_eq!(
-            fixture.database.asset(record.id).await.unwrap(),
+            fixture.database.asset(record.id, GOAL).await.unwrap(),
             Some(record.clone())
         );
-        assert_eq!(fixture.database.assets().await.unwrap(), [record]);
+        assert_eq!(fixture.database.assets(GOAL).await.unwrap(), [record]);
     }
 
     #[tokio::test]
@@ -327,8 +339,7 @@ mod ingest_commit {
             &fixture.database,
             &objects,
             fixture.registry.clone(),
-            "test.missing",
-            "nebula.png",
+            request("test.missing", "nebula.png"),
             staging.finish().unwrap(),
             Arc::new(AtomicBool::new(false)),
         )
@@ -428,7 +439,7 @@ mod ingest_commit {
         assert_eq!(fixture.rows().await, 2);
         assert_eq!(std::fs::metadata(fixture.object(ABC)).unwrap().ino(), kept);
         assert_eq!(std::fs::read(fixture.object(ABC)).unwrap(), b"abc");
-        assert_eq!(fixture.database.assets().await.unwrap(), [second]);
+        assert_eq!(fixture.database.assets(GOAL).await.unwrap(), [second]);
     }
 
     #[tokio::test]
@@ -439,7 +450,7 @@ mod ingest_commit {
         assert_eq!(outcome, Ingested::Found(first.clone()));
         assert_eq!(first.name, "nebula.png");
         assert_eq!(fixture.rows().await, 2);
-        assert_eq!(fixture.database.assets().await.unwrap(), [first]);
+        assert_eq!(fixture.database.assets(GOAL).await.unwrap(), [first]);
     }
 
     #[tokio::test]
@@ -449,7 +460,10 @@ mod ingest_commit {
         let second = fixture.create("nebula.jpg", b"abd").await;
         assert_ne!(first.id, second.id);
         assert_eq!(fixture.rows().await, 4);
-        assert_eq!(fixture.database.assets().await.unwrap(), [first, second]);
+        assert_eq!(
+            fixture.database.assets(GOAL).await.unwrap(),
+            [first, second]
+        );
     }
 
     /// One version a test inserts directly, as a database built before this
@@ -484,8 +498,11 @@ mod ingest_commit {
             sql += &format!(
                 " INSERT INTO public.asset_versions \
                  (id, asset_id, content_hash, byte_size, media_type, source_id, source_version, ingested_at) \
-                 VALUES ('{}', '{id}', '{}', 3, 'image/x-test', '{}', '1.0.0', '{}');",
-                v.id, v.hash, v.source_id, v.ingested_at
+                 VALUES ('{}', '{id}', '{}', 3, 'image/x-test', '{}', '1.0.0', '{}'); \
+                 INSERT INTO public.processing_goals \
+                 (id, asset_version_id, goal, state, queued_at, updated_at) \
+                 VALUES (gen_random_uuid(), '{}', '{GOAL}', 'pending', now(), now());",
+                v.id, v.hash, v.source_id, v.ingested_at, v.id
             );
         }
         sql += " COMMIT;";
@@ -852,8 +869,7 @@ mod ingest_commit {
             &fixture.database,
             &objects,
             fixture.registry.clone(),
-            "test.recorder",
-            "nebula.png",
+            request("test.recorder", "nebula.png"),
             staged,
             Arc::new(AtomicBool::new(false)),
         )
@@ -924,8 +940,7 @@ mod interrupted_ingest {
             &database,
             &objects,
             Arc::new(registry),
-            "test.recorder",
-            "nebula.png",
+            request("test.recorder", "nebula.png"),
             staged,
             Arc::new(AtomicBool::new(false)),
         )
@@ -1118,7 +1133,7 @@ mod originals {
 
     impl Fixture {
         /// Run `test.preview` over `asset`'s current version; the run's id.
-        async fn preview_run(&self, asset: &AssetRecord) -> Uuid {
+        pub(super) async fn preview_run(&self, asset: &AssetRecord) -> Uuid {
             let actor: i64 = sqlx::query_scalar(
                 "INSERT INTO public.users (username, password_hash, role, created_at) \
                  VALUES ('nova', 'hash', 'admin', now()) \
@@ -1134,7 +1149,8 @@ mod originals {
                 RunRequest {
                     operator_id: "test.preview".into(),
                     asset_version_id: asset.version.id,
-                    actor,
+                    goal_id: None,
+                    actor: Some(actor),
                 },
                 Arc::default(),
             )
@@ -1150,7 +1166,7 @@ mod originals {
         }
 
         /// The derived version run `run` linked as a preview.
-        async fn made_by(&self, run: Uuid) -> Uuid {
+        pub(super) async fn made_by(&self, run: Uuid) -> Uuid {
             sqlx::query_scalar(
                 "SELECT output_version_id FROM public.asset_lineage WHERE run_id = $1",
             )
@@ -1249,7 +1265,7 @@ mod originals {
         assert!(
             !fixture
                 .database
-                .asset(asset.id)
+                .asset(asset.id, GOAL)
                 .await
                 .unwrap()
                 .unwrap()
@@ -1273,20 +1289,20 @@ mod originals {
                 .fetch_one(&mut fixture.conn().await)
                 .await
                 .unwrap();
-        let listed = fixture.database.assets().await.unwrap();
+        let listed = fixture.database.assets(GOAL).await.unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].id, asset.id);
         assert!(listed[0].has_preview);
         assert!(
             fixture
                 .database
-                .asset(asset.id)
+                .asset(asset.id, GOAL)
                 .await
                 .unwrap()
                 .unwrap()
                 .has_preview
         );
-        assert_eq!(fixture.database.asset(derived).await.unwrap(), None);
+        assert_eq!(fixture.database.asset(derived, GOAL).await.unwrap(), None);
         assert_eq!(fixture.database.preview(derived).await.unwrap(), None);
     }
 
@@ -1320,5 +1336,183 @@ mod originals {
             Ok(Ingested::Found(record)) => record,
             other => panic!("expected the existing Asset, got {other:?}"),
         }
+    }
+}
+
+/// The processing goal ingest records with each new original.
+mod goals {
+    use super::*;
+    use crate::goals::GoalState;
+
+    /// One stored goal row: its version, name, state, user and messages.
+    type GoalRow = (Uuid, String, String, Option<i64>, Vec<String>);
+
+    impl Fixture {
+        /// The `users.id` of the administrator `nova`, made on first use.
+        async fn nova(&self) -> i64 {
+            sqlx::query_scalar(
+                "INSERT INTO public.users (username, password_hash, role, created_at) \
+                 VALUES ('nova', 'hash', 'admin', now()) \
+                 ON CONFLICT (username) DO UPDATE SET username = excluded.username RETURNING id",
+            )
+            .fetch_one(&mut self.conn().await)
+            .await
+            .unwrap()
+        }
+
+        /// Ingest `bytes` as `name`, asked for by `actor`.
+        async fn upload_by(
+            &self,
+            name: &str,
+            bytes: &[u8],
+            actor: i64,
+        ) -> Result<Ingested, IngestError> {
+            let objects = self.objects(None);
+            let mut staging = objects.begin().unwrap();
+            staging.write(bytes).unwrap();
+            ingest(
+                &self.database,
+                &objects,
+                self.registry.clone(),
+                IngestRequest {
+                    actor: Some(actor),
+                    ..request("test.recorder", name)
+                },
+                staging.finish().unwrap(),
+                Arc::new(AtomicBool::new(false)),
+            )
+            .await
+        }
+
+        async fn goals(&self) -> Vec<GoalRow> {
+            sqlx::query_as(
+                "SELECT asset_version_id, goal, state, actor_user_id, messages \
+                 FROM public.processing_goals ORDER BY queued_at, id",
+            )
+            .fetch_all(&mut self.conn().await)
+            .await
+            .unwrap()
+        }
+    }
+
+    #[tokio::test]
+    async fn goals_a_created_asset_has_one_pending_goal_naming_its_actor() {
+        let fixture = Fixture::new().await;
+        let nova = fixture.nova().await;
+        let Ok(Ingested::Created(record)) = fixture.upload_by("nebula.png", b"abc", nova).await
+        else {
+            panic!("expected a new Asset");
+        };
+        assert_eq!(record.processing, GoalState::Pending);
+        assert!(record.processing_messages.is_empty());
+        assert_eq!(
+            fixture.goals().await,
+            [(
+                record.version.id,
+                "processed".to_owned(),
+                "pending".to_owned(),
+                Some(nova),
+                vec![]
+            )]
+        );
+        let read = fixture
+            .database
+            .asset(record.id, GOAL)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(read.processing, GoalState::Pending);
+    }
+
+    #[tokio::test]
+    async fn goals_a_found_asset_gets_none_and_its_goal_is_unchanged() {
+        let fixture = Fixture::new().await;
+        let nova = fixture.nova().await;
+        fixture.create("cmyk.tif", b"abc").await;
+        sqlx::query(
+            "UPDATE public.processing_goals SET state = 'needs_attention', \
+             messages = '{\"the TIFF image type is not supported\"}'",
+        )
+        .execute(&mut fixture.conn().await)
+        .await
+        .unwrap();
+        let before = fixture.goals().await;
+        let Ok(Ingested::Found(record)) = fixture.upload_by("again.tif", b"abc", nova).await else {
+            panic!("expected the existing Asset");
+        };
+        assert_eq!(record.processing, GoalState::NeedsAttention);
+        assert_eq!(
+            record.processing_messages,
+            ["the TIFF image type is not supported"]
+        );
+        assert_eq!(fixture.goals().await, before);
+        assert_eq!(before.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn goals_a_refused_asset_transaction_leaves_no_goal() {
+        let fixture = Fixture::new().await;
+        fixture
+            .conn()
+            .await
+            .execute(
+                "CREATE FUNCTION public.refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected'; END $$;
+                 CREATE TRIGGER refuse BEFORE INSERT ON public.processing_goals FOR EACH ROW EXECUTE FUNCTION public.refuse();",
+            )
+            .await
+            .unwrap();
+        let outcome = fixture.upload("nebula.png", b"abc").await;
+        assert!(
+            matches!(outcome, Err(IngestError::Database(_))),
+            "{outcome:?}"
+        );
+        assert_eq!(fixture.rows().await, 0);
+        assert!(fixture.goals().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn goals_a_refused_version_insert_leaves_no_goal() {
+        let fixture = Fixture::new().await;
+        fixture
+            .conn()
+            .await
+            .execute(
+                "CREATE FUNCTION public.refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected'; END $$;
+                 CREATE TRIGGER refuse BEFORE INSERT ON public.asset_versions FOR EACH ROW EXECUTE FUNCTION public.refuse();",
+            )
+            .await
+            .unwrap();
+        assert!(fixture.upload("nebula.png", b"abc").await.is_err());
+        assert!(fixture.goals().await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn goals_an_original_with_no_goal_reads_as_a_damaged_database() {
+        let fixture = Fixture::new().await;
+        let record = fixture.create("nebula.png", b"abc").await;
+        sqlx::query("DELETE FROM public.processing_goals")
+            .execute(&mut fixture.conn().await)
+            .await
+            .unwrap();
+        assert_eq!(
+            fixture.database.assets(GOAL).await,
+            Err(crate::database::DatabaseError::Schema)
+        );
+        assert_eq!(
+            fixture.database.asset(record.id, GOAL).await,
+            Err(crate::database::DatabaseError::Schema)
+        );
+    }
+
+    #[tokio::test]
+    async fn goals_a_derived_asset_has_none() {
+        let fixture = Fixture::new().await;
+        let asset = fixture.create("nebula.png", b"abc").await;
+        let run = fixture.preview_run(&asset).await;
+        let derived = fixture.made_by(run).await;
+        let goals = fixture.goals().await;
+        assert_eq!(goals.len(), 1);
+        assert_eq!(goals[0].0, asset.version.id);
+        assert_ne!(goals[0].0, derived);
     }
 }

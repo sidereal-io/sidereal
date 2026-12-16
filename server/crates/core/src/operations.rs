@@ -24,13 +24,16 @@ use std::{
 };
 use uuid::Uuid;
 
-/// Which Operator to run, over which version, for whom.
+/// Which Operator to run, over which version, for which goal and whom.
 #[derive(Clone, Debug)]
 pub struct RunRequest {
     pub operator_id: String,
     pub asset_version_id: Uuid,
-    /// The `users.id` of the user whose action started the run.
-    pub actor: i64,
+    /// The processing goal the run serves, when it serves one.
+    pub goal_id: Option<Uuid>,
+    /// The `users.id` of the user whose action started the run; `None` for
+    /// a run that serves a goal no user asked for.
+    pub actor: Option<i64>,
 }
 
 /// How a recorded run ended, as its row says.
@@ -256,14 +259,16 @@ pub async fn run_operator(
     let run_id = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO public.operation_runs \
-         (id, operator_id, operator_version, asset_version_id, actor_user_id, status, started_at) \
-         VALUES ($1, $2, $3, $4, $5, 'running', now())",
+         (id, operator_id, operator_version, asset_version_id, actor_user_id, goal_id, status, \
+          started_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, 'running', now())",
     )
     .bind(run_id)
     .bind(entry.id())
     .bind(entry.version())
     .bind(run.asset_version_id)
     .bind(run.actor)
+    .bind(run.goal_id)
     .execute(database.pool())
     .await?;
 
