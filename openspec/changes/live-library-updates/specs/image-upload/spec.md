@@ -8,10 +8,9 @@ The Library SHALL show, under each image's name, the word for its
 `processing` state: `Pending`, `Running`, `Blocked`, `Done` for `satisfied`,
 or `Needs attention` for `needs_attention`. It SHALL show the state that the
 latest of these gave for the image: the list's last load, or the last Asset
-message the Library applied for it, as "The Library applies each Asset
-message" says. A list entry whose `processing` is not one of the five states
-SHALL make the list not valid, so the Library shows its library error and
-Retry control.
+message the Library applied for it. A list entry whose `processing` is not
+one of the five states SHALL make the list not valid, so the Library shows
+its library error and Retry control.
 
 #### Scenario: A new upload shows Pending
 - **WHEN** Nova uploads `nebula.png`, the server answers 201, and the list that the answer causes gives it `processing` `pending`
@@ -46,19 +45,32 @@ valid entry SHALL change the list at once, with no list request:
   state;
 - otherwise the Library SHALL add the entry at the end of the list.
 
-An Asset message that arrives while a list load is pending SHALL be kept, and
-applied in the order it arrived once that list has loaded. While the Library
-shows its library error, it SHALL ignore Asset messages. It SHALL ignore a
-message that is not JSON, whose `type` is not `asset`, or whose `asset` is not
-a valid entry, as the list judges entries, and SHALL keep its list as it was.
+The next list load SHALL show the order that `GET /api/assets` gives, so it
+can swap the cards of two uploads that ran at the same time.
 
 #### Scenario: A new image appears
 - **WHEN** the Library lists `nebula.png`, and an Asset message arrives for a new Asset named `m31.jpg`
 - **THEN** the Library shows `nebula.png` and then `m31.jpg`, and starts no list request
 
+#### Scenario: A reload shows the list's order
+- **WHEN** the Library lists `nebula.png`, Asset messages then add `m31.jpg` and `m42.tif` in that order, and the list then loads giving `nebula.png`, `m42.tif` and `m31.jpg`
+- **THEN** the Library shows `nebula.png`, `m42.tif` and `m31.jpg`, in that order
+
 #### Scenario: A preview appears
 - **WHEN** the Library lists `m42.tif` with `preview_url` `null` and `processing` `running`, and an Asset message for it arrives with `preview_url` `/api/assets/<id>/preview` and `processing` `satisfied`
 - **THEN** the Library shows `m42.tif` from `/api/assets/<id>/preview`, with `Done` under its name, in the same place in the list
+
+#### Scenario: The asset page does not change
+- **WHEN** Nova shows the asset page of `nebula.png` with `Pending`, and an Asset message for it arrives with `processing` `satisfied`
+- **THEN** the asset page still shows `Pending`
+
+### Requirement: The Library keeps or ignores the messages it cannot apply
+
+An Asset message that arrives while a list load is pending SHALL be kept, and
+applied in the order it arrived once that list has loaded. While the Library
+shows its library error, it SHALL ignore Asset messages. It SHALL ignore a
+message that is not JSON, whose `type` is not `asset`, or whose `asset` is not
+a valid entry, as the list judges entries, and SHALL keep its list as it was.
 
 #### Scenario: A message during a load
 - **WHEN** a list request is pending, an Asset message arrives for `nebula.png` with `processing` `satisfied`, and the list then loads with `nebula.png` as `running`
@@ -68,9 +80,9 @@ a valid entry, as the list judges entries, and SHALL keep its list as it was.
 - **WHEN** the Library lists `nebula.png` as `pending`, and messages arrive with the text `not json`, with `{"type":"other"}`, and with an Asset whose `processing` is `finished`
 - **THEN** the Library still shows `nebula.png` with `Pending`, and shows no library error
 
-#### Scenario: The asset page does not change
-- **WHEN** Nova shows the asset page of `nebula.png` with `Pending`, and an Asset message for it arrives with `processing` `satisfied`
-- **THEN** the asset page still shows `Pending`
+#### Scenario: A message while the list shows its error
+- **WHEN** the list request fails, so the Library shows its library error, and an Asset message arrives for `nebula.png`
+- **THEN** the Library still shows its library error and Retry control, and no card
 
 ### Requirement: The Library loads the list again each time the socket opens
 

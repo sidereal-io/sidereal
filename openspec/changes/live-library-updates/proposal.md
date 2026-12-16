@@ -11,13 +11,17 @@ it can tell the library what changed.
 ## What Changes
 
 - The server sends a message on every open events socket (D7) when an
-  upload adds a new original (D3, D4), and each time the worker sets a goal
-  to `running` or to its final state (D9). The start step sends none (D5).
+  upload adds a new original (D3, D4), each time the worker sets a goal
+  to `running`, and each time a goal's task returns (D9). The start step
+  sends none (D5).
 - Each message carries the Asset's whole entry, with the same fields as
   `GET /api/assets` gives (D10). The server passes messages to the sockets
   inside its own process (D2).
 - A socket that cannot be given every message is closed with code 1011.
   The page then reconnects, as it already does after such a close.
+- Each socket subscribes to messages before the server answers 101, so a
+  change made just as the socket opens is not lost. The socket checks its
+  session before each message, so a revoked session receives none.
 - The heartbeat requirement no longer says the heartbeat is the only
   message the socket sends (D1).
 - The library adds a card for a new Asset at the end of the list (D6), and
@@ -39,11 +43,13 @@ None.
 ### Modified Capabilities
 
 - `instance-access`: the socket's heartbeat requirement allows the library's
-  messages, and a socket that misses a message closes with 1011.
+  messages; the socket subscribes before its 101, checks its session before
+  each message, and closes with 1011 when it misses a message.
 - `asset-library`: a new original's entry is sent on the events socket,
   with the message's form.
-- `processing-goals`: the worker sends the Asset's entry each time it sets a
-  goal's state; the start step sends nothing.
+- `processing-goals`: the worker sends the Asset's entry when it claims a
+  goal and each time the goal's task returns; the start step sends
+  nothing.
 - `image-upload`: the Library updates its cards from the socket's messages,
   and loads the list again when the socket opens again. The requirement
   "The Library shows each image's processing state" changes, because the
@@ -64,4 +70,5 @@ None.
 - API: `GET /api/events` sends a new kind of text message. No HTTP route
   changes. No new dependency, table or setting.
 - Tests: `server/crates/server/tests/events.rs`, the server's Asset and
-  worker tests, and the web unit tests for the socket and the Library.
+  worker tests, and the web unit tests for the socket, `Access` and the
+  Library.

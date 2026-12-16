@@ -52,14 +52,17 @@
   socket, uploads through the router, and reads the messages the socket
   receives. It needs a served app built with `app_with_library` and
   managed storage, as `server/crates/server/tests/assets.rs` builds one.
+- **Test database:** the server tests need the PostgreSQL fixture. Run
+  `mise run db-up` and `export TEST_DATABASE_URL=$(mise run db-test-url)`
+  first, as `CONTRIBUTING.md` says.
 - **Existing seams reused:**
   - `Library::with_registry` and `Library::with_goal_operators`, with a
     test Operator that does not end until the test releases it, for the
     `running` message.
   - The web unit tests with `FakeWebSocket`
     (`web/src/testing/fakeWebSocket.ts`) and stubbed `fetch`, in
-    `web/src/eventsSocket.test.ts`, `web/src/Library.test.tsx` and
-    `web/src/SignedIn.test.tsx`. `FakeWebSocket` gains an `onopen` handler
+    `web/src/eventsSocket.test.ts`, `web/src/Library.test.tsx`,
+    `web/src/SignedIn.test.tsx` and `web/src/Access.test.tsx`. `FakeWebSocket` gains an `onopen` handler
     and an `open()` method that the test calls to play the server.
 
 ## Scrutiny Tier & Blast Radius
@@ -88,10 +91,21 @@ enum Notice {
 
 `Library` owns one `Announcer` and hands it to the worker, the upload and
 the events route. The route state becomes `(Database, EventTiming,
-Announcer)`. Each socket subscribes when its upgrade completes.
+Announcer)`. `Library::announcer()` returns it, and its `send(Notice)` is
+public, so a test can send notices directly.
+
+The route handler `open` subscribes before it answers 101, and moves the
+receiver into the socket's task through `on_upgrade`. Subscribing inside
+the task would leave a gap: the client sees the 101, opens, and loads the
+list, while a change committed before the task first runs goes to no
+receiver. That load can read the state from before the change, so the page
+would show it until the Asset next changed.
 
 The channel holds 256 notices for each receiver. A receiver that falls
 further behind gets `RecvError::Lagged`, and its socket closes with 1011.
+Lag is measured at the server: it is how far the socket's task is behind
+the broadcast, not how much the client has read. A client that reads
+nothing makes the task's sends wait, and decision 5 bounds that wait.
 
 Alternatives:
 
@@ -142,9 +156,14 @@ Alternatives:
   own spawned task, so a client that goes away does not stop the message.
   `Found`, `Refused` and errors announce nothing (D4).
 - **Worker.** The loop in `processing::start` calls `announce` after
-  `claim_next` returns a goal, and again after the goal's task returns a
-  state other than `GoalState::Running`. A goal task that panicked, or that
-  returned `Running`, announces nothing more.
+  `claim_next` returns a goal, and again after every return from the
+  goal's task, whatever state it returns. `carry_out` returns `Running`
+  when it could not record a run or the final state, and a preview may
+  already have committed in the run's transaction
+  (`server/crates/core/src/operations.rs`). The message then shows that
+  preview, with `processing` `running`, as PostgreSQL holds it. Only a goal
+  task that ends without returning, because it panicked or shutdown
+  aborted it, announces nothing more.
 - **Start step.** `processing::recover` announces nothing (D5).
 
 The worker awaits `announce`, so one read sits between two goals. The
@@ -161,27 +180,41 @@ need.
 
 `watch` in `events.rs` gains one `select!` branch on the receiver:
 
-- `Ok(Notice::Asset(text))`: send it as a text message, held to the silence
-  deadline, as the heartbeat's send is. A send that fails or times out ends
-  the connection, as for the heartbeat.
+- `Ok(Notice::Asset(text))`: first check the session with the existing
+  `recheck`, held to the silence deadline. Close with 1008 when the session
+  is gone, and with 1011 when PostgreSQL cannot be read, as the heartbeat
+  does. Then send the text message, held to the same deadline. A send that
+  fails or times out ends the connection, as for the heartbeat.
 - `Ok(Notice::Lost)` or `Err(Lagged(_))`: close with `close_code::ERROR`
   (1011) through the existing `close`.
 - `Err(Closed)`: the `Library` is gone, so the router is gone; end the
   loop.
 
-A message does not recheck the session first. The existing recheck every
-30 seconds still bounds how long a revoked session's socket stays open.
+The session check before each message keeps library data behind a live
+session, as asset-library's "All library data requires an administrator
+session" requires. A new upload's name and id are data the revoked session
+never saw, so the 30-second recheck alone is not enough.
+
+`close` holds the close frame's send to `CLOSING_GRACE`, and drops the
+connection when the send does not finish in time. Today that send has no
+limit, so a client that reads nothing would keep the task waiting.
 
 ### 6. The web passes messages and openings to the Library
 
 - `watchSession(onSignedOut, feed)` takes a second argument with two
   callbacks: `opened()`, called from the socket's `onopen`, and
   `message(data)`, called from `onmessage` after `hush()`.
-- `Access` makes one feed for each signed-in view, with
+- `Access` makes one feed for each signed-in username, with
   `createLibraryFeed()` in a new `web/src/libraryFeed.ts`: a small
   publisher that the Library can subscribe to and unsubscribe from. It
   passes the feed to `watchSession` and to `SignedIn`, which passes it to
   `Library` only. `AssetPage` gets nothing (D8).
+- The feed lives as long as the socket's effect, which is keyed on the
+  username. A second sign-in for the same username can mount a new
+  signed-in view, with a new `key`, while the socket stays open. That new
+  view gets the same feed, so its Library subscribes to the socket that is
+  open. A feed made per view would leave the new Library on a feed that no
+  socket feeds.
 - `Library` subscribes in an effect:
   - On `opened`, it clears the kept messages and loads the list again, by
     raising `generation`. The existing effect aborts any pending load, so
@@ -196,7 +229,11 @@ A message does not recheck the session first. The existing recheck every
   - When a list load lands, the Library applies the kept entries in order,
     then clears them.
   - Applying an entry replaces the item with the same id in place, or
-    appends it. The card's key is already `id` plus `imageUrl`, so a new
+    appends it. The list sorts by ingest time, the transaction's `now()`,
+    while messages arrive in commit order. So two uploads that run at the
+    same time can appear in one order from messages and in the other after
+    the next load. The plan keeps that: the next load shows the list's
+    order (D6). The card's key is already `id` plus `imageUrl`, so a new
     preview gives a new card, as it does after a list load today.
 - The reload after a saved upload stays as it is. With the messages it is
   no longer needed, but removing it would change `image-upload`
@@ -209,18 +246,20 @@ state words keep the styles they have.
 
 ## Risks / Trade-offs
 
-- [A revoked session's socket can receive Asset messages for up to 30
-  seconds before the recheck closes it.] → This is the same bound the spec
-  already sets on a revoked socket's life. Messages hold only what the
-  list already shows to that session before it was revoked.
+- [Each Asset message costs every open socket one session read.] → A
+  single administrator has few tabs open, and each read is one indexed
+  lookup. The read keeps a revoked session from receiving library data.
 - [Each change costs one PostgreSQL read, and the worker and the upload
   wait for it under one lock.] → One read is small next to an Operator's
   run. The lock is held only for the read and the send, which does not
   block: `broadcast::send` never waits for a receiver.
-- [A burst of more than 256 changes closes the sockets that fell behind.]
-  → The page reconnects and reloads the list within about 5 seconds, so it
-  shows the right state. A single administrator's uploads go one at a time,
-  so a burst that size is unlikely.
+- [A burst of more than 256 changes closes the sockets whose tasks fell
+  behind, and so does a client that reads too slowly, because its task's
+  sends wait.] → The page reconnects and reloads the list within about 5
+  seconds, so it shows the right state. A single administrator's uploads go
+  one at a time, so a burst that size is unlikely. A client that reads
+  nothing is dropped at the silence deadline, and its close frame's send
+  is held to `CLOSING_GRACE`.
 - [A failed read closes every socket, and the page reloads the list while
   PostgreSQL may still be down.] → The page's existing reconnect asks
   `GET /api/session` every 5 seconds until it answers 200, and the list
