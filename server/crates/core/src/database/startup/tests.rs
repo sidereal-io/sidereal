@@ -117,7 +117,7 @@ async fn upgrade_preserves_the_original_migration_and_metadata() {
         .fetch_one(&mut conn)
         .await
         .unwrap();
-    assert_eq!(migrations, 6);
+    assert_eq!(migrations, 7);
 }
 
 async fn successful_records(conn: &mut PgConnection) -> i64 {
@@ -135,11 +135,11 @@ async fn application_tables(conn: &mut PgConnection) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn first_startup_holds_six_migrations_and_the_lineage_table() {
+async fn first_startup_holds_seven_migrations_and_the_goals_table() {
     let db = TestDatabase::new();
     init(&db).await.unwrap();
     let mut conn = connection(&db).await;
-    assert_eq!(successful_records(&mut conn).await, 6);
+    assert_eq!(successful_records(&mut conn).await, 7);
     assert_eq!(
         application_tables(&mut conn).await,
         [
@@ -150,6 +150,7 @@ async fn first_startup_holds_six_migrations_and_the_lineage_table() {
             "facet_schemas",
             "facet_values",
             "operation_runs",
+            "processing_goals",
             "sessions",
             "sidereal_metadata",
             "users"
@@ -158,7 +159,7 @@ async fn first_startup_holds_six_migrations_and_the_lineage_table() {
 }
 
 #[tokio::test]
-async fn concurrent_startup_applies_six_records_once() {
+async fn concurrent_startup_applies_seven_records_once() {
     let db = TestDatabase::new();
     let (first, second) = tokio::join!(init(&db), init(&db));
     first.unwrap();
@@ -168,7 +169,7 @@ async fn concurrent_startup_applies_six_records_once() {
         .fetch_one(&mut conn)
         .await
         .unwrap();
-    assert_eq!((total, successful_records(&mut conn).await), (6, 6));
+    assert_eq!((total, successful_records(&mut conn).await), (7, 7));
 }
 
 #[tokio::test]
@@ -192,7 +193,7 @@ async fn upgrade_adds_empty_access_tables() {
         upgraded.as_array().unwrap()[..2],
         original.as_array().unwrap()[..]
     );
-    assert_eq!(successful_records(&mut conn).await, 6);
+    assert_eq!(successful_records(&mut conn).await, 7);
     let rows: i64 = sqlx::query_scalar(
         "SELECT (SELECT count(*) FROM public.users) + (SELECT count(*) FROM public.sessions)",
     )
@@ -234,7 +235,7 @@ async fn asset_schema_upgrade_from_three_keeps_a_claimed_user() {
         upgraded.as_array().unwrap()[..3],
         original.as_array().unwrap()[..]
     );
-    assert_eq!(successful_records(&mut conn).await, 6);
+    assert_eq!(successful_records(&mut conn).await, 7);
     let rows: i64 = sqlx::query_scalar(ASSET_ROWS)
         .fetch_one(&mut conn)
         .await
@@ -287,7 +288,7 @@ async fn facet_schema_upgrade_from_four_keeps_a_user_and_an_asset() {
         upgraded.as_array().unwrap()[..4],
         original.as_array().unwrap()[..]
     );
-    assert_eq!(successful_records(&mut conn).await, 6);
+    assert_eq!(successful_records(&mut conn).await, 7);
     let rows: i64 = sqlx::query_scalar(FACET_ROWS)
         .fetch_one(&mut conn)
         .await
@@ -429,12 +430,12 @@ async fn asset_schema_lets_two_versions_share_one_hash() {
 const RUN_A: &str = "00000000-0000-4000-8000-0000000000c1";
 
 /// Every row of the tables an upgrade to migration 6 must keep, with the
-/// `origin` of each Asset left out.
+/// `origin` of each Asset and the `goal_id` of each run left out.
 const KEPT_ROWS: &str = "SELECT jsonb_build_array( \
     (SELECT coalesce(jsonb_agg(to_jsonb(u) ORDER BY id), '[]') FROM public.users u), \
     (SELECT coalesce(jsonb_agg(to_jsonb(a) - 'origin' ORDER BY id), '[]') FROM public.assets a), \
     (SELECT coalesce(jsonb_agg(to_jsonb(v) ORDER BY id), '[]') FROM public.asset_versions v), \
-    (SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY id), '[]') FROM public.operation_runs r), \
+    (SELECT coalesce(jsonb_agg(to_jsonb(r) - 'goal_id' ORDER BY id), '[]') FROM public.operation_runs r), \
     (SELECT coalesce(jsonb_agg(to_jsonb(s) ORDER BY name), '[]') FROM public.facet_schemas s), \
     (SELECT coalesce(jsonb_agg(to_jsonb(f) ORDER BY id), '[]') FROM public.facet_values f))::text";
 
@@ -487,7 +488,7 @@ async fn derived_schema_upgrade_from_five_keeps_every_row_as_an_original() {
         upgraded.as_array().unwrap()[..5],
         original.as_array().unwrap()[..]
     );
-    assert_eq!(successful_records(&mut conn).await, 6);
+    assert_eq!(successful_records(&mut conn).await, 7);
     let after: String = sqlx::query_scalar(KEPT_ROWS)
         .fetch_one(&mut conn)
         .await
@@ -589,6 +590,118 @@ async fn derived_schema_refuses_another_role_and_a_version_that_derives_from_its
         .await
         .unwrap();
     assert_eq!(rows, 1);
+}
+
+/// Every row of the tables an upgrade to migration 7 must keep, with each
+/// row as it read before the upgrade.
+const ROWS_BEFORE_GOALS: &str = "SELECT jsonb_build_array( \
+    (SELECT coalesce(jsonb_agg(to_jsonb(u) ORDER BY id), '[]') FROM public.users u), \
+    (SELECT coalesce(jsonb_agg(to_jsonb(a) ORDER BY id), '[]') FROM public.assets a), \
+    (SELECT coalesce(jsonb_agg(to_jsonb(v) ORDER BY id), '[]') FROM public.asset_versions v), \
+    (SELECT coalesce(jsonb_agg(to_jsonb(r) - 'goal_id' ORDER BY id), '[]') FROM public.operation_runs r), \
+    (SELECT coalesce(jsonb_agg(to_jsonb(f) ORDER BY id), '[]') FROM public.facet_values f))::text";
+
+#[tokio::test]
+async fn goals_schema_upgrade_from_six_keeps_every_row_with_no_goal() {
+    let db = TestDatabase::new();
+    initialize_with(
+        &db.options,
+        Duration::from_secs(3),
+        Duration::from_secs(3),
+        &prefix(6),
+        &baselines(),
+        None,
+    )
+    .await
+    .unwrap();
+    let mut conn = connection(&db).await;
+    conn.execute(SAM).await.unwrap();
+    insert_pair(&mut conn, ASSET_A, VERSION_A, VERSION_A, ASSET_A)
+        .await
+        .unwrap();
+    insert_header_run(&mut conn).await;
+    let rows: String = sqlx::query_scalar(ROWS_BEFORE_GOALS)
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    let original: Value = serde_json::from_str(&records(&mut conn).await).unwrap();
+    init(&db).await.unwrap();
+    let upgraded: Value = serde_json::from_str(&records(&mut conn).await).unwrap();
+    assert_eq!(
+        upgraded.as_array().unwrap()[..6],
+        original.as_array().unwrap()[..]
+    );
+    assert_eq!(successful_records(&mut conn).await, 7);
+    let after: String = sqlx::query_scalar(ROWS_BEFORE_GOALS)
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&rows).unwrap(),
+        serde_json::from_str::<Value>(&after).unwrap()
+    );
+    let goal: Option<uuid::Uuid> =
+        sqlx::query_scalar("SELECT goal_id FROM public.operation_runs WHERE id = $1::uuid")
+            .bind(RUN_A)
+            .fetch_one(&mut conn)
+            .await
+            .unwrap();
+    assert_eq!(goal, None);
+    let goals: i64 = sqlx::query_scalar("SELECT count(*) FROM public.processing_goals")
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!(goals, 0);
+}
+
+/// Insert a goal named `goal` over `VERSION_A` in `state`, with `messages`.
+async fn insert_goal(
+    conn: &mut PgConnection,
+    goal: &str,
+    state: &str,
+    messages: &[&str],
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO public.processing_goals \
+         (id, asset_version_id, goal, state, messages, queued_at, updated_at) \
+         VALUES (gen_random_uuid(), $1::uuid, $2, $3, $4, now(), now())",
+    )
+    .bind(VERSION_A)
+    .bind(goal)
+    .bind(state)
+    .bind(messages)
+    .execute(conn)
+    .await
+    .map(drop)
+}
+
+#[tokio::test]
+async fn goals_schema_refuses_an_unknown_state_a_second_goal_and_stray_messages() {
+    let db = TestDatabase::new();
+    init(&db).await.unwrap();
+    let mut conn = connection(&db).await;
+    insert_pair(&mut conn, ASSET_A, VERSION_A, VERSION_A, ASSET_A)
+        .await
+        .unwrap();
+    assert!(insert_goal(&mut conn, "processed", "finished", &[])
+        .await
+        .is_err());
+    assert!(
+        insert_goal(&mut conn, "processed", "satisfied", &["a run failed"])
+            .await
+            .is_err()
+    );
+    insert_goal(&mut conn, "processed", "needs_attention", &["a run failed"])
+        .await
+        .unwrap();
+    assert!(insert_goal(&mut conn, "processed", "pending", &[])
+        .await
+        .is_err());
+    let goals: i64 = sqlx::query_scalar("SELECT count(*) FROM public.processing_goals")
+        .fetch_one(&mut conn)
+        .await
+        .unwrap();
+    assert_eq!(goals, 1);
 }
 
 #[tokio::test]
