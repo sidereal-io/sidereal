@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import AssetPage from "./AssetPage.tsx";
 import Library from "./Library.tsx";
+import type { LibraryFeed } from "./libraryFeed.ts";
 import { assetIdOf, usePath } from "./navigation.tsx";
 import { useUpload } from "./upload.ts";
 
@@ -12,6 +13,7 @@ function SignedIn({
   session,
   notice,
   children,
+  feed,
 }: {
   // Called when the server says the session has ended.
   onSessionLost: () => void;
@@ -22,6 +24,9 @@ function SignedIn({
   notice?: string | null;
   // The account's items, shown at the end of the top bar.
   children?: ReactNode;
+  // The events socket's openings and Asset messages, for the Library only:
+  // the asset page never changes from a message.
+  feed?: LibraryFeed;
 }) {
   const { lines, busy, send, saved } = useUpload(onSessionLost, session);
   const id = assetIdOf(usePath());
@@ -41,6 +46,7 @@ function SignedIn({
       busy={busy}
       onUpload={send}
       saved={saved}
+      feed={feed}
     >
       {children}
     </Library>

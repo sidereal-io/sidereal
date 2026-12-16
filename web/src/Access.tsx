@@ -7,17 +7,26 @@ import {
 } from "react";
 import "./Access.css";
 import { watchSession } from "./eventsSocket.ts";
+import { createLibraryFeed, type LibraryFeed } from "./libraryFeed.ts";
 import SignedIn from "./SignedIn.tsx";
 
 // What the first check finds.
 type Found = "unclaimed" | "signed-out" | "failed" | { username: string };
 
-// A signed-in view carries the controller of its own session signal, and
-// the number of that controller, which keys its signed-in view.
+// What one session controller's signed-in view shares with its socket: the
+// feed of the socket's openings and messages, and the sign-out bound to
+// that controller.
+interface Links {
+  feed: LibraryFeed;
+  lost: () => void;
+}
+
+// A signed-in view carries the controller of its own session signal, the
+// number of that controller, which keys its signed-in view, and its links.
 type View =
   | "loading"
   | Exclude<Found, object>
-  | { username: string; session: AbortController; key: number };
+  | ({ username: string; session: AbortController; key: number } & Links);
 
 // A status this section does not expect means the same as no answer.
 class Unexpected extends Error {}
@@ -57,16 +66,31 @@ async function probe(): Promise<Found> {
 // a pick it started must still stop when the session ends. A new controller
 // gets the next number, so its view mounts afresh even if React never showed
 // the sign-in form in between.
+//
+// Each new controller also gets new links: a new feed, and a sign-out that
+// calls `sessionLost` only while that controller is still the current one.
+// A 1008 from an older view's socket, or a 401 from its list load, then
+// signs out nothing, even before React cleans that view up.
 function signedInView(
   current: RefObject<AbortController | null>,
   made: RefObject<number>,
+  links: RefObject<Links | null>,
   username: string,
+  sessionLost: () => void,
 ): View {
   const live = current.current;
   const session = live && !live.signal.aborted ? live : new AbortController();
-  if (session !== live) made.current += 1;
+  if (session !== live || links.current === null) {
+    made.current += 1;
+    links.current = {
+      feed: createLibraryFeed(),
+      lost: () => {
+        if (current.current === session) sessionLost();
+      },
+    };
+  }
   current.current = session;
-  return { username, session, key: made.current };
+  return { username, session, key: made.current, ...links.current };
 }
 
 type Credentials = { username: string; password: string };
@@ -166,21 +190,8 @@ function Access() {
   const sessionRef = useRef<AbortController>(null);
   // How many session controllers this screen has made.
   const madeRef = useRef(0);
-
-  useEffect(() => {
-    let stopped = false;
-    void probe().then((next) => {
-      if (stopped) return;
-      setView(
-        typeof next === "object"
-          ? signedInView(sessionRef, madeRef, next.username)
-          : next,
-      );
-    });
-    return () => {
-      stopped = true;
-    };
-  }, []);
+  // The links of the current session controller.
+  const linksRef = useRef<Links>(null);
 
   // The session ended, as the events socket or a library request found.
   const sessionLost = useCallback(() => {
@@ -189,12 +200,36 @@ function Access() {
     setView("signed-out");
   }, []);
 
-  // Keyed on the username, so a re-render of the same user keeps its socket.
-  const signedIn = typeof view === "object" ? view.username : null;
   useEffect(() => {
-    if (signedIn === null) return;
-    return watchSession(sessionLost, { opened() {}, message() {} });
-  }, [signedIn, sessionLost]);
+    let stopped = false;
+    void probe().then((next) => {
+      if (stopped) return;
+      setView(
+        typeof next === "object"
+          ? signedInView(
+              sessionRef,
+              madeRef,
+              linksRef,
+              next.username,
+              sessionLost,
+            )
+          : next,
+      );
+    });
+    return () => {
+      stopped = true;
+    };
+  }, [sessionLost]);
+
+  // Keyed on the signed-in view's key, through the links made once for it:
+  // a re-render, or a second sign-in that keeps the controller, keeps the
+  // socket, and a new session gets a new one.
+  const feed = typeof view === "object" ? view.feed : null;
+  const lost = typeof view === "object" ? view.lost : null;
+  useEffect(() => {
+    if (feed === null || lost === null) return;
+    return watchSession(lost, feed);
+  }, [feed, lost]);
 
   function show(next: View) {
     setMessage(null);
@@ -222,7 +257,9 @@ function Access() {
       if (!isObject(body) || typeof body.username !== "string") {
         throw new Unexpected();
       }
-      show(signedInView(sessionRef, madeRef, body.username));
+      show(
+        signedInView(sessionRef, madeRef, linksRef, body.username, sessionLost),
+      );
     } catch {
       setMessage("Something went wrong");
     }
@@ -271,8 +308,9 @@ function Access() {
   return (
     <SignedIn
       key={view.key}
-      onSessionLost={sessionLost}
+      onSessionLost={view.lost}
       session={view.session.signal}
+      feed={view.feed}
       notice={message}
     >
       <span className="access-user">{view.username}</span>
