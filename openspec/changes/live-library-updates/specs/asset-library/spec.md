@@ -16,14 +16,14 @@ An Asset message SHALL be the text message `{"type":"asset","asset":{…}}` on t
 
 ### Requirement: Every open socket gets each Asset message in read order
 
-The server SHALL send each Asset message to every open events socket, in the order in which it read the messages' entries from PostgreSQL.
+The server SHALL send each Asset message to every open events socket, in the order in which it read the messages' entries from PostgreSQL. A socket sends each message only after its session check, and closes when it misses one, as the instance-access capability says.
 
 #### Scenario: Two sockets get the same message
 - **WHEN** Sam has two sockets open, and Nova uploads `nebula.png`
 - **THEN** each socket receives an Asset message whose `asset.name` is `nebula.png`
 
 #### Scenario: The last message matches the list
-- **WHEN** Sam has the socket open, Nova uploads `nebula.png`, its goal ends `satisfied`, and Sam then lists the library
+- **WHEN** Sam has the socket open, Nova uploads `nebula.png`, the socket receives within 5 seconds an Asset message for it with `processing` `satisfied`, and Sam then lists the library
 - **THEN** the last message the socket received for that Asset has an `asset` equal to the list's entry for `nebula.png`, with `processing` `satisfied` and `preview_url` `/api/assets/<id>/preview`
 
 ### Requirement: A new original is announced on the events socket
@@ -35,11 +35,11 @@ When a first upload commits a new original and its goal, the server SHALL send t
 - **THEN** the socket receives an Asset message whose `asset.name` is `nebula.png` and whose `asset.id` is the 201 body's `asset.id`
 
 #### Scenario: The client that uploads goes away
-- **WHEN** Sam has the socket open on one connection, the `assets` table is locked, a second connection sends Nova's upload of `nebula.png`, and that connection closes while the upload's insert waits on the lock, after which the lock is released
-- **THEN** within 5 seconds the socket receives an Asset message whose `asset.name` is `nebula.png` and whose `asset.processing` is `pending`, which only the upload sends
+- **WHEN** Sam has the socket open on one connection, the worker is busy with another Asset's goal and stays busy until the test releases it, the `assets` table is locked in a mode that allows reads and blocks inserts, a second connection sends Nova's upload of `nebula.png`, and that connection closes while the upload's insert waits on the lock, after which the lock is released
+- **THEN** within 5 seconds the socket receives an Asset message whose `asset.name` is `nebula.png` and whose `asset.processing` is `pending`, which only the upload sends, because the busy worker cannot yet claim that goal
 
 #### Scenario: A repeat upload
-- **WHEN** Nova uploads `nebula.png`, its goal ends `satisfied`, Sam then opens the socket, and Nova uploads the same bytes again and the server answers 409
+- **WHEN** Sam has the socket open, Nova uploads `nebula.png`, the socket receives an Asset message for it with `processing` `satisfied`, and Nova then uploads the same bytes again and the server answers 409
 - **THEN** the socket receives no Asset message within 2 seconds of the answer
 
 #### Scenario: A refused upload

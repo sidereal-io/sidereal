@@ -37,22 +37,22 @@ its library error and Retry control.
 
 ### Requirement: The Library applies each Asset message
 
-While the Library shows a loaded list, each Asset message whose `asset` is a
-valid entry SHALL change the list at once, with no list request:
-
-- when the list holds an image with the entry's `id`, the Library SHALL
-  replace that image, in the same place, with the entry's name, image and
-  state;
-- otherwise the Library SHALL add the entry at the end of the list.
-
-The next list load SHALL show the order that `GET /api/assets` gives, so it
-can swap the cards of two uploads that ran at the same time.
+While the Library shows a loaded list and no list request is pending, each
+Asset message with a valid entry SHALL change the list at once, with no list
+request. A list answer counts as shown once it arrives, even before the screen
+updates. The message SHALL replace the image with the entry's `id` in place,
+with the entry's name, image and state, or else add the entry at the end. The
+next list load SHALL show the order that `GET /api/assets` gives.
 
 #### Scenario: A new image appears
 - **WHEN** the Library lists `nebula.png`, and an Asset message arrives for a new Asset named `m31.jpg`
 - **THEN** the Library shows `nebula.png` and then `m31.jpg`, and starts no list request
 
-#### Scenario: A reload shows the list's order
+#### Scenario: A message just after the list answers
+- **WHEN** the list request answers with `nebula.png` as `running`, and an Asset message for `nebula.png` with `processing` `satisfied` arrives before the Library has shown that answer
+- **THEN** the Library shows `Done` under `nebula.png`
+
+#### Scenario: A reload can reorder two uploads that ran at the same time
 - **WHEN** the Library lists `nebula.png`, Asset messages then add `m31.jpg` and `m42.tif` in that order, and the list then loads giving `nebula.png`, `m42.tif` and `m31.jpg`
 - **THEN** the Library shows `nebula.png`, `m42.tif` and `m31.jpg`, in that order
 

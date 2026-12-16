@@ -66,8 +66,9 @@
     and an `open()` method that the test calls to play the server.
 - **New seam: the socket task gate.** `Tuning` gains `socket_gate`, an
   optional `Arc<tokio::sync::Semaphore>` that is `None` by default. When a
-  test sets it, each socket's task waits for one permit before it runs, so
-  the test decides when each socket's task starts (decisions 1 and 5).
+  test sets it, taking one permit is the first thing each socket's upgrade
+  task does, so the test decides when each socket's task starts (decisions
+  1 and 5).
 
 ## Scrutiny Tier & Blast Radius
 
@@ -107,12 +108,13 @@ would show it until the Asset next changed.
 
 The route state also holds the socket task gate from `Tuning`, as it holds
 `EventTiming` today. Production builds the route with no gate. When a test
-sets one, each socket's task takes one permit from it before its loop
-starts. The 101 test uses it to hold the task back: it receives the 101,
-sends a notice with `send`, and only then adds a permit. With the
-subscription inside the task, that notice would reach no receiver and the
-test would fail. Without the gate the test could pass by chance, because
-the server's upgrade task may run before the client sees the 101.
+sets one, taking a permit from it is the first thing the upgrade task does,
+before anything else, a subscription included. The 101 test uses it to
+hold the task back: it receives the 101, sends a notice with `send`, and
+only then adds a permit. A subscription anywhere in the task, even at its
+start, comes after the permit, so that notice would reach no receiver and
+the test would fail. Without the gate the test could pass by chance,
+because the server's upgrade task may run before the client sees the 101.
 
 The channel holds 256 notices for each receiver. A receiver that falls
 further behind gets `RecvError::Lagged`, and its socket closes with 1011.
@@ -214,11 +216,13 @@ session, as asset-library's "All library data requires an administrator
 session" requires. A new upload's name and id are data the revoked session
 never saw, so the 30-second recheck alone is not enough.
 
-The revocation test deletes the session row before the upload, so the
-check before the message finds the session gone. It reads every frame up
-to the close with a helper that keeps them, because the existing
-`close_code` helper skips text frames, and asserts that none of them is an
-Asset message.
+The revocation test runs with no gate, and with an `EventTiming` whose
+heartbeat interval is longer than the test's 10-second deadline, so no
+heartbeat check can be what closes the socket. It deletes the session row
+before the upload, so the check before the message finds the session gone.
+It reads every frame up to the 1008 close with a helper that keeps them,
+because the existing `close_code` helper skips text frames, and asserts
+that none of them is an Asset message.
 
 `close` holds the close frame's send to `CLOSING_GRACE`, and drops the
 connection when the send does not finish in time. Today that send has no
@@ -228,13 +232,21 @@ within `CLOSING_GRACE`, 5 seconds, and otherwise its connection ends with
 no close frame. The page reconnects either way.
 
 The lag test uses the socket task gate to make one socket fall behind and
-keep another up to date. It opens socket B, then socket A, and adds one
-permit, so B's task runs and A's does not. It sends 300 notices with
-`send`, yielding after each, so B reads each one as it comes. Then it adds
-a permit for A, whose receiver is now more than 256 notices behind, and
-checks that A closes with 1011 and B stays open and receives the next
-notice. A server that closed every socket on one receiver's lag would fail
-this test.
+keep another up to date:
+
+1. It opens socket B and adds one permit, so B's task runs.
+2. It sends a probe notice with `send` and reads it on B, so B's task is
+   past the gate and sending.
+3. It opens socket A. A's receiver is subscribed, and A's task waits at
+   the gate.
+4. It sends 300 numbered notices with `send`, and reads each one on B
+   before it sends the next, so B never falls behind.
+5. It adds a permit for A, whose receiver is now more than 256 notices
+   behind, and checks that A closes with 1011, and that B stays open and
+   receives the next notice.
+
+A server that closed every socket on one receiver's lag would fail this
+test.
 
 ### 6. The web passes messages and openings to the Library
 
@@ -260,34 +272,57 @@ this test.
     feed, and the old socket's effect is cleaned up. A late 1008 from the
     old socket then reaches a `watchSession` that has stopped, so it does
     not sign out the new view.
+- The key alone leaves one gap. A sign-in replaces `sessionRef.current`
+  when it builds the new view, before React cleans up the old socket's
+  effect. A 1008 from the old socket in that gap would reach
+  `sessionLost`, which aborts whatever controller `sessionRef` holds, and
+  so sign out the new session. So the effect binds the socket's sign-out
+  to its own view: it passes `watchSession` a callback that captures the
+  view's `session` controller, and calls `sessionLost` only when
+  `sessionRef.current` is still that controller. A 1008 from an old socket
+  then does nothing, before its cleanup or after it.
+- A double submit whose second answer keeps the controller also keeps the
+  socket, which holds the first answer's token until it reopens. That is
+  how the socket works today (`web/src/eventsSocket.ts`), any reconnect
+  picks up the current cookie, and that session lasts 30 days
+  (`server/crates/core/src/access/session.rs`). This change leaves it as
+  it is.
 - `Library` subscribes in an effect:
   - On `opened`, it clears the kept messages and loads the list again, by
     raising `generation`. The existing effect aborts any pending load, so
     that load gives way. The kept messages are cleared because the new
     list is read after the socket opened, so it is at least as new as any
     of them.
-  - A ref, `pendingRef`, says whether a list request is pending. The load
-    effect sets it when it starts a request and clears it when that request
-    lands or is aborted. It does not depend on what the Library shows: the
+  - A ref, `pendingRef`, says whether a list request is pending. It starts
+    `true`, because the Library loads the list on mount. The load effect
+    sets it when it starts a request and clears it when that request lands
+    or is aborted. It does not depend on what the Library shows: the
     reload after a saved upload (`saved`) keeps the loaded list on screen
     while its request is pending.
+  - When a list load lands, the Library calls `setList(result)`, then, in
+    the same callback, applies the kept entries in order over it with one
+    functional update, `setList((list) => …)`, clears them and clears
+    `pendingRef`. So a reload whose answer is older than a message, such
+    as `running` after a `satisfied` message, does not overwrite that
+    message.
   - On `message`, it parses the JSON, checks `type === "asset"`, and checks
     `asset` with the existing `toEntry`. A message that fails any check is
-    ignored. While a list request is pending, the entry is kept in a ref,
-    in arrival order, whatever the Library shows. Otherwise, while the list
-    is loaded, the entry is applied at once, and while the list has failed,
-    the entry is dropped.
-  - When a list load lands, the Library applies the kept entries in order
-    over it, then clears them. So a reload whose answer is older than a
-    message, such as `running` after a `satisfied` message, does not
-    overwrite that message.
+    ignored. While `pendingRef` is set, the entry is kept in a ref, in
+    arrival order, whatever the Library shows. Otherwise it is applied with
+    a functional update, `setList((list) => …)`, which applies the entry
+    when `list` is a loaded list and returns `list` unchanged when it is
+    the error. React runs functional updates in the order they were
+    queued, so this one sees the list result queued before it, even when
+    React has not yet rendered that result. The Library never decides from
+    the `list` it last rendered.
   - Applying an entry replaces the item with the same id in place, or
     appends it. The list sorts by ingest time, the transaction's `now()`,
-    while messages arrive in commit order. So two uploads that run at the
-    same time can appear in one order from messages and in the other after
-    the next load. The plan keeps that: the next load shows the list's
-    order (D6). The card's key is already `id` plus `imageUrl`, so a new
-    preview gives a new card, as it does after a list load today.
+    while messages arrive in the order the server reads their entries
+    (decision 2). So two uploads that run at the same time can appear in
+    one order from messages and in the other after the next load. The plan
+    keeps that: the next load shows the list's order (D6). The card's key
+    is already `id` plus `imageUrl`, so a new preview gives a new card, as
+    it does after a list load today.
 - The reload after a saved upload stays as it is. With the messages it is
   no longer needed, but removing it would change `image-upload`
   requirements this story does not need to touch.

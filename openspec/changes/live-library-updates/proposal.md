@@ -18,7 +18,9 @@ it can tell the library what changed.
   `GET /api/assets` gives (D10). The server passes messages to the sockets
   inside its own process (D2).
 - A socket that cannot be given every message is closed with code 1011.
-  The page then reconnects, as it already does after such a close.
+  When the close frame cannot be sent within 5 seconds, the connection
+  ends without it. The page then reconnects, as it already does after
+  such a close.
 - Each socket subscribes to messages before the server answers 101, so a
   change made just as the socket opens is not lost. The socket checks its
   session before each message and sends the message only when the check
@@ -68,7 +70,8 @@ None.
   not change.
 - Web: `web/src/eventsSocket.ts` (passes messages and each opening to the
   signed-in view), `web/src/Access.tsx` (keys the socket and its feed on
-  the signed-in view, not the username), `web/src/SignedIn.tsx` and
+  the signed-in view, not the username, and lets a socket sign out only
+  its own view), `web/src/SignedIn.tsx` and
   `web/src/Library.tsx` (applies messages, loads the list again on each
   opening). `web/src/AssetPage.tsx` does not change.
 - API: `GET /api/events` sends a new kind of text message. No HTTP route
