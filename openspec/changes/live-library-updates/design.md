@@ -168,10 +168,16 @@ an original with a goal, it logs the same line and sends `Lost` too. A
 request whose deadline has passed before its read starts counts as a read
 that did not finish.
 
-After it sends `Lost`, the task discards every request then in the queue,
-with no read and no log line. Each socket that gets the `Lost` closes, and
-the page loads the list again after it reconnects. That load reads after
-every discarded request's change, so the discarded messages are not needed.
+Before it sends `Lost`, the task takes every request then in the queue and
+discards it, with no read and no log line. Only then does it send `Lost`.
+Each socket that gets the `Lost` closes, and the page loads the list again
+after it reconnects. That load reads after every discarded request's
+change, so the discarded messages are not needed. The order matters. A
+socket that subscribes after the `Lost` gets no `Lost`, and its list read
+can come before a change whose request is queued after that `Lost`. If the
+task discarded after it sent, it could discard that request too, and the
+socket would never learn of the change. Discarding first means that every
+request queued after the `Lost` is read and sent.
 So the 5-second clock starts at the request, not at its read: no request
 waits on a stalled read before it, and `Lost` goes out within 5 seconds of
 the oldest request that cannot be read. Each `Lost` empties the queue, so
@@ -193,6 +199,12 @@ tests in `announce.rs` run the reading task:
   the first Asset's id. A task that read the second request after the
   first timed out would send its `Lost` after 2 seconds, or log a second
   line, and fail.
+- that a request made after a subscriber has received `Notice::Lost` is
+  read and sent: the test requests a message for an Asset id that does
+  not exist, so the task sends `Lost`; on receiving it, the test subscribes a second receiver and makes
+  a request for an Asset it can read, and that receiver gets the Asset's
+  message. A task that discarded after it sent `Lost` could discard this
+  request, and the test would fail.
 
 An integration test in `events.rs` sends `Notice::Lost` with `send` while
 two sockets are open, and checks that both close with 1011. A second
@@ -200,6 +212,12 @@ integration test, with `announce_read` at 1 second, opens two sockets that
 read, locks `public.assets` as above, and calls `request` through
 `Library::announcer()`. Both clients receive a 1011 close within 2 seconds
 of the request (instance-access "A read that does not finish").
+
+The time to that close has two parts: the read limit, by which `Lost` goes
+out, and the close that follows, which `close` holds to `CLOSING_GRACE`,
+5 seconds. So the scenario allows 10 seconds with the default 5-second read
+limit. The test's clients read, so they receive the close as soon as the
+socket sends it; the test allows the 1-second read limit plus 1 second.
 
 Alternatives:
 
@@ -268,9 +286,9 @@ need.
 `watch` in `events.rs` gains one `select!` branch on the receiver:
 
 - `Ok(Notice::Asset(text))`: first check the session with the existing
-  `recheck`, held to the connection deadline below. Close with 1008 when the session
+  `recheck`, held to the check limit below. Close with 1008 when the session
   is gone, and with 1011 when PostgreSQL cannot be read, as the heartbeat
-  does. Then send the text message, held to the send deadline below. A
+  does. Then send the text message, held to the connection deadline below. A
   send that fails or times out ends the connection with no close frame.
   The instance-access requirement "A send the client cannot take ends the
   connection" states this.
@@ -285,46 +303,67 @@ need.
 - `Err(Closed)`: the `Library` is gone, so the router is gone; end the
   loop.
 
-**The connection deadline.** Every wait in the loop, a session check or
-a send, is held to the earlier of the silence deadline and the time of the
-next heartbeat check. That covers the check and send for an Asset message,
-the heartbeat's check, text and ping, and the check after a client
-message. The loop keeps the time of the next check in a variable,
-`next_check`, and moves it one heartbeat interval on at each tick. While
-the loop waits, it runs no other session check. So without this bound, a
-client that reads slowly, or a session lookup stuck on a lock, could hold
+**The wait limits.** The loop runs one wait at a time: a session check or
+a send. While it waits, it runs no other session check. So without a limit,
+a client that reads slowly, or a session lookup stuck on a lock, could hold
 off the 30-second check for up to the silence window, 60 seconds, and a
-revoked session would keep its socket that long. With it:
+revoked session would keep its socket that long. Two limits stop that:
 
-- a session check still waiting at the deadline counts as PostgreSQL that
-  cannot be read, as `recheck` already treats a check still waiting at its
-  deadline, so the socket closes with 1011;
-- a send still waiting at the deadline ends the connection with no close
-  frame.
+- **A send** is held to the connection deadline: the earlier of the
+  silence deadline and the time of the next heartbeat check. The loop keeps
+  that time in a variable, `next_check`, and moves it one heartbeat
+  interval on at each tick. A send still waiting at the deadline ends the
+  connection with no close frame. This covers the Asset message's send and
+  the heartbeat's text and ping.
+- **A session check** is held to the earlier of the silence deadline and
+  5 seconds after the check starts. `EventTiming` gains `check`, 5 seconds
+  by default, so a test can make it short. A check still waiting then
+  counts as PostgreSQL that cannot be read, as `recheck` already treats a
+  check still waiting at its deadline, so the socket closes with 1011. This
+  covers the check before an Asset message, the heartbeat's check, and the
+  check after a client message. A limit that ran to the next heartbeat
+  check, as round 6 planned, would let the heartbeat's own check, which
+  starts on the tick, wait a whole interval more.
 
-So by the next check, the server has begun to close a revoked session's
-socket: it sends a 1008 or 1011 close frame, or it ends the connection.
+So the close of a revoked session's socket starts within 35 seconds of the
+deletion. The first check that starts after the deletion starts by the next
+heartbeat tick, at most 30 seconds later: a send in progress ends by that
+tick, and a check in progress ends within 5 seconds, which is still before
+it. When PostgreSQL answers that check, the server closes with 1008, within
+30 seconds of the deletion. When PostgreSQL does not answer it within
+5 seconds, the server cannot tell that the session is gone, and closes with
+1011, within 35 seconds of the deletion. Either way the page reconnects,
+and a reconnect with a revoked session is refused, so it signs out.
+
 `close` holds the close frame's send to `CLOSING_GRACE`, 5 seconds, so the
-connection ends at most 5 seconds after that. A client that reads receives
-the close frame at once. A half-sent frame cannot be followed by a close
-frame, so ending the connection is the only way out of a send that has not
-finished. The page reconnects, and a reconnect with a revoked session is
-refused, so it signs out. The instance-access requirement "The open socket
-closes when its session is gone" says this.
+connection ends at most 5 seconds after the close starts. A client that
+reads receives the close frame at once. A half-sent frame cannot be
+followed by a close frame, so ending the connection is the only way out of
+a send that has not finished. The instance-access requirements "The open
+socket closes when its session is gone" and "A wait the client or database
+cannot finish ends the socket" say this.
 
-This bound also covers the heartbeat's check and send, which today wait up
-to the silence deadline. The change touches them because the 30-second
+These limits also cover the heartbeat's check and send, which today wait
+up to the silence deadline. The change touches them because the 30-second
 promise is restated in this change's instance-access delta. The existing
 test `recheck_that_stalls_past_the_silence_window_closes_with_1011` still
 holds: its socket closes with 1011, only sooner.
 
-The test for a stalled check uses an `EventTiming` with a heartbeat of 3
-seconds and a silence window of 60 seconds. It opens a socket, holds
+Two tests stall a check. Both use an `EventTiming` with a heartbeat of 10
+seconds, a silence window of 60 seconds and a `check` of 1 second, and hold
 `LOCK TABLE public.sessions IN ACCESS EXCLUSIVE MODE` in another
-transaction, as the existing test does, and sends one `Notice::Asset` with
-`send`. The client receives a 1011 close within 4 seconds. A check held to
-the silence deadline would close it after 60 seconds, and the test would
-fail.
+transaction, as the existing test does.
+
+- **Before an Asset message.** The test opens a socket, takes the lock and
+  sends one `Notice::Asset` with `send`. The client receives a 1011 close
+  within 3 seconds. A check held to the silence deadline would close it
+  after 60 seconds, and the test would fail.
+- **On the heartbeat tick after a deletion.** The test opens a socket,
+  deletes the session row, then takes the lock before the first heartbeat
+  tick. The heartbeat's check starts on the tick and stalls. The client
+  receives a 1011 close within 2 seconds of the tick: 12 seconds after the
+  socket opened. A check held to the next heartbeat check would close it
+  10 seconds later, and the test would fail.
 
 The session check before each message keeps library data behind a live
 session, as asset-library's "All library data requires an administrator

@@ -19,10 +19,10 @@ it can tell the library what changed.
   inside its own process (D2).
 - A socket that cannot be given every message is closed with code 1011.
   When the close frame cannot be sent within 5 seconds, the connection
-  ends without it. Each session check and each send on the socket is held
-  to the earlier of the silence deadline and the next 30-second check: a
-  check still waiting then closes the socket with 1011, and a send still
-  waiting ends the connection with no close frame. The page then reconnects, as it already does after such a
+  ends without it. Each session check on the socket is held to 5 seconds,
+  and each send to the next 30-second check, and both to the silence
+  deadline: a check still waiting then closes the socket with 1011, and a
+  send still waiting ends the connection with no close frame. The page then reconnects, as it already does after such a
   close.
 - Each socket subscribes to messages before the server answers 101, so a
   change made just as the socket opens is not lost. The socket checks its

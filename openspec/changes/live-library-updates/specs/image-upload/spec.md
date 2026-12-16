@@ -2,6 +2,40 @@
 
 ## MODIFIED Requirements
 
+### Requirement: The signed-in library uploads the files Nova picks
+
+The Library SHALL show one `Upload` button that opens the file picker
+for one or more files of any type. Choosing files SHALL start their
+upload at once, as "The chosen files go one at a time" says. Each committed
+image SHALL show with its name, as text, and its image. Each saved file SHALL refresh
+the library without a page reload. Health, username and sign-out SHALL
+stay as they are, the events socket SHALL behave as instance-access says,
+and the view SHALL follow DESIGN.md.
+
+#### Scenario: First upload appears
+- **WHEN** Nova presses Upload, chooses `nebula.png`, and the server accepts it
+- **THEN** the library shows `nebula.png` and its image without reloading
+
+#### Scenario: Several new images appear
+- **WHEN** Nova picks `nebula.png` and `m31.jpg` in one pick, and the server accepts both
+- **THEN** the library shows both images by name without reloading
+
+#### Scenario: The picker offers any file
+- **WHEN** Nova presses Upload
+- **THEN** the file picker limits the files it offers to no type
+
+#### Scenario: Upload in progress
+- **WHEN** an upload request is pending and the Library shows
+- **THEN** the Library shows the chosen filename as uploading, and neither a second press nor a second choice sends another request
+
+#### Scenario: Library after restart
+- **WHEN** Nova opens the signed-in view after the server restarts with the same database and storage
+- **THEN** the library loads and displays the saved image by name
+
+#### Scenario: Filename contains markup
+- **WHEN** the library contains an image whose display name includes HTML markup
+- **THEN** the name appears as literal text and executes no markup
+
 ### Requirement: The Library shows each image's processing state
 
 The Library SHALL show, under each image's name, the word for its
@@ -66,12 +100,13 @@ entry at the end. The next list load SHALL show the order that `GET /api/assets`
 
 ### Requirement: A message never takes an image backwards
 
-For an image with the message's `current_version_id`, the Library SHALL
-ignore a message whose `processing` state comes before the image's, in the
-order `pending`, `running`, then any final state. Otherwise, when the image
-has a `preview_url` and the message's is `null`, it SHALL keep the image's
-preview and take the rest from the message. While the server runs, a goal
-only moves forward and a preview stays, so such a message is an older read.
+This rule SHALL override the other Asset message rules, for a message
+applied at once or kept during a load. For an image with the message's
+`current_version_id`, the Library SHALL ignore a message whose `processing`
+state comes before the image's, in the order `pending`, `running`, then any
+final state.
+Otherwise, when the image has a `preview_url` and the message's is `null`,
+it SHALL keep the image's preview and take the rest from the message.
 
 #### Scenario: An older message does not hide a preview
 - **WHEN** a list request is pending, an Asset message arrives for `m42.tif` with `processing` `running` and `preview_url` `null`, and the list then loads with `m42.tif` as `running` with `preview_url` `/api/assets/<id>/preview` and the same `current_version_id`

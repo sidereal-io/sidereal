@@ -4,7 +4,7 @@
 
 ### Requirement: The open socket closes when its session is gone
 
-While the socket is open, the server SHALL check its session every 30 seconds, on each text or binary client message, and before each Asset message, which it SHALL send only to a live session. When the session's row is gone or has expired, it SHALL close the socket with code 1008. Each check SHALL finish by the next one, as "A wait the client or database cannot finish ends the socket" says. The server SHALL ignore what a client message says and SHALL send no reply to it.
+While the socket is open, the server SHALL check its session every 30 seconds, on each text or binary client message, and before each Asset message, which it SHALL send only to a live session. When the session's row is gone or has expired, it SHALL close the socket with code 1008. A revoked session's socket SHALL start to close within 30 seconds of the deletion, or 35 seconds, with 1011, when PostgreSQL does not answer. It SHALL ignore what a client message says and send no reply.
 
 #### Scenario: A session revoked mid-connection
 - **WHEN** Sam opens the socket, the session row is deleted from the `sessions` table, and Sam sends any text message
@@ -21,6 +21,10 @@ While the socket is open, the server SHALL check its session every 30 seconds, o
 #### Scenario: Access recovery ends the socket
 - **WHEN** Sam has the socket open and an operator runs `siderealctl reset-admin-password`
 - **THEN** the server closes the socket with code 1008 within 30 seconds
+
+#### Scenario: Revocation while PostgreSQL stalls
+- **WHEN** Sam opens the socket and sends nothing, the session row is deleted from the `sessions` table, and another transaction then holds a lock that blocks every read of the `sessions` table
+- **THEN** the server closes the socket with code 1011 within 35 seconds of the deletion
 
 #### Scenario: A live session keeps its socket
 - **WHEN** Sam opens the socket and sends a text message
@@ -74,7 +78,7 @@ When the server cannot give an open socket every Asset message in order, it SHAL
 
 #### Scenario: A read that does not finish
 - **WHEN** Sam has two sockets open whose clients read, another transaction holds a lock that blocks every read of the `assets` table, and the server is asked for Asset messages for two Assets
-- **THEN** each request returns at once, both clients receive a close with code 1011 within 5 seconds of the first request, and the log gains exactly one line, which names the first Asset's id
+- **THEN** each request returns at once, both clients receive a close with code 1011 within 10 seconds of the first request, and the log gains exactly one line, which names the first Asset's id
 
 #### Scenario: A socket that falls behind
 - **WHEN** Sam has two sockets open, the server sends 300 Asset messages in a row, the first socket sends each one to its client before the next is sent, and the second socket's task does not run until all 300 are sent
@@ -83,7 +87,7 @@ When the server cannot give an open socket every Asset message in order, it SHAL
 
 ### Requirement: A wait the client or database cannot finish ends the socket
 
-The server SHALL hold each session check and each send on the socket to the earlier of the silence deadline and the next 30-second session check. A check still waiting then SHALL close the socket with code 1011. A send still waiting then SHALL end the connection with no close frame. So no wait holds off the 30-second check. The page then reconnects and loads the library again.
+The server SHALL hold each session check to the earlier of the silence deadline and 5 seconds after the check starts. A check still waiting then SHALL close the socket with code 1011. The server SHALL hold each send on the socket to the earlier of the silence deadline and the next 30-second session check. A send still waiting then SHALL end the connection with no close frame. So no wait holds off the 30-second check. The page then reconnects and loads the library again.
 
 #### Scenario: A client that reads nothing
 - **WHEN** Sam's client sends nothing and reads nothing, its session stays live, and the server sends it fewer than 256 Asset messages, each large enough that the connection cannot carry them all before the next session check
@@ -91,7 +95,7 @@ The server SHALL hold each session check and each send on the socket to the earl
 
 #### Scenario: A session check that stalls
 - **WHEN** Sam's client reads, another transaction holds a lock that blocks every read of the `sessions` table, and the server is to send an Asset message
-- **THEN** the server closes the socket with code 1011 by the next 30-second session check
+- **THEN** the server closes the socket with code 1011 within 10 seconds
 
 #### Scenario: Revocation while a send waits
 - **WHEN** Sam's client sends nothing and reads nothing, the server sends it Asset messages until a send waits, and the session row is then deleted from the `sessions` table
