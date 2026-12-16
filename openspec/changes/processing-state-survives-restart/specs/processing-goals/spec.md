@@ -179,5 +179,5 @@ run that already succeeded.
 #### Scenario: An image saved before this change
 - **WHEN** the server starts with this change over a database that holds `nebula.png`, whose file-size run succeeded and which has no header run and no preview
 - **THEN** its version gets a goal, and the goal ends `satisfied`
-- **AND** its version has one file-size run, and one new header run and one new preview run, each with no user who started it
+- **AND** its version has its one earlier file-size run, unchanged, and one new header run and one new preview run, each with no user who started it
 - **AND** reading the Asset returns its width, height and a `preview_url`
