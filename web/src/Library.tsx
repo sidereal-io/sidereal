@@ -169,7 +169,8 @@ function Library({
 }) {
   const [list, setList] = useState<List>("loading");
   // Each change loads the list again, as does each upload that may have
-  // been saved, even one that ended while another screen showed.
+  // been saved, even one that ended while another screen showed, and each
+  // opening of the events socket.
   const [generation, setGeneration] = useState(0);
   const pickerRef = useRef<HTMLInputElement>(null);
   // Whether a list request is pending, whatever the Library shows. The
@@ -178,11 +179,15 @@ function Library({
   // The entries of the Asset messages that arrived while a list request was
   // pending, in arrival order, to apply over that list once it loads.
   const keptRef = useRef<Entry[]>([]);
+  // The pending load's controller, so an opening of the socket can make its
+  // answer change nothing at once, before React cleans up its effect.
+  const loadRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     // Aborted when the Library goes away or loads again, so a late answer
     // never shows data the user can no longer see.
     const controller = new AbortController();
+    loadRef.current = controller;
     pendingRef.current = true;
     void fetchList(controller.signal).then((result) => {
       if (controller.signal.aborted) return;
@@ -210,7 +215,14 @@ function Library({
   useEffect(() => {
     if (!feed) return;
     return feed.subscribe({
-      opened() {},
+      // The socket opened: whatever it missed while closed, a new list read
+      // now holds. The pending load gives way at once.
+      opened() {
+        loadRef.current?.abort();
+        pendingRef.current = true;
+        keptRef.current = [];
+        setGeneration((value) => value + 1);
+      },
       message(data) {
         const entry = messageEntry(data);
         if (entry === null) return;

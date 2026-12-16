@@ -1465,4 +1465,67 @@ describe("Library with the events socket", () => {
     expect(imageOf("m42.tif")).toBe("/api/assets/a3/original");
     expect(caption("m42.tif")).toEqual(["m42.tif", "Pending"]);
   });
+
+  // image-upload "The socket comes back".
+  it("loads the list again when the socket opens, and shows its answer", async () => {
+    const server = heldLists();
+    const feed = createLibraryFeed();
+    showFed(feed);
+    await answer(
+      server,
+      0,
+      asset("a1", "nebula.png", { processing: "running" }),
+    );
+    act(() => {
+      feed.opened();
+    });
+    expect(server.requests).toHaveLength(2);
+    expect(caption("nebula.png")).toEqual(["nebula.png", "Running"]);
+    await answer(
+      server,
+      1,
+      asset("a1", "nebula.png", { processing: "satisfied" }),
+    );
+    expect(caption("nebula.png")).toEqual(["nebula.png", "Done"]);
+  });
+
+  // image-upload "A late answer from the load the socket replaced".
+  it("lets a late answer from the load the socket replaced change nothing", async () => {
+    const server = heldLists();
+    const feed = createLibraryFeed();
+    const library = showFed(feed);
+    await answer(
+      server,
+      0,
+      asset("a1", "nebula.png", { processing: "running" }),
+    );
+    library.reload();
+    await act(async () => {
+      feed.opened();
+      server.request(1).answer(Response.json({}, { status: 503 }));
+      await server.request(1).promise;
+      await flush();
+    });
+    expect(screen.queryByText(/could not be loaded/)).toBeNull();
+    expect(caption("nebula.png")).toEqual(["nebula.png", "Running"]);
+    await answer(
+      server,
+      2,
+      asset("a1", "nebula.png", { processing: "satisfied" }),
+    );
+    expect(screen.queryByText(/could not be loaded/)).toBeNull();
+    expect(caption("nebula.png")).toEqual(["nebula.png", "Done"]);
+  });
+
+  it("drops the messages kept for the load the socket replaced", async () => {
+    const server = heldLists();
+    const feed = createLibraryFeed();
+    showFed(feed);
+    deliver(feed, message(asset("a2", "m31.jpg")));
+    act(() => {
+      feed.opened();
+    });
+    await answer(server, 1, asset("a1", "nebula.png"));
+    expect(names()).toEqual(["nebula.png"]);
+  });
 });
