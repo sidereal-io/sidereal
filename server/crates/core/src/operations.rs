@@ -653,7 +653,7 @@ mod fails;
 #[cfg(test)]
 mod finished;
 #[cfg(test)]
-mod fixture;
+pub(crate) mod fixture;
 #[cfg(test)]
 mod refuses;
 #[cfg(test)]

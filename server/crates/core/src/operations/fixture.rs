@@ -16,7 +16,7 @@ use sqlx::{Connection, PgConnection, Row};
 use std::{path::PathBuf, time::Duration};
 
 /// The goal every fixture upload records.
-pub(super) const GOAL: &str = "processed";
+pub(crate) const GOAL: &str = "processed";
 
 const SECONDS: Duration = Duration::from_secs(3);
 
@@ -37,7 +37,7 @@ impl Source for Anything {
 }
 
 /// A test Operator whose run is a plain function.
-pub(super) struct Scripted {
+pub(crate) struct Scripted {
     pub id: &'static str,
     pub version: &'static str,
     pub writes: &'static [&'static str],
@@ -67,7 +67,7 @@ impl Operator for Scripted {
 }
 
 /// An Operator `test.op` at version `1.2.3`.
-pub(super) fn op(
+pub(crate) fn op(
     writes: &'static [&'static str],
     script: fn(&mut AssetContext<'_>) -> Result<(), OperatorError>,
 ) -> Box<dyn Operator> {
@@ -82,7 +82,7 @@ pub(super) fn op(
 }
 
 /// A count schema at version 1, in bytes, on the Asset version.
-pub(super) fn count(name: &str) -> FacetSchema {
+pub(crate) fn count(name: &str) -> FacetSchema {
     FacetSchema {
         name: name.into(),
         label: "Size".into(),
@@ -94,7 +94,7 @@ pub(super) fn count(name: &str) -> FacetSchema {
 }
 
 /// The pack `test`: the Source, then whatever the test registers.
-pub(super) struct TestPack(pub Box<dyn Fn(&mut Registry)>);
+pub(crate) struct TestPack(pub Box<dyn Fn(&mut Registry)>);
 impl Pack for TestPack {
     fn id(&self) -> &str {
         "test"
@@ -105,7 +105,7 @@ impl Pack for TestPack {
     }
 }
 
-pub(super) fn registry(register: impl Fn(&mut Registry) + 'static) -> Arc<Registry> {
+pub(crate) fn registry(register: impl Fn(&mut Registry) + 'static) -> Arc<Registry> {
     let mut registry = Registry::new();
     registry
         .register_pack(&TestPack(Box::new(register)))
@@ -115,7 +115,7 @@ pub(super) fn registry(register: impl Fn(&mut Registry) + 'static) -> Arc<Regist
 
 /// One stored row of `operation_runs`.
 #[derive(Debug)]
-pub(super) struct Run {
+pub(crate) struct Run {
     pub id: Uuid,
     pub operator_id: String,
     pub operator_version: String,
@@ -129,7 +129,7 @@ pub(super) struct Run {
 
 /// One stored row of `facet_values`, with its schema's label and unit.
 #[derive(Debug)]
-pub(super) struct Value {
+pub(crate) struct Value {
     pub facet: String,
     pub schema_version: i32,
     pub asset_id: Option<Uuid>,
@@ -143,7 +143,7 @@ pub(super) struct Value {
     pub unit: String,
 }
 
-pub(super) struct Fixture {
+pub(crate) struct Fixture {
     pub db: TestDatabase,
     pub temp: TempRoot,
     pub database: Database,
