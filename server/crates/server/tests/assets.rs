@@ -31,6 +31,8 @@ use std::{
 };
 use tower::ServiceExt;
 
+mod common;
+use common::Dir;
 #[path = "../../core/src/database/test_support.rs"]
 mod test_support;
 #[path = "../../packs/image/tests/common/tiff.rs"]
@@ -43,27 +45,6 @@ const PNG: &[u8] = include_bytes!("fixtures/nebula.png");
 const JPEG: &[u8] = include_bytes!("fixtures/nebula.jpg");
 const LIMIT: usize = 104_857_600;
 const BOUNDARY: &str = "sidereal-test-boundary";
-
-/// A throwaway storage folder under the target tree.
-struct Dir(PathBuf);
-impl Dir {
-    fn new() -> Self {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(
-            "assets-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-}
-impl Drop for Dir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 /// Every file under `path`, sorted, with its bytes.
 fn files(path: &Path) -> Vec<(PathBuf, Vec<u8>)> {

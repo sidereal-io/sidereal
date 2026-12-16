@@ -26,7 +26,6 @@ use sidereal_server::{
 use sqlx::{AssertSqlSafe, Connection, PgConnection};
 use std::{
     net::SocketAddr,
-    path::PathBuf,
     sync::{
         atomic::{AtomicUsize, Ordering},
         Arc, Mutex,
@@ -48,6 +47,8 @@ use tokio_tungstenite::{
 };
 use tower::ServiceExt;
 
+mod common;
+use common::Dir;
 #[path = "../../core/src/database/test_support.rs"]
 mod test_support;
 #[path = "../../packs/image/tests/common/tiff.rs"]
@@ -108,27 +109,6 @@ const STALL: EventTiming = EventTiming {
     silence: Duration::from_secs(60),
     check: Duration::from_secs(1),
 };
-
-/// A throwaway storage folder under the target tree.
-struct Dir(PathBuf);
-impl Dir {
-    fn new() -> Self {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(
-            "events-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-}
-impl Drop for Dir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 /// A claimed instance served on `127.0.0.1:0`, the cookie Sam got by
 /// signing in, the server's own database handle, its router and library,
