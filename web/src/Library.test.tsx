@@ -1466,6 +1466,20 @@ describe("Library with the events socket", () => {
     expect(caption("m42.tif")).toEqual(["m42.tif", "Pending"]);
   });
 
+  // image-upload "A message for another version replaces the image": the
+  // new version's original shows even where the old one could not.
+  it("shows a new version whose original keeps the address of one that failed", async () => {
+    const server = heldLists();
+    const feed = createLibraryFeed();
+    showFed(feed);
+    await answer(server, 0, asset("a3", "m42.tif"));
+    fireEvent.error(screen.getByRole("img", { name: "m42.tif" }));
+    screen.getByText("This image could not be displayed.");
+    deliver(feed, message(asset("a3", "m42.tif", { version: "a3-w" })));
+    expect(imageOf("m42.tif")).toBe("/api/assets/a3/original");
+    expect(screen.queryByText("This image could not be displayed.")).toBeNull();
+  });
+
   // image-upload "The socket comes back".
   it("loads the list again when the socket opens, and shows its answer", async () => {
     const server = heldLists();

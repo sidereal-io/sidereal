@@ -93,8 +93,8 @@ async function fetchList(
 // keeps the 3:2 shape that Library.css gives it. The image and its name are
 // one link to the image's asset page, named for the image. The image shows
 // from its preview, or else its original; the list gives a new card when
-// that address changes, so a failure to show the original does not hide a
-// preview that arrives later.
+// that address or the version changes, so a failure to show one image does
+// not hide a preview, or a new version, that arrives later.
 function Picture({ entry }: { entry: Entry }) {
   const [ratio, setRatio] = useState<number | null>(null);
   const [broken, setBroken] = useState(false);
@@ -305,7 +305,10 @@ function Library({
       {Array.isArray(list) && list.length > 0 && (
         <div className="library-grid">
           {list.map((item) => (
-            <Picture key={`${item.id} ${item.imageUrl}`} entry={item} />
+            <Picture
+              key={`${item.id} ${item.currentVersionId} ${item.imageUrl}`}
+              entry={item}
+            />
           ))}
         </div>
       )}
