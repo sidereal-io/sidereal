@@ -5,6 +5,7 @@ import { vi } from "vitest";
 export class FakeWebSocket {
   static instances: FakeWebSocket[] = [];
   readonly url: string;
+  onopen: ((event: Event) => void) | null = null;
   onmessage: ((event: MessageEvent) => void) | null = null;
   onclose: ((event: CloseEvent) => void) | null = null;
   closed = false;
@@ -20,6 +21,11 @@ export class FakeWebSocket {
     queueMicrotask(() =>
       this.onclose?.(new CloseEvent("close", { code: 1005 })),
     );
+  }
+
+  // The server accepts the upgrade.
+  open() {
+    this.onopen?.(new Event("open"));
   }
 
   receive(data: string) {

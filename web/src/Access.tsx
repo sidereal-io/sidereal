@@ -193,7 +193,7 @@ function Access() {
   const signedIn = typeof view === "object" ? view.username : null;
   useEffect(() => {
     if (signedIn === null) return;
-    return watchSession(sessionLost);
+    return watchSession(sessionLost, { opened() {}, message() {} });
   }, [signedIn, sessionLost]);
 
   function show(next: View) {
