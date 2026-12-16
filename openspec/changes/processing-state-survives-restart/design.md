@@ -47,9 +47,13 @@
 - **Primary test seam:** the server's integration suite,
   `server/crates/server/tests/assets.rs`, with its harness that builds the
   app over a real PostgreSQL and storage. It gains two helpers: `settle()`,
-  which runs the worker until no goal is `pending`, and `restart()`, which
-  runs the start recovery over the same database and storage and builds a
-  new app, as a new process would.
+  which waits, with a time limit, until no goal is `pending` and the worker
+  holds no goal, so a goal left `running` after an unrecorded run does not
+  hang it; and `restart()`, which runs the start recovery over the same
+  database and storage and builds a new app, as a new process would.
+- **Process seam:** `server/crates/server/tests/journey.rs` starts the real
+  binary. One journey stops the process while a goal is unfinished and
+  starts it again, which proves that `main.rs` itself runs the recovery.
 - **Existing seams reused:** core's operation tests
   (`server/crates/core/src/operations/fixture.rs`) for recovery and reuse
   rules below the server; `web/src/Library.test.tsx` and
@@ -84,6 +88,10 @@ Migration `7_processing_goals.sql` adds:
   runs recorded before goals existed.
 - `operation_runs.actor_user_id` drops `NOT NULL`: a run for a backfilled
   goal has no user.
+- an index on `operation_runs (asset_version_id, operator_id,
+  operator_version) WHERE status = 'succeeded'`, so the reuse lookup of
+  Decision 5 stays an index probe when the first start backfills every
+  older image.
 
 The messages live on the goal, not only on the runs, so reading an Asset
 needs no query over run history. `schema/catalog.sql` and a new
@@ -123,7 +131,11 @@ exist to use it. The plan moves to packs when policies arrive.
 The server starts one tokio task after start recovery. A server with no
 managed storage starts none: its goals are `blocked`. It loops: claim the
 next `pending` goal, carry it out, repeat; when none is left, wait on a
-`tokio::sync::Notify` that the upload signals after each commit. A failed
+`tokio::sync::Notify`. The upload signals it once the Asset's transaction
+has ended, whether or not the commit reported success, from the spawned
+task that a client going away does not stop. A spurious wake only finds no
+goal; a commit that succeeded but reported an error still wakes the worker.
+A failed
 claim (PostgreSQL unavailable) waits 5 seconds before the next try. Each
 goal is carried out in its own spawned task, so a panic outside an Operator
 leaves the goal `running` and the loop alive; the server logs it.
@@ -133,7 +145,9 @@ means at most one preview run at a time; `WorkerRunner` keeps its own slot
 and deadline unchanged. `Admission` and `admit` go once nothing calls them.
 
 The 201 body is built from the record ingest returns, whose goal is
-`pending`, so the answer does not race the worker.
+`pending`, so the answer does not race the worker. The worker may take the
+goal before that answer reaches the client; the upload only promises not to
+wait for a run.
 
 *Alternatives:* a pool of workers (#591 adds it with a memory budget);
 PostgreSQL `LISTEN/NOTIFY` for wake-up, which only matters with more than
@@ -190,8 +204,10 @@ After its last Operator, the worker sets the goal, with
 An image failure wins over a server cause, because it stays after the
 server is fixed; both re-run at the next start. When `run_operator` answers
 `OperationError::Unrecorded`, the worker logs the existing
-`run not recorded` line, stops the goal there, and leaves it `running` for
-the next start, so a database fault does not spin.
+`run not recorded` line and still runs the plan's other Operators, as the
+upload does today, so the log has one such line per run. After the last
+Operator it sets no final state and leaves the goal `running` for the next
+start, so a database fault does not spin.
 
 ### 7. Core records a fixed reason when it cannot open a stored object
 

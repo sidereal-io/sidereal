@@ -1,17 +1,21 @@
 ## ADDED Requirements
 
-### Requirement: The upload answers before its Operators run
+### Requirement: The upload does not wait for its Operators
 
 A first upload SHALL answer 201 once the Asset, its version and its
-processing goal are committed. It SHALL run no Operator before it answers.
-The 201 body's `asset` SHALL have `preview_url` `null` and `processing`
-`pending`. The processing-goals capability says how the goal is carried out
-after the answer.
+processing goal are committed. It SHALL NOT run an Operator itself, and
+SHALL NOT wait for any run of the goal. The 201 body's `asset` SHALL have
+`preview_url` `null` and `processing` `pending`, the state committed with
+the goal, even when the worker has already taken the goal. The
+processing-goals capability says how the worker carries out the goal.
 
 #### Scenario: A large TIFF answers at once
 - **WHEN** Nova uploads `m42.tif`, a 90 MiB TIFF, and the server answers 201
 - **THEN** the body's `asset.preview_url` is `null` and its `asset.processing` is `pending`
-- **AND** no operation run of its version had started when the server answered
+
+#### Scenario: The upload answers while a run has not ended
+- **WHEN** a host's goal names first a test Operator that does not end until the test releases it, and Nova uploads `nebula.png`
+- **THEN** the server answers 201 with `asset.processing` `pending` while that Operator's run is still `running`
 
 #### Scenario: Reading the Asset straight after the answer
 - **WHEN** Nova reads the Asset of `nebula.png` straight after its upload answered 201, before the worker has taken its goal

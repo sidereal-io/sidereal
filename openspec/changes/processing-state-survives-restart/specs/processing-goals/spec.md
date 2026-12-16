@@ -39,14 +39,14 @@ SHALL record no goal and change no existing goal.
 - **WHEN** Nova uploads `cmyk.tif`, its goal ends `needs_attention`, and Nova uploads the same bytes again
 - **THEN** the second answer is 409, its goal stays `needs_attention`, and no new run is recorded for its version
 
-### Requirement: A worker carries out each goal after the upload answers
+### Requirement: A worker carries out each goal apart from the upload
 
 A worker in the server SHALL take `pending` goals from a queue that
-PostgreSQL holds, and SHALL carry out each one after the upload that
-recorded it has answered. While it carries out a goal, the goal SHALL be
-`running`. The worker SHALL run the file-size, header and preview Operators
-over the goal's version, in that order, each started by the user who asked
-for the goal. A client that goes away SHALL NOT stop a goal.
+PostgreSQL holds and carry out each one apart from the upload that recorded
+it. It MAY take a goal before the upload's answer reaches the client. While
+it carries out a goal, the goal SHALL be `running`. The worker SHALL run the
+file-size, header and preview Operators over the goal's version, in that
+order, each started by the user who asked for the goal. A client that goes away SHALL NOT stop a goal.
 
 #### Scenario: A goal is carried out
 - **WHEN** Nova uploads `nebula.png`, a PNG of 4,096 by 2,160 pixels, and its goal is carried out
@@ -86,11 +86,12 @@ its messages. A goal in any other state SHALL have no messages.
 
 ### Requirement: A goal's messages hold no path or driver error
 
-A goal's message SHALL be the run's reason when an Operator or core's checks
-gave it in fixed words. When core cannot open the version's stored object,
-the run's reason SHALL be `the stored object could not be opened`, and the
-server log SHALL name the cause. No message SHALL hold a file path or a
-database driver's error.
+A goal's message SHALL be the run's reason. Core SHALL write no file path
+or database driver's error into a reason: when it cannot open the version's
+stored object, the reason SHALL be `the stored object could not be opened`,
+and the server log SHALL name the cause. A reason an Operator gives, and a
+facet name or Operator id that core quotes, SHALL appear as given. The
+image pack's reasons SHALL be fixed words with no path.
 
 #### Scenario: The stored object cannot be opened
 - **WHEN** the worker carries out the goal of `nebula.png` while the server cannot open its stored object
@@ -102,14 +103,13 @@ database driver's error.
 A goal SHALL be `blocked` when the server cannot run it for a reason outside
 the image:
 
-- the server has no managed storage: at start, every goal that is not
-  `satisfied` SHALL become `blocked`, and no run SHALL be recorded;
-- the goal names an Operator that the Registry does not hold: the worker
-  SHALL still run the goal's other Operators, and SHALL set the goal to
-  `blocked` when none of its runs failed.
+- with no managed storage, at start every goal that is not `satisfied`
+  SHALL become `blocked`, with no run recorded;
+- when the goal names an Operator that the Registry lacks, the worker SHALL
+  run the other Operators, and set the goal `blocked` if none failed.
 
-A blocked goal SHALL have no messages. The server log SHALL name the cause.
-At the next start where the cause is gone, the goal SHALL run again.
+A blocked goal SHALL have no messages, and the server log SHALL name the
+cause. At the next start where the cause is gone, the goal SHALL run again.
 
 #### Scenario: A start with no managed storage
 - **WHEN** the server starts with no `storage.root`, and the database holds the `pending` goal of `nebula.png`
@@ -159,9 +159,10 @@ SHALL stand. A run of another version of the Operator SHALL NOT count.
 ### Requirement: A goal whose run cannot be recorded waits for the next start
 
 When core cannot record a run or its outcome, the worker SHALL log the line
-that "The server log names each failed upload run" gives, leave the goal
-`running`, and go on to the next goal. The next start SHALL run the goal
-again.
+that "The server log names each failed upload run" gives, and SHALL still
+run the goal's other Operators, logging that line for each run it cannot
+record. It SHALL then leave the goal `running` and go on to the next goal.
+The next start SHALL run the goal again.
 
 #### Scenario: PostgreSQL refuses the runs' records
 - **WHEN** PostgreSQL refuses the runs' records while the worker carries out the goal of `nebula.png`

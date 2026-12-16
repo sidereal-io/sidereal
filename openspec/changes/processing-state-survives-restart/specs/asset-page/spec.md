@@ -3,12 +3,11 @@
 ### Requirement: The asset page shows the processing state
 
 While its image is collapsed, the asset page SHALL show a `Processing` line
-under the facts, with the word for the Asset's `processing` state: `Pending`
-for `pending`, `Running` for `running`, `Blocked` for `blocked`, `Done` for
-`satisfied` and `Needs attention` for `needs_attention`. The line SHALL show
-the state as of the page's last load, and SHALL NOT change until the page
-loads again. An answer whose `processing` is not one of those five states,
-or whose `processing_messages` is not an array of text, SHALL count as not a
+under the facts, with the word for the Asset's `processing` state that the
+Library shows: `Pending`, `Running`, `Blocked`, `Done` for `satisfied`, or
+`Needs attention`. The line SHALL show the state as of the page's last load
+until the page loads again. An answer whose `processing` is not one of those
+five states, or whose `processing_messages` is not an array of text, SHALL count as not a
 valid Asset.
 
 #### Scenario: A satisfied goal
