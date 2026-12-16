@@ -1,8 +1,8 @@
 ## Purpose
 
 Make the processing of each original's version durable and visible: one
-processing goal records what must become true, a worker carries it out after
-the upload answers, and a restart never loses the work.
+processing goal records what must become true, a worker carries it out apart
+from the upload, and a restart never loses the work.
 
 ## ADDED Requirements
 
