@@ -1884,12 +1884,18 @@ mod list {
     #[tokio::test]
     async fn list_after_upload_shows_the_committed_entry() {
         let instance = Instance::new().await;
-        let uploaded = json(instance.upload("nebula.jpg", JPEG).await).await["asset"].clone();
+        let mut expected = json(instance.upload("nebula.jpg", JPEG).await).await["asset"].clone();
+        // The list follows the goal, which the worker may take at any time
+        // after the answer: list it once the goal is satisfied.
+        instance.settle().await;
+        let id = expected["id"].as_str().unwrap().to_owned();
+        expected["preview_url"] = serde_json::json!(format!("/api/assets/{id}/preview"));
+        expected["processing"] = serde_json::json!("satisfied");
         let response = instance.list().await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(
             json(response).await["assets"],
-            serde_json::json!([uploaded])
+            serde_json::json!([expected])
         );
     }
 
