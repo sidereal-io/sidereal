@@ -49,6 +49,7 @@ const entry = (id: string, name: string) => ({
 const withFacts = (id: string, name: string, value: number) => ({
   asset: {
     ...entry(id, name),
+    processing_messages: [],
     media_type: "image/png",
     facets: [
       { name: "image.file-size", label: "File size", value, unit: "bytes" },

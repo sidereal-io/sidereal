@@ -312,6 +312,8 @@ function asset(overrides: Record<string, unknown> = {}) {
       preview_url: null,
       media_type: "image/png",
       facets: [fileSize],
+      processing: "satisfied",
+      processing_messages: [],
       ...overrides,
     },
   };
@@ -333,6 +335,9 @@ const noFactsLine = "No facts are recorded for this image.";
 const terms = () => screen.getAllByRole("term").map((term) => term.textContent);
 const definitions = () =>
   screen.getAllByRole("definition").map((value) => value.textContent);
+// The messages under the Processing line, in order.
+const messages = () =>
+  screen.queryAllByRole("listitem").map((message) => message.textContent);
 
 afterEach(() => {
   cleanup();
@@ -361,8 +366,8 @@ describe("AssetPage", () => {
     await loaded();
     const image = screen.getByRole("img", { name: "nebula.png" });
     expect(image.getAttribute("src")).toBe(`/api/assets/${id}/original`);
-    expect(terms()).toEqual(["Format", "File size"]);
-    expect(definitions()).toEqual(["PNG", "1,234,567 bytes"]);
+    expect(terms()).toEqual(["Format", "File size", "Processing"]);
+    expect(definitions()).toEqual(["PNG", "1,234,567 bytes", "Done"]);
     expect(screen.queryByText(noFactsLine)).toBeNull();
   });
 
@@ -393,23 +398,133 @@ describe("AssetPage", () => {
     expect(
       screen.getByRole("img", { name: "m42.tif" }).getAttribute("src"),
     ).toBe(`/api/assets/${id}/preview`);
-    expect(terms()).toEqual(["Format", "File size", "Height", "Width"]);
+    expect(terms()).toEqual([
+      "Format",
+      "File size",
+      "Height",
+      "Width",
+      "Processing",
+    ]);
     expect(definitions()).toEqual([
       "TIFF",
       "1,234,567 bytes",
       "600 pixels",
       "800 pixels",
+      "Done",
     ]);
   });
 
-  it("shows a TIFF whose preview failed beside the broken-image line", async () => {
-    stubServer([200, asset({ name: "cmyk.tif", media_type: "image/tiff" })]);
+  it("shows a TIFF whose preview failed beside the broken-image line, with why processing needs attention", async () => {
+    stubServer([
+      200,
+      asset({
+        name: "cmyk.tif",
+        media_type: "image/tiff",
+        processing: "needs_attention",
+        processing_messages: ["the TIFF image type is not supported"],
+      }),
+    ]);
     showPage();
     await screen.findByRole("heading", { name: "cmyk.tif" });
     fireEvent.error(screen.getByRole("img", { name: "cmyk.tif" }));
     screen.getByText("This image could not be displayed.");
-    expect(terms()[0]).toBe("Format");
-    expect(definitions()[0]).toBe("TIFF");
+    expect(terms()).toEqual(["Format", "File size", "Processing"]);
+    expect(definitions()).toEqual([
+      "TIFF",
+      "1,234,567 bytes",
+      "Needs attention",
+    ]);
+    expect(messages()).toEqual(["the TIFF image type is not supported"]);
+  });
+
+  it("shows the Processing line with Done under the facts for a satisfied goal", async () => {
+    stubServer([200, asset({ processing: "satisfied" })]);
+    showPage();
+    await loaded();
+    expect(terms()).toEqual(["Format", "File size", "Processing"]);
+    expect(definitions()).toEqual(["PNG", "1,234,567 bytes", "Done"]);
+    expect(messages()).toEqual([]);
+  });
+
+  it("shows only Format TIFF and Processing Pending for a TIFF straight after its upload", async () => {
+    stubServer([
+      200,
+      asset({
+        name: "m42.tif",
+        media_type: "image/tiff",
+        facets: [],
+        processing: "pending",
+      }),
+    ]);
+    showPage();
+    await screen.findByRole("heading", { name: "m42.tif" });
+    expect(terms()).toEqual(["Format", "Processing"]);
+    expect(definitions()).toEqual(["TIFF", "Pending"]);
+    expect(messages()).toEqual([]);
+  });
+
+  it.each([
+    ["pending", "Pending"],
+    ["running", "Running"],
+    ["blocked", "Blocked"],
+    ["satisfied", "Done"],
+    ["needs_attention", "Needs attention"],
+  ])("shows the processing state %s as %s", async (processing, word) => {
+    stubServer([200, asset({ processing })]);
+    showPage();
+    await loaded();
+    expect(terms().at(-1)).toBe("Processing");
+    expect(definitions().at(-1)).toBe(word);
+  });
+
+  it("shows Blocked and no message for a blocked goal", async () => {
+    stubServer([
+      200,
+      asset({
+        processing: "blocked",
+        processing_messages: ["a message for another state"],
+      }),
+    ]);
+    const { container } = showPage();
+    await loaded();
+    expect(definitions().at(-1)).toBe("Blocked");
+    expect(messages()).toEqual([]);
+    expect(container.textContent).not.toContain("a message for another state");
+  });
+
+  it("shows each message of a goal that needs attention, in order", async () => {
+    stubServer([
+      200,
+      asset({
+        processing: "needs_attention",
+        processing_messages: [
+          "the JPEG header could not be read",
+          "the JPEG image could not be decoded",
+        ],
+      }),
+    ]);
+    showPage();
+    await loaded();
+    expect(definitions().at(-1)).toBe("Needs attention");
+    expect(messages()).toEqual([
+      "the JPEG header could not be read",
+      "the JPEG image could not be decoded",
+    ]);
+  });
+
+  it("shows a message holding markup as literal text", async () => {
+    stubServer([
+      200,
+      asset({
+        processing: "needs_attention",
+        processing_messages: ["<b>bold</b> <img src=x onerror=alert(1)>"],
+      }),
+    ]);
+    const { container } = showPage();
+    await loaded();
+    expect(messages()).toEqual(["<b>bold</b> <img src=x onerror=alert(1)>"]);
+    expect(container.querySelector("b")).toBeNull();
+    expect(container.querySelectorAll("img")).toHaveLength(1);
   });
 
   it.each([
@@ -439,8 +554,13 @@ describe("AssetPage", () => {
     ]);
     showPage();
     await loaded();
-    expect(terms()).toEqual(["Format", "File size", "Width"]);
-    expect(definitions()).toEqual(["PNG", "1,234,567 bytes", "6,000 px"]);
+    expect(terms()).toEqual(["Format", "File size", "Width", "Processing"]);
+    expect(definitions()).toEqual([
+      "PNG",
+      "1,234,567 bytes",
+      "6,000 px",
+      "Done",
+    ]);
   });
 
   it("lists the Format line, then the three facets of a new PNG in the server's order", async () => {
@@ -461,15 +581,23 @@ describe("AssetPage", () => {
     ]);
     showPage();
     await loaded();
-    expect(terms()).toEqual(["Format", "File size", "Height", "Width"]);
+    expect(terms()).toEqual([
+      "Format",
+      "File size",
+      "Height",
+      "Width",
+      "Processing",
+    ]);
     const values = screen.getAllByRole("definition");
     expect(values.map((value) => value.textContent)).toEqual([
       "PNG",
       "1,234,567 bytes",
       "2,160 pixels",
       "4,096 pixels",
+      "Done",
     ]);
     expect(values.map((value) => value.tagName)).toEqual([
+      "DD",
       "DD",
       "DD",
       "DD",
@@ -484,7 +612,7 @@ describe("AssetPage", () => {
     ]);
     showPage();
     await loaded();
-    expect(definitions()).toEqual(["PNG", "12"]);
+    expect(definitions()).toEqual(["PNG", "12", "Done"]);
   });
 
   it.each([
@@ -507,16 +635,29 @@ describe("AssetPage", () => {
     expect(container.querySelector("i")).toBeNull();
   });
 
-  it("shows only the Format line and the file size, and no processing failure, when the header was not read", async () => {
-    stubServer([200, asset()]);
+  it("shows only the Format line and the file size, then Needs attention and its message, when the header was not read", async () => {
+    stubServer([
+      200,
+      asset({
+        processing: "needs_attention",
+        processing_messages: ["the PNG header could not be read"],
+      }),
+    ]);
     const { container } = showPage();
     await loaded();
     fireEvent.error(screen.getByRole("img", { name: "nebula.png" }));
     await screen.findByText("This image could not be displayed.");
-    expect(terms()).toEqual(["Format", "File size"]);
-    expect(definitions()).toEqual(["PNG", "1,234,567 bytes"]);
+    expect(terms()).toEqual(["Format", "File size", "Processing"]);
+    expect(definitions()).toEqual([
+      "PNG",
+      "1,234,567 bytes",
+      "Needs attention",
+    ]);
+    expect(messages()).toEqual(["the PNG header could not be read"]);
     expect(screen.queryByText(noFactsLine)).toBeNull();
-    expect(container.textContent).not.toMatch(/header|failed|run/i);
+    expect(container.textContent).not.toMatch(
+      /image\.header|operator|\brun\b/i,
+    );
   });
 
   it("shows no provenance", async () => {
@@ -541,8 +682,8 @@ describe("AssetPage", () => {
     showPage();
     await loaded();
     expect(screen.getByRole("img", { name: "nebula.png" })).toBeTruthy();
-    expect(terms()).toEqual(["Format"]);
-    expect(definitions()).toEqual(["JPEG"]);
+    expect(terms()).toEqual(["Format", "Processing"]);
+    expect(definitions()).toEqual(["JPEG", "Done"]);
     expect(screen.queryByText(noFactsLine)).toBeNull();
   });
 
@@ -556,7 +697,7 @@ describe("AssetPage", () => {
     ]);
     const { container } = showPage();
     await screen.findByRole("heading", { name: "<b>bold</b>.png" });
-    expect(terms()).toEqual(["Format", "<i>File</i> size"]);
+    expect(terms()).toEqual(["Format", "<i>File</i> size", "Processing"]);
     expect(container.querySelector("b, i")).toBeNull();
   });
 
@@ -568,7 +709,7 @@ describe("AssetPage", () => {
     await screen.findByText("This image could not be displayed.");
     expect(screen.queryByRole("img")).toBeNull();
     expect(screen.getByRole("heading", { name: "nebula.png" })).toBeTruthy();
-    expect(definitions()).toEqual(["PNG", "1,234,567 bytes"]);
+    expect(definitions()).toEqual(["PNG", "1,234,567 bytes", "Done"]);
   });
 
   it("says an Asset that does not exist is not in the library, with a Library link", async () => {
@@ -641,6 +782,36 @@ describe("AssetPage", () => {
     ["no media type", [200, asset({ media_type: undefined })]],
     ["an empty media type", [200, asset({ media_type: "" })]],
     ["a media type that is not text", [200, asset({ media_type: 7 })]],
+    [
+      "a processing state the page does not know",
+      [200, asset({ processing: "finished" })],
+    ],
+    [
+      "a processing state that names an object property",
+      [200, asset({ processing: "constructor" })],
+    ],
+    ["no processing state", [200, asset({ processing: undefined })]],
+    [
+      "no processing messages",
+      [200, asset({ processing_messages: undefined })],
+    ],
+    [
+      "processing messages that are text, not a list",
+      [
+        200,
+        asset({ processing_messages: "the TIFF image type is not supported" }),
+      ],
+    ],
+    [
+      "a processing message that is not text",
+      [
+        200,
+        asset({
+          processing: "needs_attention",
+          processing_messages: ["the TIFF image type is not supported", 7],
+        }),
+      ],
+    ],
   ];
 
   it.each(failures)(
@@ -666,7 +837,11 @@ describe("AssetPage", () => {
     ]);
     showPage();
     await loaded();
-    expect(definitions()).toEqual(["PNG", "9,007,199,254,740,991 bytes"]);
+    expect(definitions()).toEqual([
+      "PNG",
+      "9,007,199,254,740,991 bytes",
+      "Done",
+    ]);
   });
 
   it("shows nothing from an answer that arrives after the page goes away", async () => {
@@ -909,7 +1084,7 @@ describe("The image viewer", () => {
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(lastRenderer().calls.at(-1)).toEqual(["destroy"]);
       expect(screen.getByRole("heading", { name: "nebula.png" })).toBeTruthy();
-      expect(terms()).toEqual(["Format", "File size"]);
+      expect(terms()).toEqual(["Format", "File size", "Processing"]);
       expect(document.activeElement).toBe(expandButton());
     }
 
@@ -1491,8 +1666,8 @@ describe("The image viewer", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByRole("img", { name: "nebula.png" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "nebula.png" })).toBeTruthy();
-    expect(terms()).toEqual(["Format", "File size"]);
-    expect(definitions()).toEqual(["PNG", "1,234,567 bytes"]);
+    expect(terms()).toEqual(["Format", "File size", "Processing"]);
+    expect(definitions()).toEqual(["PNG", "1,234,567 bytes", "Done"]);
   });
 });
 
