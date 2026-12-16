@@ -36,6 +36,8 @@
   even when the upload and the worker change it at nearly the same time.
 - A socket that misses a message is closed, so the page reloads the list,
   rather than showing a stale state with no sign of it.
+- No upload answer and no worker step waits for a message to be read or
+  sent.
 
 **Non-Goals:**
 
@@ -131,40 +133,59 @@ Alternatives:
 - One `mpsc` sender per socket in a shared registry. It gives the same
   result with more code: registration, removal and a fan-out loop.
 
-### 2. Read, then send, under one lock
+### 2. One reading task, fed by a queue that no caller waits on
 
-The `Announcer` sends through one method:
+Callers ask for a message with one method, which is not `async`:
 
 ```rust
-async fn announce(&self, database: &Database, goal: &str, asset: Uuid, log: &Log)
+fn request(&self, goal: &str, asset: Uuid)
 ```
 
-It takes a `tokio::sync::Mutex`, reads the Asset with
-`database.asset(asset, goal)`, builds `{"type":"asset","asset":<entry>}`
-with `assets::entry`, sends it, and releases the lock.
+`request` puts `(goal, asset)` on an unbounded `tokio::sync::mpsc` queue
+and returns at once. Because it is not `async`, no caller can wait on a
+read: the upload's 201 and the worker's next claim never depend on
+PostgreSQL answering the read for a message.
 
-The lock makes the order of reads the order of sends. So when the upload's
-read sees `pending` and the worker's later read sees `running`, the
-sockets get `pending` before `running`. Without the lock, the upload's
-older read could reach the socket last and show `Pending` for a goal that
-is running. Any change made after a read is followed by its own announce,
-whose read comes later, so the last message always shows the latest state.
+One reading task takes the requests in order. `Announcer::start(database,
+log)` spawns it where the app is built, beside the worker's start. For each
+request it reads the Asset with `database.asset(asset, goal)`, held to a
+read limit, builds `{"type":"asset","asset":<entry>}` with `assets::entry`,
+and sends it before it takes the next request. The read limit is 5 seconds.
+`Tuning` gains `announce_read`, 5 seconds by default, so a test can make it
+short.
 
-When the read fails, `announce` logs
-`the Asset message for asset <id> could not be built: <error>` and sends
-`Notice::Lost`. When the Asset is missing, which cannot happen for an
-original with a goal, it logs the same line and sends `Lost` too.
+One task makes the order of reads the order of sends. So when the upload's
+read sees `pending` and the worker's later read sees `running`, the sockets
+get `pending` before `running`. Each change asks for its message after its
+commit, so that message's read comes after the change. So the last message
+for an Asset shows its latest state.
+
+When the read fails, or does not finish within the read limit, the task
+logs `the Asset message for asset <id> could not be built: <error>` and
+sends `Notice::Lost`. When the Asset is missing, which cannot happen for an
+original with a goal, it logs the same line and sends `Lost` too. The read
+limit bounds the queue's delay: a stuck read costs at most 5 seconds per
+request, and every socket closes and reloads the list.
 
 The failed read is tested in two parts, because a served app cannot make
-one Asset read fail while goal writes and session checks still work. A unit
-test in `announce.rs` calls `announce` over a `Database` whose pool is
-closed, and checks that it sends `Notice::Lost` and logs exactly one line
-that names the Asset's id. An integration test in `events.rs` sends
-`Notice::Lost` with `send` while two sockets are open, and checks that both
-close with 1011.
+one Asset read fail while goal writes and session checks still work. Unit
+tests in `announce.rs` run the reading task:
+
+- over a `Database` whose pool is closed: it sends `Notice::Lost` and logs
+  exactly one line that names the Asset's id;
+- with a read limit of 1 second, while another transaction holds
+  `LOCK TABLE public.assets IN ACCESS EXCLUSIVE MODE`: `request` returns at
+  once, and within 3 seconds the task sends `Notice::Lost` and logs exactly
+  one line that names the Asset's id.
+
+An integration test in `events.rs` sends `Notice::Lost` with `send` while
+two sockets are open, and checks that both close with 1011.
 
 Alternatives:
 
+- Await the read in the caller under a shared lock, as round 5 of the plan
+  review found: a read stuck on a lock then holds back the 201 and the
+  worker with no limit.
 - Build the message from what the caller holds. The worker holds the goal's
   state but not the name or whether a preview exists, so it would need a
   read anyway.
@@ -174,17 +195,21 @@ Alternatives:
 
 ### 3. Who announces, and when
 
-- **Upload.** `assets::save` calls `announce` after `ingest` returns
+- **Upload.** `assets::save` calls `request` after `ingest` returns
   `Ingested::Created`, and before it wakes the worker. `save` runs in its
   own spawned task, so a client that goes away does not stop the message.
   `Found`, `Refused` and errors announce nothing (D4).
   `ingest` can return an error after its commit landed, when the commit's
   acknowledgement is lost (`tx.commit()` in
-  `server/crates/core/src/assets.rs`). The upload then sends no message.
-  `save` already wakes the worker after any end of the transaction, so the
-  worker claims the goal, and its `running` message announces the Asset.
-  The next list load shows it too.
-- **Worker.** The loop in `processing::start` calls `announce` after
+  `server/crates/core/src/assets.rs`). The upload then sends no message,
+  because it does not know the Asset's id. `save` already wakes the worker
+  after any end of the transaction. When the worker claims the goal, its
+  `running` message announces the Asset. When the claim's own
+  acknowledgement is lost too, `claim_next` returns an error, the goal
+  stays `running` until the next start (ADR-022), and no message comes. The
+  next list load shows the Asset in either case. The asset-library delta
+  promises no more than that.
+- **Worker.** The loop in `processing::start` calls `request` after
   `claim_next` returns a goal, and again after every return from the
   goal's task, whatever state it returns. `carry_out` returns `Running`
   when it could not record a run or the final state, and a preview may
@@ -195,8 +220,14 @@ Alternatives:
   aborted it, announces nothing more.
 - **Start step.** `processing::recover` announces nothing (D5).
 
-The worker awaits `announce`, so one read sits between two goals. The
-upload awaits it too, so its 201 waits for one read.
+Neither the worker nor the upload waits for the read (decision 2).
+
+A worker already inside `claim_next` can claim a new goal before `save`
+asks for the upload's message. The upload's read then comes later and can
+see any later state, `satisfied` included. So a socket can get two
+`satisfied` messages for one Asset, both true. The processing-goals
+scenario "Running, then done" asserts that every message after the first
+`satisfied` one is `satisfied` too, not that no message follows it.
 
 ### 4. One message type for a new Asset and a changed one
 
@@ -212,11 +243,10 @@ need.
 - `Ok(Notice::Asset(text))`: first check the session with the existing
   `recheck`, held to the silence deadline. Close with 1008 when the session
   is gone, and with 1011 when PostgreSQL cannot be read, as the heartbeat
-  does. Then send the text message, held to the same deadline. A send that
-  fails or times out ends the connection with no close frame, as for the
-  heartbeat. The instance-access requirement "An Asset message the client
-  cannot take ends the connection" states this: a client that cannot take
-  a message by the silence deadline is treated as a silent client.
+  does. Then send the text message, held to the send deadline below. A
+  send that fails or times out ends the connection with no close frame.
+  The instance-access requirement "A send the client cannot take ends the
+  connection" states this.
   A check that finds the session live allows the one frame after it, as
   the upgrade allows the socket. A sign-out can commit between the check
   and the send, so the frame after that check still goes out. No lock
@@ -227,6 +257,25 @@ need.
   (1011) through the existing `close`.
 - `Err(Closed)`: the `Library` is gone, so the router is gone; end the
   loop.
+
+**The send deadline.** Every send in the loop, an Asset message or the
+heartbeat's text and ping, is held to the earlier of the silence deadline
+and the time of the next heartbeat check. The loop keeps that time in a
+variable, `next_check`, and moves it one heartbeat interval on at each
+tick. While a send waits, the loop runs no session check, so without this
+bound a client that reads slowly could hold off the 30-second check for up
+to the silence window, 60 seconds, and a revoked session would keep its
+socket that long. With it, the connection of a revoked session ends by the
+next check: with 1008 when the check runs, or with no close frame when a
+send is still waiting then. A half-sent frame cannot be followed by a close
+frame, so ending the connection is the only way out of a send that has not
+finished. The page reconnects, and a reconnect with a revoked session is
+refused, so it signs out. The instance-access requirement "The open socket
+closes when its session is gone" says this.
+
+This bound also covers the heartbeat's send, which today waits up to the
+silence deadline. The change touches it because the 30-second promise is
+restated in this change's instance-access delta.
 
 The session check before each message keeps library data behind a live
 session, as asset-library's "All library data requires an administrator
@@ -265,15 +314,28 @@ keep another up to date:
 A server that closed every socket on one receiver's lag would fail this
 test.
 
-The test for a client that reads nothing uses an `EventTiming` with a short
-silence window, such as 3 seconds, and a heartbeat longer than it. The
+The tests for a client that reads nothing use an `EventTiming` with a short
+heartbeat, such as 3 seconds, and a silence window of 60 seconds, so the
+silence branch cannot be what ends the connection within the test. The
 client sends nothing and reads nothing. The test sends fewer than 256
 notices with `send`, each of about 1 MiB, so the socket's send blocks long
-before the channel lags. After the silence deadline it reads again, and
-checks that it receives Asset messages and then the end of the connection,
-with no close frame. A server that tried to send a 1011 close frame here
-would get it through once the client reads again, so the test would see
-it and fail.
+before the channel lags. After one heartbeat interval and 2 seconds more,
+the client reads again, and checks that it receives Asset messages and
+then the end of the connection, with no close frame.
+
+- In the first test the session stays live. Without the send deadline, the
+  send finishes once the client reads, the loop goes on, and the
+  connection stays open, so the test fails.
+- In the second test the session row is deleted 1 second after the
+  notices are sent, while a send waits. (Deleted before them, the check
+  before the first message would close the socket with 1008 at once.)
+  Without the send deadline, the send finishes once the client reads, and
+  the check before the next message sends a 1008 close frame, so the test
+  sees a close frame and fails.
+
+A server that tried to send a 1011 close frame after the send timed out
+would get it through once the client reads again, so these tests would see
+it and fail too.
 
 ### 6. The web passes messages and openings to the Library
 
@@ -355,6 +417,24 @@ it and fail.
     keeps that: the next load shows the list's order (D6). The card's key
     is already `id` plus `imageUrl`, so a new preview gives a new card, as
     it does after a list load today.
+  - Applying an entry never takes a preview away. When the item with the
+    same id has the same `current_version_id` and a `preview_url`, and the
+    entry's `preview_url` is `null`, the Library keeps the item's
+    `preview_url` and takes the rest from the entry. A version's preview,
+    once committed, stays: core offers no way to change or delete a
+    version (`server/crates/core/src/assets.rs`, module comment), and a
+    version's preview is never removed. So a `null` beside a known preview
+    of the same version is always the older read.
+    This closes a gap in the kept messages. A message read before the
+    list's read can reach the page after `opened`, while the list request
+    is pending: for example a `running` message read at the claim, before
+    the run's transaction committed the preview
+    (`server/crates/core/src/operations.rs`). Applied over the list, it
+    would hide the preview the list shows until the goal's final message,
+    and a stalled final update would delay that message. The state word is
+    not at risk in the same way: each state change asks for its message
+    right after its commit (decision 3), so the message that shows the
+    newer state follows the kept one within the reading task's queue.
 - The race tests must reach the window they test. The sign-in and the
   list answer reach `signedInView` and `setList` only after
   `await response.json()`, so a socket event delivered in the same `act`
@@ -385,26 +465,37 @@ state words keep the styles they have.
 - [The socket task gate is test code in the production route state.] → It
   is `None` unless a test sets it, as `EventTiming` is a test's to change,
   and with `None` the task starts at once, as it does today.
-- [Each change costs one PostgreSQL read, and the worker and the upload
-  wait for it under one lock.] → One read is small next to an Operator's
-  run. The lock is held only for the read and the send, which does not
-  block: `broadcast::send` never waits for a receiver.
+- [Each change costs one PostgreSQL read.] → One read is small next to an
+  Operator's run, and neither the worker nor the upload waits for it
+  (decision 2). `broadcast::send` never waits for a receiver.
+- [A stuck read delays every message behind it in the reading task's
+  queue.] → The read limit, 5 seconds, ends it. The task then sends
+  `Notice::Lost`, every socket closes, and the page reloads the list.
 - [A burst of more than 256 changes closes the sockets whose tasks fell
   behind, and so does a client that reads too slowly, because its task's
   sends wait.] → The page reconnects and reloads the list within about 5
   seconds, so it shows the right state. A single administrator's uploads go
   one at a time, so a burst that size is unlikely. A client that reads
-  nothing is dropped at the silence deadline, and its close frame's send
-  is held to `CLOSING_GRACE`.
+  nothing is dropped by its next heartbeat check at the latest (decision
+  5), and a close frame's send is held to `CLOSING_GRACE`.
+- [A send that is cut off at the next check ends a slow but live client's
+  connection.] → The page reconnects and reloads the list. A client that
+  cannot take a message in a whole heartbeat interval, 30 seconds, is
+  rare, and the 30-second revocation promise needs the bound.
 - [A failed read closes every socket, and the page reloads the list while
   PostgreSQL may still be down.] → The page's existing reconnect asks
   `GET /api/session` every 5 seconds until it answers 200, and the list
   shows its error and Retry control if it cannot load.
 - [A message kept during a load could show an older state over a newer
-  list.] → A newer state was made by a change whose message comes after
-  the kept one, on the same socket, so the Library applies it last. When
-  the socket closed in between, the opening clears the kept messages
-  before the new list loads.
+  list.] → A newer state was made by a change that asks for its message
+  right after its commit, so that message comes after the kept one, on the
+  same socket, and the Library applies it last. A kept message never takes
+  away a preview the list shows (decision 6). When the socket closed in
+  between, the opening clears the kept messages before the new list loads.
+- [Two `satisfied` messages can reach a socket for one Asset, when a
+  worker claims the goal before the upload asks for its message.] → Both
+  show the Asset's latest state, so the Library applies the same entry
+  twice, with no visible change. The tests do not assert that only one comes (decision 3).
 
 ## Migration & Rollback
 

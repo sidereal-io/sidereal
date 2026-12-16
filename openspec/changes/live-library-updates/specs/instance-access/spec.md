@@ -4,7 +4,7 @@
 
 ### Requirement: The open socket closes when its session is gone
 
-While the socket is open, the server SHALL check its session again every 30 seconds, each time the client sends a text or binary message, and before each Asset message, which it SHALL send only when that check finds the session live. When the session's row is gone or has expired, the server SHALL close the socket with code 1008. A revoked session therefore closes its socket within 30 seconds. The server SHALL ignore what a client message says and SHALL send no reply to it.
+While the socket is open, the server SHALL check its session every 30 seconds, on each text or binary client message, and before each Asset message, which it SHALL send only to a live session. When the session's row is gone or has expired, it SHALL close the socket with code 1008. So a revoked session loses its socket within 30 seconds: closed with 1008, or ended when a send runs past the check. The server SHALL ignore what a client message says and SHALL send no reply to it.
 
 #### Scenario: A session revoked mid-connection
 - **WHEN** Sam opens the socket, the session row is deleted from the `sessions` table, and Sam sends any text message
@@ -62,7 +62,7 @@ The server SHALL subscribe a socket to Asset messages before it answers the upgr
 
 ### Requirement: A socket that misses an Asset message closes with 1011
 
-When the server cannot give an open socket every Asset message in order, it SHALL close that socket with code 1011, or end the connection when the close frame cannot be sent within 5 seconds, so the page reconnects and loads the library again. When it cannot read an Asset's entry for a message, it SHALL close every open socket and log one line that names the Asset's id. When its task for one socket falls more than 256 messages behind, it SHALL close that socket only.
+When the server cannot give an open socket every Asset message in order, it SHALL close that socket with code 1011, or end the connection when the close frame cannot be sent within 5 seconds. The page then reconnects and loads the library again. When a read of an Asset's entry for a message fails or takes over 5 seconds, it SHALL close every open socket and log one line naming the Asset's id. When its task for one socket falls more than 256 messages behind, it SHALL close that socket only.
 
 #### Scenario: The entry cannot be read
 - **WHEN** Sam has two sockets open, and the server cannot build an Asset message because its read of the Asset's entry fails
@@ -72,15 +72,23 @@ When the server cannot give an open socket every Asset message in order, it SHAL
 - **WHEN** the server's read of an Asset's entry for a message fails
 - **THEN** the server log gains exactly one line that names the Asset's id
 
+#### Scenario: A read that does not finish
+- **WHEN** another transaction holds a lock that blocks every read of the `assets` table, and the server is asked for an Asset message
+- **THEN** the request returns at once, and within 5 seconds of it the server closes every open socket with code 1011 and the log gains exactly one line that names the Asset's id
+
 #### Scenario: A socket that falls behind
 - **WHEN** Sam has two sockets open, the server sends 300 Asset messages in a row, the first socket sends each one to its client before the next is sent, and the second socket's task does not run until all 300 are sent
 - **THEN** the server closes the second socket with code 1011
 - **AND** the first socket stays open and receives the next Asset message
 
-### Requirement: An Asset message the client cannot take ends the connection
+### Requirement: A send the client cannot take ends the connection
 
-When the send of an Asset message does not finish by the silence deadline, the server SHALL end that connection with no close frame, as it does when a heartbeat's send runs past that deadline. The page then reconnects and loads the library again.
+When the send of an Asset message or of the heartbeat does not finish by the silence deadline or by the time of the next 30-second session check, whichever comes first, the server SHALL end that connection with no close frame. So no send holds off the 30-second session check. The page then reconnects and loads the library again.
 
 #### Scenario: A client that reads nothing
-- **WHEN** Sam's client sends nothing and reads nothing, and the server sends it fewer than 256 Asset messages, each large enough that the connection cannot carry them all before the silence deadline
-- **THEN** the server ends the connection at the silence deadline with no close frame: when the client reads again, it receives Asset messages and then the end of the connection, and no close frame
+- **WHEN** Sam's client sends nothing and reads nothing, its session stays live, and the server sends it fewer than 256 Asset messages, each large enough that the connection cannot carry them all before the next session check
+- **THEN** the server ends the connection by that check with no close frame: when the client reads again, it receives Asset messages and then the end of the connection, and no close frame
+
+#### Scenario: Revocation while a send waits
+- **WHEN** Sam's client sends nothing and reads nothing, the server sends it Asset messages until a send waits, and the session row is then deleted from the `sessions` table
+- **THEN** the server ends the connection within 30 seconds of the deletion: when the client reads again, it receives Asset messages and then the end of the connection, and no close frame

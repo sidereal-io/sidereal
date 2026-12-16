@@ -9,7 +9,7 @@ Each time the worker takes a goal and sets it `running`, and each time the goal'
 #### Scenario: Running, then done
 - **WHEN** Sam has the socket open, a host's goal names first a test Operator that does not end until the test releases it, and Nova uploads `nebula.png`
 - **THEN** before the test releases the Operator, the socket receives an Asset message for `nebula.png` with `processing` `running`
-- **AND** after the release, it receives a message for `nebula.png` with `processing` `satisfied`, and no message for it after that one
+- **AND** after the release, it receives a message for `nebula.png` with `processing` `satisfied`, and every message for it after that one also has `processing` `satisfied`
 
 #### Scenario: A goal that needs attention
 - **WHEN** Sam has the socket open, and Nova uploads `cmyk.tif`, whose preview run fails

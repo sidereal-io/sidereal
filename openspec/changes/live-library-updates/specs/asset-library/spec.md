@@ -16,7 +16,7 @@ An Asset message SHALL be the text message `{"type":"asset","asset":{…}}` on t
 
 ### Requirement: Every open socket gets each Asset message in read order
 
-The server SHALL send each Asset message to every open events socket, in the order in which it read the messages' entries from PostgreSQL. A socket sends each message only after its session check, and closes when it misses one, as the instance-access capability says.
+The server SHALL send each Asset message to every open events socket, in the order in which it read the messages' entries from PostgreSQL. It SHALL read each entry after the change that the message announces has committed. Neither the upload's answer nor the worker SHALL wait for that read or that send. A socket sends each message only after its session check, and closes when it misses one, as the instance-access capability says.
 
 #### Scenario: Two sockets get the same message
 - **WHEN** Sam has two sockets open, and Nova uploads `nebula.png`
@@ -28,7 +28,7 @@ The server SHALL send each Asset message to every open events socket, in the ord
 
 ### Requirement: A new original is announced on the events socket
 
-When ingest reports that a first upload committed a new original and its goal, the server SHALL send that Asset's message, even when the client that sent the upload goes away before the answer. A repeat upload answered 409, a refused upload and an upload that fails SHALL send no message of their own. An upload that ends in an error after its commit landed, as when the commit's acknowledgement is lost, is announced by the worker's `running` message instead.
+When ingest reports that a first upload committed a new original and its goal, the server SHALL send that Asset's message, even when the client that sent the upload goes away before the answer. A repeat upload answered 409, a refused upload and an upload that ends in an error SHALL send no message of their own, even when the error came after the commit landed. Such an Asset appears with the worker's `running` message, when the worker claims its goal, or with the next list load.
 
 #### Scenario: A first upload
 - **WHEN** Sam has the socket open, and Nova uploads `nebula.png` to an empty library and the server answers 201

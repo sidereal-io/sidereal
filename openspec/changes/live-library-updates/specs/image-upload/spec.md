@@ -39,10 +39,10 @@ its library error and Retry control.
 
 While the Library shows a loaded list and no list request is pending, each
 Asset message with a valid entry SHALL change the list at once, with no list
-request. A list answer counts as shown once it arrives, even before the screen
-updates. The message SHALL replace the image with the entry's `id` in place,
-with the entry's name, image and state, or else add the entry at the end. The
-next list load SHALL show the order that `GET /api/assets` gives.
+request. A list answer counts as shown once the Library has parsed its body,
+even before the screen updates. The message SHALL replace the image with the
+entry's `id` in place, with the entry's name, image and state, or else add the
+entry at the end. The next list load SHALL show the order that `GET /api/assets` gives.
 
 #### Scenario: A new image appears
 - **WHEN** the Library lists `nebula.png`, and an Asset message arrives for a new Asset named `m31.jpg`
@@ -63,6 +63,18 @@ next list load SHALL show the order that `GET /api/assets` gives.
 #### Scenario: The asset page does not change
 - **WHEN** Nova shows the asset page of `nebula.png` with `Pending`, and an Asset message for it arrives with `processing` `satisfied`
 - **THEN** the asset page still shows `Pending`
+
+### Requirement: A message never takes away a preview
+
+When the Library applies an Asset message to an image that has a
+`preview_url`, and the entry has the same `current_version_id` and a
+`preview_url` of `null`, the Library SHALL keep the image's preview and take
+the rest from the entry. A version's preview, once made, is never removed, so
+such an entry was read before the preview existed.
+
+#### Scenario: An older message does not hide a preview
+- **WHEN** a list request is pending, an Asset message arrives for `m42.tif` with `processing` `running` and `preview_url` `null`, and the list then loads with `m42.tif` as `running` with `preview_url` `/api/assets/<id>/preview` and the same `current_version_id`
+- **THEN** the Library shows `m42.tif` from `/api/assets/<id>/preview`, with `Running` under its name
 
 ### Requirement: The Library keeps or ignores the messages it cannot apply
 
