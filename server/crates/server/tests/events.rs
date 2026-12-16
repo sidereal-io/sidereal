@@ -387,7 +387,7 @@ fn upload_request(cookie: &str, name: &str, bytes: &[u8]) -> Request<Body> {
 
 async fn execute(db: &TestDatabase, sql: &'static str) {
     let mut conn = PgConnection::connect_with(&db.options).await.unwrap();
-    sqlx::query(AssertSqlSafe(sql))
+    sqlx::raw_sql(AssertSqlSafe(sql))
         .execute(&mut conn)
         .await
         .unwrap();
@@ -1203,5 +1203,245 @@ mod upload_messages {
         assert_eq!(ending, Ending::Closed(CloseCode::Policy));
         assert!(!frames.iter().any(is_asset), "{frames:?}");
         served.settle().await;
+    }
+}
+
+/// An RGB TIFF of 64 by 48, whose preview run succeeds.
+fn rgb_tiff() -> Vec<u8> {
+    tiff::Tiff::classic(vec![tiff::Image::rgb8(64, 48, |x, y| {
+        [(x * 4) as u8, (y * 5) as u8, 60]
+    })])
+    .bytes()
+}
+
+/// An 8-bit CMYK TIFF of 64 by 48, whose preview run fails.
+fn cmyk_tiff() -> Vec<u8> {
+    tiff::Tiff::classic(vec![tiff::Image::chunky(
+        64,
+        48,
+        8,
+        4,
+        5,
+        vec![9; 64 * 48 * 4],
+    )])
+    .bytes()
+}
+
+/// How long a test waits for a goal that makes a preview.
+const PREVIEWED: Duration = Duration::from_secs(30);
+
+/// The preview address of the Asset whose message is `asset`.
+fn preview_of(asset: &Value) -> Value {
+    Value::from(format!(
+        "/api/assets/{}/preview",
+        asset["id"].as_str().unwrap()
+    ))
+}
+
+/// processing-goals "The worker announces each state it sets", and the
+/// asset-library scenarios that wait for the worker's messages.
+mod worker_messages {
+    use super::*;
+
+    /// processing-goals "Running, then done".
+    #[tokio::test]
+    async fn the_worker_announces_running_then_done() {
+        let db = TestDatabase::new();
+        let hold = Hold::default();
+        let served = stored(&db, SLOW, hold.first()).await;
+        let mut feed = Feed::open(&served).await;
+        assert_eq!(served.upload("m31.jpg", JPEG).await.0, StatusCode::CREATED);
+        hold.started(1).await;
+        assert_eq!(
+            served.upload("nebula.png", PNG).await.0,
+            StatusCode::CREATED
+        );
+        feed.until(SECONDS, state_of("nebula.png", "pending")).await;
+        hold.release();
+        // The worker is still held on `nebula.png`, so this can only be the
+        // claim's message.
+        feed.until(SECONDS, state_of("nebula.png", "running")).await;
+        hold.release();
+        feed.until(PREVIEWED, state_of("nebula.png", "satisfied"))
+            .await;
+        feed.during(PROMPTLY).await;
+        let messages = feed.of("nebula.png");
+        let first_done = messages
+            .iter()
+            .position(|asset| asset["processing"] == "satisfied")
+            .unwrap();
+        assert!(
+            messages[first_done..]
+                .iter()
+                .all(|asset| asset["processing"] == "satisfied"),
+            "{messages:?}"
+        );
+        served.settle().await;
+    }
+
+    /// processing-goals "The final state cannot be recorded".
+    #[tokio::test]
+    async fn a_final_state_that_cannot_be_recorded_announces_running_with_the_preview() {
+        let db = TestDatabase::new();
+        let hold = Hold::default();
+        let served = stored(&db, SLOW, hold.first()).await;
+        execute(
+            &db,
+            "CREATE FUNCTION public.refuse_goal() RETURNS trigger LANGUAGE plpgsql \
+             AS $$ BEGIN IF NEW.state <> 'running' THEN RAISE EXCEPTION 'refused'; END IF; \
+             RETURN NEW; END $$; \
+             CREATE TRIGGER refuse_goal BEFORE UPDATE ON public.processing_goals \
+             FOR EACH ROW EXECUTE FUNCTION public.refuse_goal();",
+        )
+        .await;
+        let mut feed = Feed::open(&served).await;
+        assert_eq!(served.upload("m31.jpg", JPEG).await.0, StatusCode::CREATED);
+        hold.started(1).await;
+        assert_eq!(
+            served.upload("m42.tif", &rgb_tiff()).await.0,
+            StatusCode::CREATED
+        );
+        feed.until(SECONDS, state_of("m42.tif", "pending")).await;
+        hold.release();
+        let running = feed.until(SECONDS, state_of("m42.tif", "running")).await;
+        assert_eq!(running["preview_url"], Value::Null);
+        hold.release();
+        // Only the request after the goal's task returns can show the
+        // preview its run committed.
+        let last = feed
+            .until(PREVIEWED, |asset| {
+                asset["name"] == "m42.tif" && !asset["preview_url"].is_null()
+            })
+            .await;
+        feed.during(PROMPTLY).await;
+        assert_eq!(feed.of("m42.tif").last(), Some(&last));
+        assert_eq!(last["processing"], "running");
+        assert_eq!(last["preview_url"], preview_of(&last));
+        served.settle().await;
+    }
+
+    /// processing-goals "A goal that needs attention".
+    #[tokio::test]
+    async fn a_goal_that_needs_attention_is_announced() {
+        let db = TestDatabase::new();
+        let served = stored(&db, SLOW, |library| library).await;
+        let mut feed = Feed::open(&served).await;
+        assert_eq!(
+            served.upload("cmyk.tif", &cmyk_tiff()).await.0,
+            StatusCode::CREATED
+        );
+        feed.until(PREVIEWED, state_of("cmyk.tif", "needs_attention"))
+            .await;
+        feed.during(PROMPTLY).await;
+        let last = feed.of("cmyk.tif").pop().unwrap();
+        assert_eq!(last["processing"], "needs_attention");
+        assert_eq!(last["preview_url"], Value::Null);
+        served.settle().await;
+    }
+
+    /// processing-goals "The preview arrives with the final state", and
+    /// asset-library "No message names a preview".
+    #[tokio::test]
+    async fn the_preview_arrives_with_the_final_state_and_no_message_names_it() {
+        let db = TestDatabase::new();
+        let served = stored(&db, SLOW, |library| library).await;
+        let mut feed = Feed::open(&served).await;
+        let (status, body) = served.upload("m42.tif", &rgb_tiff()).await;
+        assert_eq!(status, StatusCode::CREATED);
+        feed.until(PREVIEWED, state_of("m42.tif", "satisfied"))
+            .await;
+        feed.during(PROMPTLY).await;
+        let last = feed.seen.last().unwrap();
+        assert_eq!(last["processing"], "satisfied");
+        assert_eq!(last["preview_url"], preview_of(last));
+        assert!(
+            feed.seen
+                .iter()
+                .all(|asset| asset["id"] == body["asset"]["id"]),
+            "{:?}",
+            feed.seen
+        );
+        served.settle().await;
+    }
+
+    /// asset-library "The last message matches the list".
+    #[tokio::test]
+    async fn the_last_message_matches_the_list() {
+        let db = TestDatabase::new();
+        let served = stored(&db, SLOW, |library| library).await;
+        let mut feed = Feed::open(&served).await;
+        assert_eq!(
+            served.upload("nebula.png", PNG).await.0,
+            StatusCode::CREATED
+        );
+        feed.until(Duration::from_secs(5), state_of("nebula.png", "satisfied"))
+            .await;
+        feed.during(PROMPTLY).await;
+        let listed = served.list().await;
+        let entry = listed
+            .iter()
+            .find(|asset| asset["name"] == "nebula.png")
+            .unwrap();
+        assert_eq!(feed.of("nebula.png").last(), Some(entry));
+        assert_eq!(entry["processing"], "satisfied");
+        assert_eq!(entry["preview_url"], preview_of(entry));
+        served.settle().await;
+    }
+
+    /// asset-library "A repeat upload".
+    #[tokio::test]
+    async fn a_repeat_upload_sends_nothing() {
+        let db = TestDatabase::new();
+        let hold = Hold::default();
+        let served = stored(&db, SLOW, hold.first()).await;
+        let mut feed = Feed::open(&served).await;
+        assert_eq!(served.upload("m31.jpg", JPEG).await.0, StatusCode::CREATED);
+        hold.started(1).await;
+        assert_eq!(
+            served.upload("nebula.png", PNG).await.0,
+            StatusCode::CREATED
+        );
+        feed.until(SECONDS, state_of("nebula.png", "pending")).await;
+        hold.release();
+        feed.until(SECONDS, state_of("nebula.png", "running")).await;
+        hold.release();
+        feed.until(PREVIEWED, state_of("nebula.png", "satisfied"))
+            .await;
+        served.settle().await;
+        assert_eq!(
+            served.upload("nebula.png", PNG).await.0,
+            StatusCode::CONFLICT
+        );
+        assert_eq!(
+            feed.during(Duration::from_secs(2)).await,
+            Vec::<Value>::new()
+        );
+    }
+
+    /// processing-goals "A start sends nothing".
+    #[tokio::test]
+    async fn a_start_sends_nothing() {
+        let db = TestDatabase::new();
+        let before = stored(&db, SLOW, |library| library).await;
+        // With the worker stopped, the upload's goal stays `pending`.
+        before.library.stop_worker();
+        assert_eq!(
+            before.upload("nebula.png", PNG).await.0,
+            StatusCode::CREATED
+        );
+        let served = served(&db, FAST).await;
+        served
+            .eventually("SELECT state = 'blocked' FROM public.processing_goals")
+            .await;
+        let mut socket = served.open().await.unwrap();
+        let mut texts = 0;
+        let until = Instant::now() + FAST.heartbeat * 5;
+        while let Ok(frame) = tokio::time::timeout_at(until, socket.next()).await {
+            if let Message::Text(text) = frame.unwrap().unwrap() {
+                assert_eq!(text.as_str(), r#"{"type":"heartbeat"}"#);
+                texts += 1;
+            }
+        }
+        assert!(texts >= 3, "{texts} heartbeats");
     }
 }
