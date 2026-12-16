@@ -19,9 +19,10 @@ it can tell the library what changed.
   inside its own process (D2).
 - A socket that cannot be given every message is closed with code 1011.
   When the close frame cannot be sent within 5 seconds, the connection
-  ends without it. A message whose send does not finish by the silence
-  deadline ends the connection with no close frame, as a heartbeat's send
-  does today. The page then reconnects, as it already does after such a
+  ends without it. Each session check and each send on the socket is held
+  to the earlier of the silence deadline and the next 30-second check: a
+  check still waiting then closes the socket with 1011, and a send still
+  waiting ends the connection with no close frame. The page then reconnects, as it already does after such a
   close.
 - Each socket subscribes to messages before the server answers 101, so a
   change made just as the socket opens is not lost. The socket checks its
@@ -57,7 +58,8 @@ None.
   goal and each time the goal's task returns; the start step sends
   nothing.
 - `image-upload`: the Library updates its cards from the socket's messages,
-  and loads the list again when the socket opens again. The requirement
+  and loads the list again when the socket opens again. A message never
+  takes an image's state or preview backwards. The requirement
   "The Library shows each image's processing state" changes, because the
   state no longer waits for the next list load.
 

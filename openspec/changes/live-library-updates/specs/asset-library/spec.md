@@ -39,7 +39,7 @@ When ingest reports that a first upload committed a new original and its goal, t
 - **THEN** within 5 seconds the socket receives an Asset message whose `asset.name` is `nebula.png` and whose `asset.processing` is `pending`, which only the upload sends, because the busy worker cannot yet claim that goal
 
 #### Scenario: A repeat upload
-- **WHEN** Sam has the socket open, a host's goal names first a test Operator that does not end until the test releases it, Nova uploads `nebula.png` and the server answers 201, the test then releases the Operator, the socket receives an Asset message for `nebula.png` with `processing` `satisfied`, and Nova then uploads the same bytes again and the server answers 409
+- **WHEN** Sam has the socket open, a host's goal names first a test Operator that does not end until the test releases it, the worker is busy with the goal of `m31.jpg`, Nova uploads `nebula.png` and the server answers 201, the socket receives an Asset message for `nebula.png` with `processing` `pending`, the test then releases the Operator for `m31.jpg`, the socket receives a message for `nebula.png` with `processing` `running`, the test then releases the Operator for `nebula.png`, the socket receives a message for `nebula.png` with `processing` `satisfied`, and Nova then uploads the same bytes of `nebula.png` again and the server answers 409
 - **THEN** the socket receives no Asset message within 2 seconds of the answer
 
 #### Scenario: A refused upload

@@ -15,7 +15,8 @@ without knowing why, and would that be costly?
   one server process per database. A later move to several processes must
   revisit that rule first, and the channel lives in one module, so swapping
   it for PostgreSQL `LISTEN`/`NOTIFY` stays cheap.
-- Decision 2, read then send under one lock, and decisions 3 to 6 are
+- Decision 2, one reading task fed by a queue that no caller waits on,
+  with a 5-second deadline from each request, and decisions 3 to 6 are
   recoverable from the code and its comments, and cheap to change.
 - The message's form, and the 1011 close for a socket that misses a
   message, are requirements that the specs own, not forks between

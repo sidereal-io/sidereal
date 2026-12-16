@@ -64,17 +64,22 @@ entry at the end. The next list load SHALL show the order that `GET /api/assets`
 - **WHEN** Nova shows the asset page of `nebula.png` with `Pending`, and an Asset message for it arrives with `processing` `satisfied`
 - **THEN** the asset page still shows `Pending`
 
-### Requirement: A message never takes away a preview
+### Requirement: A message never takes an image backwards
 
-When the Library applies an Asset message to an image that has a
-`preview_url`, and the entry has the same `current_version_id` and a
-`preview_url` of `null`, the Library SHALL keep the image's preview and take
-the rest from the entry. A version's preview, once made, is never removed, so
-such an entry was read before the preview existed.
+For an image with the message's `current_version_id`, the Library SHALL
+ignore a message whose `processing` state comes before the image's, in the
+order `pending`, `running`, then any final state. Otherwise, when the image
+has a `preview_url` and the message's is `null`, it SHALL keep the image's
+preview and take the rest from the message. While the server runs, a goal
+only moves forward and a preview stays, so such a message is an older read.
 
 #### Scenario: An older message does not hide a preview
 - **WHEN** a list request is pending, an Asset message arrives for `m42.tif` with `processing` `running` and `preview_url` `null`, and the list then loads with `m42.tif` as `running` with `preview_url` `/api/assets/<id>/preview` and the same `current_version_id`
 - **THEN** the Library shows `m42.tif` from `/api/assets/<id>/preview`, with `Running` under its name
+
+#### Scenario: An older message does not take the state back
+- **WHEN** a list request is pending, an Asset message arrives for `nebula.png` with `processing` `pending`, the list then loads with `nebula.png` as `running` with the same `current_version_id`, and no further message arrives
+- **THEN** the Library shows `Running` under `nebula.png`
 
 ### Requirement: The Library keeps or ignores the messages it cannot apply
 

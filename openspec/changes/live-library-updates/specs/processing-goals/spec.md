@@ -7,8 +7,8 @@
 Each time the worker takes a goal and sets it `running`, and each time the goal's task returns, whatever state it returns, the server SHALL send the Asset message of that goal's Asset, as the asset-library capability describes. A goal task that ends without returning, because it panicked or the server stopped it, SHALL send no second message. The goal changes made by a start SHALL send no message.
 
 #### Scenario: Running, then done
-- **WHEN** Sam has the socket open, a host's goal names first a test Operator that does not end until the test releases it, and Nova uploads `nebula.png`
-- **THEN** before the test releases the Operator, the socket receives an Asset message for `nebula.png` with `processing` `running`
+- **WHEN** Sam has the socket open, a host's goal names first a test Operator that does not end until the test releases it, the worker is busy with the goal of `m31.jpg`, Nova uploads `nebula.png`, the socket receives the upload's Asset message for `nebula.png` with `processing` `pending`, and the test then releases the Operator for `m31.jpg` only
+- **THEN** before the test releases the Operator for `nebula.png`, the socket receives an Asset message for `nebula.png` with `processing` `running`
 - **AND** after the release, it receives a message for `nebula.png` with `processing` `satisfied`, and every message for it after that one also has `processing` `satisfied`
 
 #### Scenario: A goal that needs attention
