@@ -10,6 +10,7 @@
 //! Source's own reason for refusing a file, so no path or driver error
 //! reaches a client; the operational log names the cause.
 use crate::access::Log;
+use crate::announce::Announcer;
 use crate::preview::{WorkerCommand, WorkerRunner};
 use crate::processing::Worker;
 use axum::{
@@ -79,6 +80,8 @@ pub struct Library {
     /// Runs every preview, one at a time, in the preview helper.
     previews: Arc<WorkerRunner>,
     worker: Arc<Worker>,
+    /// Carries each Asset message to every open events socket.
+    announcer: Announcer,
 }
 
 impl Library {
@@ -108,6 +111,7 @@ impl Library {
             reader: Arc::new(|file| Box::new(file)),
             previews,
             worker: Arc::default(),
+            announcer: Announcer::default(),
         }
     }
 
@@ -130,6 +134,12 @@ impl Library {
 
     pub(crate) fn worker(&self) -> Arc<Worker> {
         self.worker.clone()
+    }
+
+    /// The broadcast that carries this library's Asset messages to every
+    /// open events socket.
+    pub fn announcer(&self) -> Announcer {
+        self.announcer.clone()
     }
 
     /// Whether the worker is claiming or carrying out a goal now.
@@ -238,7 +248,7 @@ fn production_registry(previews: &Arc<WorkerRunner>) -> Registry {
 /// One Asset as the API shows it. `preview_url` is `null` when its current
 /// version has no preview; `processing` is the state of that version's
 /// goal.
-fn entry(record: &AssetRecord) -> Value {
+pub(crate) fn entry(record: &AssetRecord) -> Value {
     json!({
         "id": record.id.to_string(),
         "kind": record.kind,
