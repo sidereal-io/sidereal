@@ -191,26 +191,59 @@ mod tests {
         .unwrap()
     }
 
+    /// Insert an original named `name` with one version and its `pending`
+    /// goal `processed`, and answer its id.
+    async fn original(db: &TestDatabase, name: &str, hash: char) -> Uuid {
+        let (asset, version) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut conn = PgConnection::connect_with(&db.options).await.unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "BEGIN; \
+             INSERT INTO public.assets (id, kind, name, current_version_id, origin) \
+             VALUES ('{asset}', 'image', '{name}', '{version}', 'source'); \
+             INSERT INTO public.asset_versions (id, asset_id, content_hash, byte_size, \
+             media_type, source_id, source_version, ingested_at) VALUES ('{version}', \
+             '{asset}', '{}', 4, 'image/png', 'image.manual-upload', '0.1.0', now()); \
+             INSERT INTO public.processing_goals (id, asset_version_id, goal, state, \
+             queued_at, updated_at) VALUES (gen_random_uuid(), '{version}', 'processed', \
+             'pending', now(), now()); \
+             COMMIT;",
+            hash.to_string().repeat(64)
+        )))
+        .execute(&mut conn)
+        .await
+        .unwrap();
+        asset
+    }
+
     #[tokio::test]
     async fn requests_send_in_the_order_they_were_made() {
-        // Over a closed pool every read fails at once, so the order of the
-        // log lines is the order the task took the requests in.
         let db = TestDatabase::new();
         let database = database(&db).await;
-        database.close().await;
-        let (log, lines) = kept_log();
+        let ids = [
+            original(&db, "a.png", 'a').await,
+            original(&db, "b.png", 'b').await,
+            original(&db, "c.png", 'c').await,
+        ];
+        let (log, _) = kept_log();
         let announcer = Announcer::default();
         let mut receiver = announcer.subscribe();
-        announcer.start(database, log, READ_LIMIT);
-        let ids: Vec<Uuid> = (0..3).map(|_| Uuid::new_v4()).collect();
-        for id in &ids {
-            announcer.request("processed", *id);
-            assert_eq!(receiver.recv().await.unwrap(), Notice::Lost);
+        // Every request is queued before the task starts, so it finds them
+        // all waiting together. Asked in an order other than the inserts'.
+        let order = [ids[2], ids[0], ids[1]];
+        for id in order {
+            announcer.request("processed", id);
         }
-        let lines = lines.lock().unwrap().clone();
-        assert_eq!(lines.len(), 3);
-        for (line, id) in lines.iter().zip(&ids) {
-            assert!(line.contains(&id.to_string()), "{line}");
+        announcer.start(database, log, READ_LIMIT);
+        for id in order {
+            let notice = timeout_at(Instant::now() + READ_LIMIT, receiver.recv())
+                .await
+                .expect("no notice in time")
+                .unwrap();
+            let Notice::Asset(text) = notice else {
+                panic!("{notice:?}");
+            };
+            let message: serde_json::Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(message["asset"]["id"], id.to_string());
         }
     }
 
