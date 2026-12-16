@@ -1534,7 +1534,15 @@ mod worker_messages {
             before.upload("nebula.png", PNG).await.0,
             StatusCode::CREATED
         );
-        let served = served(&db, FAST).await;
+        // Subscribed before recovery runs, so a notice the start sends
+        // before any socket opens is still seen.
+        let mut notices = None;
+        let served = serve(&db, FAST, None, None, |library| {
+            notices = Some(library.announcer().subscribe());
+            library
+        })
+        .await;
+        let mut notices = notices.unwrap();
         served
             .eventually("SELECT state = 'blocked' FROM public.processing_goals")
             .await;
@@ -1548,6 +1556,10 @@ mod worker_messages {
             }
         }
         assert!(texts >= 3, "{texts} heartbeats");
+        assert_eq!(
+            notices.try_recv(),
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+        );
     }
 }
 
