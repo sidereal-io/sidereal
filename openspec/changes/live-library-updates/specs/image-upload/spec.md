@@ -13,7 +13,7 @@ one of the five states SHALL make the list not valid, so the Library shows
 its library error and Retry control.
 
 #### Scenario: A new upload shows Pending
-- **WHEN** Nova uploads `nebula.png`, the server answers 201, and the list that the answer causes gives it `processing` `pending`
+- **WHEN** Nova uploads `nebula.png`, the server answers 201, the list that the answer causes gives it `processing` `pending`, and no Asset message for `nebula.png` arrives before that list loads
 - **THEN** the Library shows `Pending` under the name `nebula.png`
 
 #### Scenario: The state as of the last load
@@ -94,12 +94,17 @@ a valid list entry, and SHALL keep its list as it was.
 Each time the events socket opens, the first time included, the Library SHALL
 load the list again, so it holds every change it could have missed while no
 socket was open. A list load still pending when the socket opens SHALL give
-way to the new one. While the socket is closed, the Library SHALL keep
+way to the new one at once: its answer, whenever it lands, SHALL change
+nothing the Library shows. While the socket is closed, the Library SHALL keep
 showing its list, and SHALL show no message about the socket.
 
 #### Scenario: The socket comes back
 - **WHEN** the Library lists `nebula.png` as `running`, the socket closes with code 1006, the goal of `nebula.png` becomes `satisfied`, and the socket then opens again
 - **THEN** the Library starts a list request, and once it answers, shows `Done` under `nebula.png`
+
+#### Scenario: A late answer from the load the socket replaced
+- **WHEN** the Library lists `nebula.png`, a list request is pending, the socket opens, and the old request then answers 503 before the new one answers with `nebula.png` as `satisfied`
+- **THEN** the Library never shows its library error, and once the new request answers, it shows `Done` under `nebula.png`
 
 #### Scenario: While the socket is down
 - **WHEN** the Library lists `nebula.png`, and the socket closes with code 1006

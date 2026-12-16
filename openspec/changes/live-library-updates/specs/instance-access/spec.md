@@ -54,7 +54,7 @@ While the socket is open, the server SHALL send the text message `{"type":"heart
 
 ### Requirement: The socket subscribes to Asset messages before its 101
 
-The server SHALL subscribe a socket to Asset messages before it answers the upgrade with 101. Each Asset message sent after that answer SHALL reach the socket's task, even before that task first runs. The task SHALL send it after its session check, or close the socket, as "The open socket closes when its session is gone" and the 1011 requirement say. So a list loaded after the socket opens misses no later change while the socket stays open.
+The server SHALL subscribe a socket to Asset messages before it answers the upgrade with 101. While the socket's task keeps up, each Asset message sent after the 101 SHALL reach the task in order, even before the task first runs. The task SHALL send each one after its session check, or close the socket as "The open socket closes when its session is gone" says or, when it falls behind, as the 1011 requirement says. So a list loaded after the socket opens misses no later change.
 
 #### Scenario: A message sent at once after the 101
 - **WHEN** Sam's client receives the 101 for the socket, and the server sends an Asset message at once, before the socket's task has run
@@ -65,10 +65,22 @@ The server SHALL subscribe a socket to Asset messages before it answers the upgr
 When the server cannot give an open socket every Asset message in order, it SHALL close that socket with code 1011, or end the connection when the close frame cannot be sent within 5 seconds, so the page reconnects and loads the library again. When it cannot read an Asset's entry for a message, it SHALL close every open socket and log one line that names the Asset's id. When its task for one socket falls more than 256 messages behind, it SHALL close that socket only.
 
 #### Scenario: The entry cannot be read
-- **WHEN** Sam has two sockets open, a goal changes state, and PostgreSQL refuses the read of that Asset's entry
-- **THEN** the server closes both sockets with code 1011, and the server log gains exactly one line that names the Asset's id
+- **WHEN** Sam has two sockets open, and the server cannot build an Asset message because its read of the Asset's entry fails
+- **THEN** the server closes both sockets with code 1011
+
+#### Scenario: A failed read is logged once
+- **WHEN** the server's read of an Asset's entry for a message fails
+- **THEN** the server log gains exactly one line that names the Asset's id
 
 #### Scenario: A socket that falls behind
 - **WHEN** Sam has two sockets open, the server sends 300 Asset messages in a row, the first socket sends each one to its client before the next is sent, and the second socket's task does not run until all 300 are sent
 - **THEN** the server closes the second socket with code 1011
 - **AND** the first socket stays open and receives the next Asset message
+
+### Requirement: An Asset message the client cannot take ends the connection
+
+When the send of an Asset message does not finish by the silence deadline, the server SHALL end that connection with no close frame, as it does when a heartbeat's send runs past that deadline. The page then reconnects and loads the library again.
+
+#### Scenario: A client that reads nothing
+- **WHEN** Sam's client sends nothing and reads nothing, and the server sends it fewer than 256 Asset messages, each large enough that the connection cannot carry them all before the silence deadline
+- **THEN** the server ends the connection at the silence deadline with no close frame: when the client reads again, it receives Asset messages and then the end of the connection, and no close frame

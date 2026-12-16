@@ -11,7 +11,7 @@ it can tell the library what changed.
 ## What Changes
 
 - The server sends a message on every open events socket (D7) when an
-  upload adds a new original (D3, D4), each time the worker sets a goal
+  upload reports a new original (D3, D4), each time the worker sets a goal
   to `running`, and each time a goal's task returns (D9). The start step
   sends none (D5).
 - Each message carries the Asset's whole entry, with the same fields as
@@ -19,8 +19,10 @@ it can tell the library what changed.
   inside its own process (D2).
 - A socket that cannot be given every message is closed with code 1011.
   When the close frame cannot be sent within 5 seconds, the connection
-  ends without it. The page then reconnects, as it already does after
-  such a close.
+  ends without it. A message whose send does not finish by the silence
+  deadline ends the connection with no close frame, as a heartbeat's send
+  does today. The page then reconnects, as it already does after such a
+  close.
 - Each socket subscribes to messages before the server answers 101, so a
   change made just as the socket opens is not lost. The socket checks its
   session before each message and sends the message only when the check

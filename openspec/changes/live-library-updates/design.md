@@ -155,6 +155,14 @@ When the read fails, `announce` logs
 `Notice::Lost`. When the Asset is missing, which cannot happen for an
 original with a goal, it logs the same line and sends `Lost` too.
 
+The failed read is tested in two parts, because a served app cannot make
+one Asset read fail while goal writes and session checks still work. A unit
+test in `announce.rs` calls `announce` over a `Database` whose pool is
+closed, and checks that it sends `Notice::Lost` and logs exactly one line
+that names the Asset's id. An integration test in `events.rs` sends
+`Notice::Lost` with `send` while two sockets are open, and checks that both
+close with 1011.
+
 Alternatives:
 
 - Build the message from what the caller holds. The worker holds the goal's
@@ -170,6 +178,12 @@ Alternatives:
   `Ingested::Created`, and before it wakes the worker. `save` runs in its
   own spawned task, so a client that goes away does not stop the message.
   `Found`, `Refused` and errors announce nothing (D4).
+  `ingest` can return an error after its commit landed, when the commit's
+  acknowledgement is lost (`tx.commit()` in
+  `server/crates/core/src/assets.rs`). The upload then sends no message.
+  `save` already wakes the worker after any end of the transaction, so the
+  worker claims the goal, and its `running` message announces the Asset.
+  The next list load shows it too.
 - **Worker.** The loop in `processing::start` calls `announce` after
   `claim_next` returns a goal, and again after every return from the
   goal's task, whatever state it returns. `carry_out` returns `Running`
@@ -199,7 +213,10 @@ need.
   `recheck`, held to the silence deadline. Close with 1008 when the session
   is gone, and with 1011 when PostgreSQL cannot be read, as the heartbeat
   does. Then send the text message, held to the same deadline. A send that
-  fails or times out ends the connection, as for the heartbeat.
+  fails or times out ends the connection with no close frame, as for the
+  heartbeat. The instance-access requirement "An Asset message the client
+  cannot take ends the connection" states this: a client that cannot take
+  a message by the silence deadline is treated as a silent client.
   A check that finds the session live allows the one frame after it, as
   the upgrade allows the socket. A sign-out can commit between the check
   and the send, so the frame after that check still goes out. No lock
@@ -248,6 +265,16 @@ keep another up to date:
 A server that closed every socket on one receiver's lag would fail this
 test.
 
+The test for a client that reads nothing uses an `EventTiming` with a short
+silence window, such as 3 seconds, and a heartbeat longer than it. The
+client sends nothing and reads nothing. The test sends fewer than 256
+notices with `send`, each of about 1 MiB, so the socket's send blocks long
+before the channel lags. After the silence deadline it reads again, and
+checks that it receives Asset messages and then the end of the connection,
+with no close frame. A server that tried to send a 1011 close frame here
+would get it through once the client reads again, so the test would see
+it and fail.
+
 ### 6. The web passes messages and openings to the Library
 
 - `watchSession(onSignedOut, feed)` takes a second argument with two
@@ -288,15 +315,20 @@ test.
   (`server/crates/core/src/access/session.rs`). This change leaves it as
   it is.
 - `Library` subscribes in an effect:
-  - On `opened`, it clears the kept messages and loads the list again, by
-    raising `generation`. The existing effect aborts any pending load, so
-    that load gives way. The kept messages are cleared because the new
-    list is read after the socket opened, so it is at least as new as any
-    of them.
+  - The load effect keeps its `AbortController` in a ref, `loadRef`, as
+    well as aborting it in its cleanup.
+  - On `opened`, it first aborts the controller in `loadRef`, then keeps
+    `pendingRef` set, clears the kept messages and raises `generation`.
+    The abort comes before React cleans up the effect, after the next
+    render, so an answer that lands in that gap, such as a late 503, finds
+    its signal aborted and changes nothing: not the list, not `pendingRef`.
+    Messages from then on wait for the new list. The kept messages are
+    cleared because the new list is read after the socket opened, so it is
+    at least as new as any of them.
   - A ref, `pendingRef`, says whether a list request is pending. It starts
     `true`, because the Library loads the list on mount. The load effect
-    sets it when it starts a request and clears it when that request lands
-    or is aborted. It does not depend on what the Library shows: the
+    sets it when it starts a request and clears it when that request
+    lands, unless its signal was aborted. It does not depend on what the Library shows: the
     reload after a saved upload (`saved`) keeps the loaded list on screen
     while its request is pending.
   - When a list load lands, the Library calls `setList(result)`, then, in
@@ -323,6 +355,14 @@ test.
     keeps that: the next load shows the list's order (D6). The card's key
     is already `id` plus `imageUrl`, so a new preview gives a new card, as
     it does after a list load today.
+- The race tests must reach the window they test. The sign-in and the
+  list answer reach `signedInView` and `setList` only after
+  `await response.json()`, so a socket event delivered in the same `act`
+  could come first. Each race test therefore, inside one async `act`,
+  answers the request, flushes its promise continuations, and only then
+  delivers the socket event, before React renders. Each such test is
+  confirmed to fail without its guard: the bound sign-out callback, the
+  functional `setList` update, or the abort in `opened`.
 - The reload after a saved upload stays as it is. With the messages it is
   no longer needed, but removing it would change `image-upload`
   requirements this story does not need to touch.

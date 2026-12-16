@@ -28,18 +28,18 @@ The server SHALL send each Asset message to every open events socket, in the ord
 
 ### Requirement: A new original is announced on the events socket
 
-When a first upload commits a new original and its goal, the server SHALL send that Asset's message, even when the client that sent the upload goes away before the answer. A repeat upload answered 409, a refused upload and an upload that fails SHALL send no message of their own.
+When ingest reports that a first upload committed a new original and its goal, the server SHALL send that Asset's message, even when the client that sent the upload goes away before the answer. A repeat upload answered 409, a refused upload and an upload that fails SHALL send no message of their own. An upload that ends in an error after its commit landed, as when the commit's acknowledgement is lost, is announced by the worker's `running` message instead.
 
 #### Scenario: A first upload
 - **WHEN** Sam has the socket open, and Nova uploads `nebula.png` to an empty library and the server answers 201
 - **THEN** the socket receives an Asset message whose `asset.name` is `nebula.png` and whose `asset.id` is the 201 body's `asset.id`
 
 #### Scenario: The client that uploads goes away
-- **WHEN** Sam has the socket open on one connection, the worker is busy with another Asset's goal and stays busy until the test releases it, the `assets` table is locked in a mode that allows reads and blocks inserts, a second connection sends Nova's upload of `nebula.png`, and that connection closes while the upload's insert waits on the lock, after which the lock is released
+- **WHEN** Sam has the socket open, the worker is busy with another Asset's goal and stays busy until the test releases it, the `assets` table is locked in a mode that allows reads and blocks inserts, Nova's upload of `nebula.png` is sent, and its request is cancelled while the upload's insert waits on the lock, after which the lock is released
 - **THEN** within 5 seconds the socket receives an Asset message whose `asset.name` is `nebula.png` and whose `asset.processing` is `pending`, which only the upload sends, because the busy worker cannot yet claim that goal
 
 #### Scenario: A repeat upload
-- **WHEN** Sam has the socket open, Nova uploads `nebula.png`, the socket receives an Asset message for it with `processing` `satisfied`, and Nova then uploads the same bytes again and the server answers 409
+- **WHEN** Sam has the socket open, a host's goal names first a test Operator that does not end until the test releases it, Nova uploads `nebula.png` and the server answers 201, the test then releases the Operator, the socket receives an Asset message for `nebula.png` with `processing` `satisfied`, and Nova then uploads the same bytes again and the server answers 409
 - **THEN** the socket receives no Asset message within 2 seconds of the answer
 
 #### Scenario: A refused upload
