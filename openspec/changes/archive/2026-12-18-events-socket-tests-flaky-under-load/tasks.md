@@ -2,6 +2,8 @@
 
 All changes are in the `describe("the events socket", …)` block of `web/src/Access.test.tsx`. Leave `Access.tsx`, `eventsSocket.ts`, `testing/fakeWebSocket.ts`, every timeout and the other blocks in the file as they are (brainstorm D3, D5).
 
+The filter `-t "events socket"` matches 10 tests: the block's 9, and "sends no more files once the events socket ends the session" in the "a pick while the session ends" block, which this change leaves as it is. So each "10 of 10" below counts that test too.
+
 The cause (D2): `findByRole` resolves when the button is in the DOM, but React opens or closes the socket later, in an effect. The fix (D4): after each `findByRole` wait, let React finish its pending effects with `await act(async () => {})`.
 
 - [x] 1.1 [easy] Add one helper to the block that awaits `screen.findByRole(role, options)` and then `await act(async () => {})`, and use it in `showingSam`, so the 7 tests that start from a signed-in sam see exactly one open socket when `theSocket()` runs (verify: `pnpm -C web exec vitest run src/Access.test.tsx -t "events socket"`) (✓ `pnpm -C web exec vitest run src/Access.test.tsx -t "events socket"` passed, 10 of 10; type check and lint passed)
