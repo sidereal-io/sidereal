@@ -970,7 +970,7 @@ describe("Access", () => {
       await showingSam({ ...signedIn });
       const socket = theSocket();
       fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
-      await screen.findByRole("button", { name: "Sign in" });
+      await findSettled("button", { name: "Sign in" });
       expect(socket.closed).toBe(true);
       await vi.advanceTimersByTimeAsync(120_000);
       expect(sockets).toHaveLength(1);
@@ -1052,7 +1052,7 @@ describe("Access", () => {
       });
       await vi.advanceTimersByTimeAsync(2_000);
       fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
-      await screen.findByRole("button", { name: "Sign in" });
+      await findSettled("button", { name: "Sign in" });
       await vi.advanceTimersByTimeAsync(120_000);
       expect(sessionAsks(fetch)).toBe(1);
       expect(sockets).toHaveLength(1);
