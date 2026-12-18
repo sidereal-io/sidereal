@@ -916,26 +916,35 @@ mod asset_messages {
         assert_eq!(ending, Ending::Closed(CloseCode::Error));
     }
 
-    /// How many lock requests on `public.sessions` wait now.
-    async fn waiting_on_sessions(db: &TestDatabase) -> i64 {
+    /// How many lock requests on `table`, such as `public.assets`, wait now.
+    async fn waiting_on(db: &TestDatabase, table: &str) -> i64 {
         let mut conn = PgConnection::connect_with(&db.options).await.unwrap();
         sqlx::query_scalar(
-            "SELECT count(*) FROM pg_locks \
-             WHERE relation = 'public.sessions'::regclass AND NOT granted",
+            "SELECT count(*) FROM pg_locks WHERE relation = $1::regclass AND NOT granted",
         )
+        .bind(table)
         .fetch_one(&mut conn)
         .await
         .unwrap()
     }
 
+    /// Wait, at most ten seconds, until `count` lock requests on `table`
+    /// wait.
+    async fn until_waiting_on(db: &TestDatabase, table: &str, count: i64) {
+        let deadline = Instant::now() + SECONDS;
+        while waiting_on(db, table).await < count {
+            assert!(
+                Instant::now() < deadline,
+                "no lock request waits on {table}"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
     /// Wait, at most ten seconds, until `count` lock requests on
     /// `public.sessions` wait.
     async fn until_waiting(db: &TestDatabase, count: i64) {
-        let deadline = Instant::now() + SECONDS;
-        while waiting_on_sessions(db).await < count {
-            assert!(Instant::now() < deadline, "no lock request waits");
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        until_waiting_on(db, "public.sessions", count).await;
     }
 
     /// instance-access "The open socket closes when its session is gone":
