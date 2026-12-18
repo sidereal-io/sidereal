@@ -961,7 +961,7 @@ describe("Access", () => {
     it("opens no socket while signed out", async () => {
       stubServer(signedOut);
       render(<Access />);
-      await screen.findByRole("button", { name: "Sign in" });
+      await findSettled("button", { name: "Sign in" });
       await vi.advanceTimersByTimeAsync(120_000);
       expect(sockets).toHaveLength(0);
     });
@@ -981,7 +981,7 @@ describe("Access", () => {
       act(() => {
         theSocket().serverClose(1008);
       });
-      await screen.findByRole("button", { name: "Sign in" });
+      await findSettled("button", { name: "Sign in" });
       expect(button("Sign out")).toBeNull();
       expect(document.querySelector(".access-message")).toBeNull();
       await vi.advanceTimersByTimeAsync(120_000);
@@ -1011,7 +1011,7 @@ describe("Access", () => {
         theSocket().serverClose(1006);
       });
       await vi.advanceTimersByTimeAsync(5_000);
-      await screen.findByRole("button", { name: "Sign in" });
+      await findSettled("button", { name: "Sign in" });
       expect(sockets).toHaveLength(1);
     });
 
