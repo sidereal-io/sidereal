@@ -24,13 +24,16 @@ use std::{
 };
 use uuid::Uuid;
 
-/// Which Operator to run, over which version, for whom.
+/// Which Operator to run, over which version, for which goal and whom.
 #[derive(Clone, Debug)]
 pub struct RunRequest {
     pub operator_id: String,
     pub asset_version_id: Uuid,
-    /// The `users.id` of the user whose action started the run.
-    pub actor: i64,
+    /// The processing goal the run serves, when it serves one.
+    pub goal_id: Option<Uuid>,
+    /// The `users.id` of the user whose action started the run; `None` for
+    /// a run that serves a goal no user asked for.
+    pub actor: Option<i64>,
 }
 
 /// How a recorded run ended, as its row says.
@@ -256,22 +259,32 @@ pub async fn run_operator(
     let run_id = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO public.operation_runs \
-         (id, operator_id, operator_version, asset_version_id, actor_user_id, status, started_at) \
-         VALUES ($1, $2, $3, $4, $5, 'running', now())",
+         (id, operator_id, operator_version, asset_version_id, actor_user_id, goal_id, status, \
+          started_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, 'running', now())",
     )
     .bind(run_id)
     .bind(entry.id())
     .bind(entry.version())
     .bind(run.asset_version_id)
     .bind(run.actor)
+    .bind(run.goal_id)
     .execute(database.pool())
     .await?;
 
-    let (proposals, staging) =
-        match execute(objects, &registry, &run.operator_id, &version, &cancelled).await {
-            Ok(ran) => ran,
-            Err(reason) => return Ok(record_failure(database, run_id, &reason).await?),
-        };
+    let (proposals, staging) = match execute(
+        objects,
+        &registry,
+        &run.operator_id,
+        run.asset_version_id,
+        &version,
+        &cancelled,
+    )
+    .await
+    {
+        Ok(ran) => ran,
+        Err(reason) => return Ok(record_failure(database, run_id, &reason).await?),
+    };
     let preview = match check(&registry, &proposals, staging) {
         Ok(preview) => preview,
         Err(reason) => return Ok(record_failure(database, run_id, &reason).await?),
@@ -316,6 +329,9 @@ const CANCELLED: &str = "the run was cancelled";
 /// The reason a run over a stored object that differs from its version
 /// records, whether core found the difference before or after the run.
 const CHANGED: &str = "the stored object no longer matches its version";
+/// The reason for a run whose stored object would not open. The storage
+/// error names a path, so it goes to standard error, never into a reason.
+const OBJECT_NOT_OPENED: &str = "the stored object could not be opened";
 const VALUES_NOT_STORED: &str = "the values could not be stored";
 const PREVIEW_NOT_STORED: &str = "the preview could not be stored";
 const PREVIEW_TOO_LARGE: &str = "the preview is larger than 100 MiB";
@@ -323,17 +339,18 @@ const PREVIEW_TOO_LARGE: &str = "the preview is larger than 100 MiB";
 /// The media types a browser shows, which a preview may have.
 const PREVIEW_MEDIA_TYPES: &[&str] = &["image/jpeg", "image/png"];
 
-/// On a blocking worker: open the version's object, check that its length
-/// is the version's recorded size, and run the Operator over it, staging
-/// any preview bytes it writes. After the Operator returns, however it
-/// ended, check the object again: an object that changed during the run
-/// fails the run with [`CHANGED`], in place of any other reason. The error
-/// is the reason the run failed; the staging is dropped with it. A panic
-/// ends the worker before the second check.
+/// On a blocking worker: open the object of the version `version_id`, check
+/// that its length is the version's recorded size, and run the Operator
+/// over it, staging any preview bytes it writes. After the Operator
+/// returns, however it ended, check the object again: an object that
+/// changed during the run fails the run with [`CHANGED`], in place of any
+/// other reason. The error is the reason the run failed; the staging is
+/// dropped with it. A panic ends the worker before the second check.
 async fn execute(
     objects: &ObjectStore,
     registry: &Arc<Registry>,
     operator_id: &str,
+    version_id: Uuid,
     version: &Version,
     cancelled: &Arc<AtomicBool>,
 ) -> Result<(OperatorProposals, Option<Staging>), String> {
@@ -345,7 +362,9 @@ async fn execute(
     let media_type = version.media_type.clone();
     let cancelled = cancelled.clone();
     let outcome = tokio::task::spawn_blocking(move || {
-        let (file, length) = objects.open_object(&hash).map_err(not_opened)?;
+        let (file, length) = objects
+            .open_object(&hash)
+            .map_err(|error| not_opened(&operator_id, version_id, &error))?;
         if length != size {
             return Err(CHANGED.to_owned());
         }
@@ -358,7 +377,10 @@ async fn execute(
             &mut |line| eprintln!("operator {operator_id}: {line:?}"),
             &|| cancelled.load(Ordering::SeqCst),
         );
-        unchanged(&objects, &hash, size)?;
+        unchanged(&objects, &hash, size).map_err(|error| match error {
+            Unchanged::Differs => CHANGED.to_owned(),
+            Unchanged::NotRead(error) => not_opened(&operator_id, version_id, &error),
+        })?;
         // A staging failure is what stopped the run when the Operator
         // reports success, or says that a preview write stopped it. Any
         // other failure keeps the Operator's own reason.
@@ -378,23 +400,37 @@ async fn execute(
     outcome.unwrap_or_else(|_| Err("the operator stopped".to_owned()))
 }
 
-/// The reason a run records when core cannot open its version's object.
-fn not_opened(error: impl std::fmt::Display) -> String {
-    format!("the stored object could not be opened: {error}")
+/// The reason a run records when core cannot open or read its version's
+/// object. The storage error names a path, so it goes to standard error,
+/// never into the reason.
+fn not_opened(operator_id: &str, version_id: Uuid, error: &dyn std::fmt::Display) -> String {
+    eprintln!(
+        "operator {operator_id}: the stored object of version {version_id} \
+         could not be opened: {error}"
+    );
+    OBJECT_NOT_OPENED.to_owned()
+}
+
+/// Why core cannot say that a version's object still holds the bytes the
+/// version recorded. A passing read error is not a changed object.
+enum Unchanged {
+    Differs,
+    NotRead(String),
 }
 
 /// Open the object `hash` again and hash at most one byte more than `size`.
-/// The error is [`CHANGED`] when its length or BLAKE3 hash differs from the
-/// version's, and the reason from [`not_opened`] when core cannot open or
-/// read it: a passing read error is not a changed object.
-fn unchanged(objects: &ObjectStore, hash: &str, size: u64) -> Result<(), String> {
+/// The error is [`Unchanged::Differs`] when its length or BLAKE3 hash
+/// differs from the version's.
+fn unchanged(objects: &ObjectStore, hash: &str, size: u64) -> Result<(), Unchanged> {
     use std::io::Read;
-    let (file, _) = objects.open_object(hash).map_err(not_opened)?;
+    let (file, _) = objects
+        .open_object(hash)
+        .map_err(|error| Unchanged::NotRead(error.to_string()))?;
     let mut hasher = blake3::Hasher::new();
-    let read =
-        std::io::copy(&mut file.take(size.saturating_add(1)), &mut hasher).map_err(not_opened)?;
+    let read = std::io::copy(&mut file.take(size.saturating_add(1)), &mut hasher)
+        .map_err(|error| Unchanged::NotRead(error.to_string()))?;
     if read != size || hasher.finalize().to_hex().as_str() != hash {
-        return Err(CHANGED.to_owned());
+        return Err(Unchanged::Differs);
     }
     Ok(())
 }
@@ -674,7 +710,7 @@ mod fails;
 #[cfg(test)]
 mod finished;
 #[cfg(test)]
-mod fixture;
+pub(crate) mod fixture;
 #[cfg(test)]
 mod refuses;
 #[cfg(test)]

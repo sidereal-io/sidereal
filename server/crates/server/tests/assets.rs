@@ -8,7 +8,7 @@ use axum::{
 };
 use serde_json::Value;
 use sidereal_core::{
-    database::{initialize, initialize_with_storage},
+    database::{initialize, initialize_with_storage, Database},
     storage::{objects::ObjectStore, StorageRoot},
 };
 use sidereal_pack_image::{ImagePack, FILE_SIZE, MAKE_PREVIEW, READ_HEADER};
@@ -18,7 +18,7 @@ use sidereal_plugin_abi::{
 };
 use sidereal_server::preview::{WorkerCommand, WorkerRunner};
 use sidereal_server::{
-    app_with_database, app_with_library, config::AllowedOrigins, Library, Log, Tuning,
+    app_with_database, app_with_library, config::AllowedOrigins, processing, Library, Log, Tuning,
 };
 use sqlx::{Connection, PgConnection};
 use std::{
@@ -31,6 +31,8 @@ use std::{
 };
 use tower::ServiceExt;
 
+mod common;
+use common::Dir;
 #[path = "../../core/src/database/test_support.rs"]
 mod test_support;
 #[path = "../../packs/image/tests/common/tiff.rs"]
@@ -43,27 +45,6 @@ const PNG: &[u8] = include_bytes!("fixtures/nebula.png");
 const JPEG: &[u8] = include_bytes!("fixtures/nebula.jpg");
 const LIMIT: usize = 104_857_600;
 const BOUNDARY: &str = "sidereal-test-boundary";
-
-/// A throwaway storage folder under the target tree.
-struct Dir(PathBuf);
-impl Dir {
-    fn new() -> Self {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!(
-            "assets-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-}
-impl Drop for Dir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 
 /// Every file under `path`, sorted, with its bytes.
 fn files(path: &Path) -> Vec<(PathBuf, Vec<u8>)> {
@@ -94,6 +75,8 @@ struct Instance {
     cookie: String,
     /// Every line the server wrote to its operational log.
     lines: Arc<Mutex<Vec<String>>>,
+    /// The library the app serves, whose worker carries out goals.
+    library: Option<Library>,
 }
 
 impl Instance {
@@ -105,26 +88,59 @@ impl Instance {
     async fn with_library(change: impl FnOnce(Library) -> Library) -> Self {
         let db = TestDatabase::new();
         let storage = Dir::new();
-        let root = StorageRoot::new(&storage.0).unwrap();
-        let (database, paired, _) =
-            initialize_with_storage(db.options.clone(), SECONDS, SECONDS, &root)
-                .await
-                .unwrap();
-        let objects = ObjectStore::open(&root, paired).unwrap();
         let lines = Arc::new(Mutex::new(Vec::new()));
-        let written = lines.clone();
-        let app = app_with_library(
-            database.clone(),
-            AllowedOrigins::default(),
-            Tuning {
-                log: Log::new(move |line| written.lock().unwrap().push(line.to_owned())),
-                ..Tuning::default()
-            },
-            change(Library::new(Some(objects)).with_previews(helper())),
-        );
+        let (app, library) = start(&db, Some(&storage), &lines, change).await;
         let mut instance = Self::signed_in(db, Some(storage), app).await;
         instance.lines = lines;
+        instance.library = Some(library);
         instance
+    }
+
+    /// Stop this server's worker at once, as a stopped process would, then
+    /// start the server again over the same database and storage: the
+    /// start recovery runs, a new app is built with the production library
+    /// that `change` changes, and the session cookie still holds.
+    async fn restart(&mut self, change: impl FnOnce(Library) -> Library) {
+        if let Some(library) = self.library.take() {
+            library.stop_worker();
+        }
+        let (app, library) = start(&self.db, self.storage.as_ref(), &self.lines, change).await;
+        self.app = app;
+        self.library = Some(library);
+    }
+
+    /// Start the server again with no `storage.root`, over the same
+    /// database.
+    async fn restart_without_storage(&mut self) {
+        if let Some(library) = self.library.take() {
+            library.stop_worker();
+        }
+        let (app, library) = start(&self.db, None, &self.lines, |library| library).await;
+        self.app = app;
+        self.library = Some(library);
+    }
+
+    /// Wait, at most a minute, until no goal is `pending` and the worker
+    /// holds no goal. A goal left `running` after a run that could not be
+    /// recorded does not hold it up.
+    async fn settle(&self) {
+        let library = self.library.as_ref().expect("a server with a worker");
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+        loop {
+            // The queue first: the worker holds a goal from before its claim
+            // until the goal ends.
+            let pending = self
+                .count("SELECT count(*) FROM public.processing_goals WHERE state = 'pending'")
+                .await;
+            if pending == 0 && !library.holds_goal() {
+                return;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the goals never settled"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
     }
 
     fn logged(&self) -> Vec<String> {
@@ -169,6 +185,7 @@ impl Instance {
                     app,
                     cookie,
                     lines: Arc::default(),
+                    library: None,
                 };
             }
         }
@@ -336,16 +353,24 @@ fn upload_facets(size: usize) -> Value {
 }
 
 impl Instance {
-    /// Upload `bytes` as `name`, which must make a new Asset; its id and
-    /// its version's id.
+    /// Upload `bytes` as `name`, which must make a new Asset, and wait for
+    /// its goal to be carried out; its id and its version's id.
     async fn uploaded_ids(&self, name: &str, bytes: &[u8]) -> (String, String) {
         let response = self.upload(name, bytes).await;
         assert_eq!(response.status(), StatusCode::CREATED);
         let asset = &json(response).await["asset"];
+        self.settle().await;
         (
             asset["id"].as_str().unwrap().to_owned(),
             asset["current_version_id"].as_str().unwrap().to_owned(),
         )
+    }
+
+    /// Upload `bytes` as `name`, then wait for the goals to settle.
+    async fn upload_settled(&self, name: &str, bytes: &[u8]) -> Response {
+        let response = self.upload(name, bytes).await;
+        self.settle().await;
+        response
     }
 
     /// The facets `GET /api/assets/{id}` returns.
@@ -379,8 +404,10 @@ mod upload {
         assert_eq!(asset["name"], "nebula.png");
         assert!(asset["current_version_id"].as_str().is_some());
         assert_eq!(asset["original_url"], format!("/api/assets/{id}/original"));
-        assert_eq!(asset["preview_url"], format!("/api/assets/{id}/preview"));
+        // The answer does not wait for the preview run.
+        assert_eq!(asset["preview_url"], Value::Null);
         assert_eq!(instance.rows().await, 2);
+        instance.settle().await;
         // The preview: a derived Asset, its version and its lineage row.
         assert_eq!(instance.derived_rows().await, 3);
     }
@@ -388,7 +415,9 @@ mod upload {
     #[tokio::test]
     async fn upload_records_the_file_size_of_a_png_of_known_size() {
         let instance = Instance::new().await;
-        let response = instance.upload("nebula.png", &png_of_size(1_234_567)).await;
+        let response = instance
+            .upload_settled("nebula.png", &png_of_size(1_234_567))
+            .await;
         assert_eq!(response.status(), StatusCode::CREATED);
         let asset = &json(response).await["asset"];
         let version = asset["current_version_id"].as_str().unwrap();
@@ -492,12 +521,12 @@ mod upload {
         assert_eq!(instance.facets_of(&id).await, upload_facets(PNG.len()));
     }
 
-    /// An Asset saved before the header Operator ran on upload has only its
-    /// file size, and nothing runs the header Operator over it later.
+    /// A goal whose plan holds only the file-size Operator records only the
+    /// file size, and runs no header Operator.
     #[tokio::test]
     async fn upload_from_before_the_header_operator_keeps_only_its_file_size() {
         let instance = Instance::with_library(|library| {
-            library.with_upload_operators(vec![FILE_SIZE.to_owned()])
+            library.with_goal_operators(vec![FILE_SIZE.to_owned()])
         })
         .await;
         let (id, version) = instance.uploaded_ids("nebula.png", PNG).await;
@@ -523,7 +552,7 @@ mod upload {
     #[tokio::test]
     async fn upload_publishes_the_original_bytes() {
         let instance = Instance::new().await;
-        instance.upload("nebula.png", PNG).await;
+        instance.upload_settled("nebula.png", PNG).await;
         let stored = instance.store_files();
         // The original, and its preview.
         assert_eq!(stored.len(), 2);
@@ -769,19 +798,26 @@ mod upload {
     #[tokio::test]
     async fn upload_of_the_same_bytes_again_answers_409_with_the_existing_entry() {
         let instance = Instance::new().await;
-        let response = instance.upload("nebula.png", PNG).await;
+        let response = instance.upload_settled("nebula.png", PNG).await;
         assert_eq!(response.status(), StatusCode::CREATED);
         let first = json(response).await["asset"].clone();
+        let listed = json(instance.list().await).await["assets"][0].clone();
+        for field in ["id", "current_version_id", "original_url"] {
+            assert_eq!(listed[field], first[field], "{field}");
+        }
+        let id = first["id"].as_str().unwrap();
+        assert_eq!(listed["preview_url"], format!("/api/assets/{id}/preview"));
         for name in ["nebula.png", "m31-final.png"] {
             let response = instance.upload(name, PNG).await;
             assert_eq!(response.status(), StatusCode::CONFLICT, "{name}");
             let found = json(response).await;
-            assert_eq!(found, serde_json::json!({ "asset": first }), "{name}");
+            assert_eq!(found, serde_json::json!({ "asset": listed }), "{name}");
             assert_eq!(found["asset"]["name"], "nebula.png");
         }
+        instance.settle().await;
         assert_eq!(
             json(instance.list().await).await["assets"],
-            serde_json::json!([first])
+            serde_json::json!([listed])
         );
         assert_eq!(instance.rows().await, 2);
         assert_eq!(instance.derived_rows().await, 3);
@@ -805,7 +841,7 @@ mod upload {
     #[tokio::test]
     async fn upload_onto_an_object_whose_bytes_changed_answers_503() {
         let instance = Instance::new().await;
-        instance.upload("first.png", PNG).await;
+        instance.upload_settled("first.png", PNG).await;
         let path = instance.object_holding(PNG);
         let damaged = vec![0u8; PNG.len()];
         std::fs::write(&path, &damaged).unwrap();
@@ -818,7 +854,7 @@ mod upload {
     #[tokio::test]
     async fn upload_onto_a_much_larger_object_answers_503_and_leaves_it_unchanged() {
         let instance = Instance::new().await;
-        instance.upload("first.png", PNG).await;
+        instance.upload_settled("first.png", PNG).await;
         let path = instance.object_holding(PNG);
         std::fs::OpenOptions::new()
             .write(true)
@@ -933,6 +969,49 @@ impl Pack for UploadPack {
     }
 }
 
+/// Start a server over `db` and `storage`, as `main` does: open the
+/// database, pair the storage, run the start recovery, then build the app,
+/// which starts the worker. Its log lines go to `lines`.
+async fn start(
+    db: &TestDatabase,
+    storage: Option<&Dir>,
+    lines: &Arc<Mutex<Vec<String>>>,
+    change: impl FnOnce(Library) -> Library,
+) -> (Router, Library) {
+    let (database, objects): (Database, _) = match storage {
+        Some(storage) => {
+            let root = StorageRoot::new(&storage.0).unwrap();
+            let (database, paired, _) =
+                initialize_with_storage(db.options.clone(), SECONDS, SECONDS, &root)
+                    .await
+                    .unwrap();
+            (database, Some(ObjectStore::open(&root, paired).unwrap()))
+        }
+        None => (
+            initialize(db.options.clone(), SECONDS, SECONDS)
+                .await
+                .unwrap(),
+            None,
+        ),
+    };
+    let written = lines.clone();
+    let log = Log::new(move |line| written.lock().unwrap().push(line.to_owned()));
+    let library = change(Library::new(objects).with_previews(helper()));
+    processing::recover(&database, &library, &log)
+        .await
+        .unwrap();
+    let app = app_with_library(
+        database,
+        AllowedOrigins::default(),
+        Tuning {
+            log,
+            ..Tuning::default()
+        },
+        library.clone(),
+    );
+    (app, library)
+}
+
 /// A preview runner over the helper built with this server.
 fn helper() -> Arc<WorkerRunner> {
     Arc::new(WorkerRunner::new(WorkerCommand {
@@ -954,7 +1033,7 @@ fn running(operator: impl Operator + 'static) -> impl FnOnce(Library) -> Library
             .unwrap();
         library
             .with_registry(registry)
-            .with_upload_operators(vec![id])
+            .with_goal_operators(vec![id])
     }
 }
 
@@ -970,7 +1049,7 @@ fn running_first(operator: impl Operator + 'static) -> impl FnOnce(Library) -> L
         registry
             .register_pack(&UploadPack(Mutex::new(vec![Box::new(operator)])))
             .unwrap();
-        library.with_registry(registry).with_upload_operators(vec![
+        library.with_registry(registry).with_goal_operators(vec![
             id,
             FILE_SIZE.to_owned(),
             READ_HEADER.to_owned(),
@@ -1069,6 +1148,567 @@ impl Instance {
     }
 }
 
+/// Wait, at most ten seconds, until `flag` is set.
+async fn wait_for(flag: &AtomicBool) {
+    let deadline = tokio::time::Instant::now() + SECONDS;
+    while !flag.load(Ordering::SeqCst) {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the run never started"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// The upload answers once the Asset and its goal commit; the worker
+/// carries the goal out afterwards.
+mod goal_worker {
+    use super::*;
+
+    impl Instance {
+        /// The state of the goal of the version `version`.
+        async fn goal_state(&self, version: &str) -> String {
+            let mut conn = PgConnection::connect_with(&self.db.options).await.unwrap();
+            sqlx::query_scalar(
+                "SELECT state FROM public.processing_goals WHERE asset_version_id = $1::uuid",
+            )
+            .bind(version)
+            .fetch_one(&mut conn)
+            .await
+            .unwrap()
+        }
+    }
+
+    fn blocking() -> (Blocking, Arc<AtomicBool>, Arc<AtomicBool>) {
+        let (started, release) = (Arc::default(), Arc::<AtomicBool>::default());
+        let operator = Blocking {
+            started: Arc::clone(&started),
+            release: Arc::clone(&release),
+        };
+        (operator, started, release)
+    }
+
+    #[tokio::test]
+    async fn goal_worker_the_upload_answers_while_its_first_run_has_not_ended() {
+        let (operator, started, release) = blocking();
+        let instance = Instance::with_library(running_first(operator)).await;
+        let response = instance.upload("nebula.png", PNG).await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        assert!(!release.load(Ordering::SeqCst));
+        let asset = json(response).await["asset"].clone();
+        assert_eq!(asset["preview_url"], Value::Null);
+        assert_eq!(asset["processing"], "pending");
+        wait_for(&started).await;
+        instance
+            .eventually(
+                "SELECT count(*) = 1 FROM public.operation_runs \
+                 WHERE operator_id = 'test.block' AND status = 'running'",
+            )
+            .await;
+        release.store(true, Ordering::SeqCst);
+        instance.settle().await;
+        let version = asset["current_version_id"].as_str().unwrap();
+        assert_eq!(instance.goal_state(version).await, "satisfied");
+        let id = asset["id"].as_str().unwrap();
+        let mut facets = instance.facets_of(id).await;
+        // The test Operator's own value follows the image pack's.
+        let own = facets.as_array_mut().unwrap().pop().unwrap();
+        assert_eq!(own["name"], "test.size");
+        assert_eq!(facets, upload_facets(PNG.len()));
+    }
+
+    #[tokio::test]
+    async fn goal_worker_a_goal_waits_while_another_runs_and_is_read_with_no_facets() {
+        let (operator, started, release) = blocking();
+        let instance = Instance::with_library(running_first(operator)).await;
+        let (_, first) = {
+            let response = instance.upload("nebula.png", PNG).await;
+            let asset = json(response).await["asset"].clone();
+            (asset["id"].clone(), asset["current_version_id"].clone())
+        };
+        wait_for(&started).await;
+        let response = instance.upload("m42.jpg", JPEG).await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let asset = json(response).await["asset"].clone();
+        let (id, second) = (
+            asset["id"].as_str().unwrap(),
+            asset["current_version_id"].as_str().unwrap(),
+        );
+        assert_eq!(asset["processing"], "pending");
+        assert_eq!(instance.goal_state(second).await, "pending");
+        let read = instance
+            .get(&format!("/api/assets/{id}"), Some(&instance.cookie))
+            .await;
+        let read = json(read).await["asset"].clone();
+        assert_eq!(read["facets"], serde_json::json!([]));
+        assert_eq!(read["preview_url"], Value::Null);
+        assert_eq!(read["processing"], "pending");
+        release.store(true, Ordering::SeqCst);
+        instance.settle().await;
+        let first = first.as_str().unwrap();
+        assert_eq!(instance.goal_state(first).await, "satisfied");
+        assert_eq!(instance.goal_state(second).await, "satisfied");
+        // The second goal's first run started once the first goal ended.
+        instance
+            .eventually(&format!(
+                "SELECT (SELECT min(started_at) FROM public.operation_runs \
+                         WHERE asset_version_id = '{second}') >= \
+                        (SELECT max(ended_at) FROM public.operation_runs \
+                         WHERE asset_version_id = '{first}')"
+            ))
+            .await;
+    }
+
+    #[tokio::test]
+    async fn goal_worker_carries_out_a_goal_with_three_runs_each_for_the_goal_and_its_user() {
+        let instance = Instance::new().await;
+        let (id, version) = instance.uploaded_ids("nebula.png", PNG).await;
+        assert_eq!(instance.goal_state(&version).await, "satisfied");
+        let mut conn = PgConnection::connect_with(&instance.db.options)
+            .await
+            .unwrap();
+        let runs: Vec<(String, String, String, bool)> = sqlx::query_as(
+            "SELECT r.operator_id, r.status, u.username, r.goal_id = g.id \
+             FROM public.operation_runs r \
+             JOIN public.users u ON u.id = r.actor_user_id \
+             JOIN public.processing_goals g ON g.asset_version_id = r.asset_version_id \
+             WHERE r.asset_version_id = $1::uuid ORDER BY r.started_at",
+        )
+        .bind(&version)
+        .fetch_all(&mut conn)
+        .await
+        .unwrap();
+        let expected: Vec<_> = [FILE_SIZE, READ_HEADER, MAKE_PREVIEW]
+            .into_iter()
+            .map(|operator| {
+                (
+                    operator.to_owned(),
+                    "succeeded".to_owned(),
+                    "sam".to_owned(),
+                    true,
+                )
+            })
+            .collect();
+        assert_eq!(runs, expected);
+        let read = instance
+            .get(&format!("/api/assets/{id}"), Some(&instance.cookie))
+            .await;
+        let read = json(read).await["asset"].clone();
+        assert_eq!(read["facets"], upload_facets(PNG.len()));
+        assert_eq!(read["preview_url"], format!("/api/assets/{id}/preview"));
+    }
+}
+
+/// The processing state in every Asset answer.
+mod processing_state {
+    use super::*;
+    use tiff::{Image, Tiff};
+
+    /// An 8-bit CMYK TIFF of 800 by 600, whose preview run fails.
+    fn cmyk_tiff() -> Vec<u8> {
+        Tiff::classic(vec![Image::chunky(
+            800,
+            600,
+            8,
+            4,
+            5,
+            vec![40; 800 * 600 * 4],
+        )])
+        .bytes()
+    }
+
+    /// 1,000 bytes that start with the JPEG signature and hold no readable
+    /// frame header.
+    fn start_of_a_jpeg() -> Vec<u8> {
+        let mut bytes =
+            b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00".to_vec();
+        bytes.resize(1_000, 0);
+        bytes
+    }
+
+    impl Instance {
+        pub(super) async fn read_asset(&self, id: &str) -> Value {
+            let response = self
+                .get(&format!("/api/assets/{id}"), Some(&self.cookie))
+                .await;
+            assert_eq!(response.status(), StatusCode::OK);
+            json(response).await["asset"].clone()
+        }
+    }
+
+    #[tokio::test]
+    async fn processing_the_201_body_is_pending_and_the_list_and_read_follow_the_goal() {
+        let instance = Instance::new().await;
+        let response = instance.upload("nebula.png", PNG).await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let uploaded = json(response).await["asset"].clone();
+        assert_eq!(uploaded["processing"], "pending");
+        assert_eq!(uploaded["preview_url"], Value::Null);
+        assert!(uploaded.get("processing_messages").is_none(), "{uploaded}");
+        instance.settle().await;
+        let listed = json(instance.list().await).await["assets"][0].clone();
+        assert_eq!(listed["processing"], "satisfied");
+        assert!(listed.get("processing_messages").is_none(), "{listed}");
+        let id = uploaded["id"].as_str().unwrap();
+        let read = instance.read_asset(id).await;
+        assert_eq!(read["processing"], "satisfied");
+        assert_eq!(read["processing_messages"], serde_json::json!([]));
+    }
+
+    #[tokio::test]
+    async fn processing_a_failed_preview_run_reads_needs_attention_with_its_reason() {
+        let instance = Instance::new().await;
+        let (id, _) = instance.uploaded_ids("cmyk.tif", &cmyk_tiff()).await;
+        let read = instance.read_asset(&id).await;
+        assert_eq!(read["processing"], "needs_attention");
+        assert_eq!(
+            read["processing_messages"],
+            serde_json::json!(["the TIFF image type is not supported"])
+        );
+        assert_eq!(read["preview_url"], Value::Null);
+        let facts: Vec<_> = read["facets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|facet| facet["name"] != "image.file-size")
+            .map(|facet| (facet["name"].clone(), facet["value"].clone()))
+            .collect();
+        assert_eq!(
+            facts,
+            [
+                (serde_json::json!("image.height"), serde_json::json!(600)),
+                (serde_json::json!("image.width"), serde_json::json!(800)),
+            ]
+        );
+        let listed = json(instance.list().await).await["assets"][0].clone();
+        assert_eq!(listed["processing"], "needs_attention");
+        assert_eq!(listed["preview_url"], Value::Null);
+        assert!(listed.get("processing_messages").is_none(), "{listed}");
+    }
+
+    #[tokio::test]
+    async fn processing_two_failed_runs_read_both_messages_in_run_order() {
+        let instance = Instance::new().await;
+        let (id, _) = instance.uploaded_ids("m31.jpg", &start_of_a_jpeg()).await;
+        let read = instance.read_asset(&id).await;
+        assert_eq!(read["processing"], "needs_attention");
+        assert_eq!(
+            read["processing_messages"],
+            serde_json::json!([
+                "the JPEG header could not be read",
+                "the JPEG image could not be decoded"
+            ])
+        );
+    }
+
+    #[tokio::test]
+    async fn processing_a_repeat_upload_answers_409_with_the_goals_state_and_changes_no_goal() {
+        let instance = Instance::new().await;
+        let (id, version) = instance.uploaded_ids("nebula.png", PNG).await;
+        let response = instance.upload("m31-final.png", PNG).await;
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let found = json(response).await["asset"].clone();
+        assert_eq!(found["id"], id);
+        assert_eq!(found["name"], "nebula.png");
+        assert_eq!(found["preview_url"], format!("/api/assets/{id}/preview"));
+        assert_eq!(found["processing"], "satisfied");
+
+        let (cmyk, cmyk_version) = instance.uploaded_ids("cmyk.tif", &cmyk_tiff()).await;
+        let runs = |version: &str| {
+            format!(
+                "SELECT count(*) FROM public.operation_runs WHERE asset_version_id = '{version}'"
+            )
+        };
+        let before = instance.count(&runs(&cmyk_version)).await;
+        let response = instance.upload("again.tif", &cmyk_tiff()).await;
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let found = json(response).await["asset"].clone();
+        assert_eq!(found["id"], cmyk);
+        assert_eq!(found["preview_url"], Value::Null);
+        assert_eq!(found["processing"], "needs_attention");
+        instance.settle().await;
+        assert_eq!(instance.count(&runs(&cmyk_version)).await, before);
+        assert_eq!(instance.count(&runs(&version)).await, 3);
+        let goals = instance
+            .count("SELECT count(*) FROM public.processing_goals")
+            .await;
+        assert_eq!(goals, 2);
+        assert_eq!(
+            instance.read_asset(&cmyk).await["processing"],
+            "needs_attention"
+        );
+    }
+}
+
+/// What each start does with the goals and runs a stopped server left.
+mod restart {
+    use super::*;
+    use tiff::{Image, Tiff};
+
+    const STOPPED: &str = "the server stopped before the run ended";
+
+    fn rgb_tiff() -> Vec<u8> {
+        Tiff::classic(vec![Image::rgb8(800, 600, |x, y| {
+            [(x % 256) as u8, (y % 256) as u8, 90]
+        })])
+        .bytes()
+    }
+
+    fn cmyk_tiff() -> Vec<u8> {
+        Tiff::classic(vec![Image::chunky(
+            800,
+            600,
+            8,
+            4,
+            5,
+            vec![40; 800 * 600 * 4],
+        )])
+        .bytes()
+    }
+
+    /// One run of the version `version`: Operator, status, reason, whether
+    /// it names a user, and whether it names the version's goal.
+    type RunRow = (String, String, Option<String>, bool, bool);
+
+    impl Instance {
+        async fn runs_of(&self, version: &str) -> Vec<RunRow> {
+            let mut conn = PgConnection::connect_with(&self.db.options).await.unwrap();
+            sqlx::query_as(
+                "SELECT r.operator_id, r.status, r.reason, r.actor_user_id IS NOT NULL, \
+                 r.goal_id IS NOT DISTINCT FROM g.id \
+                 FROM public.operation_runs r \
+                 LEFT JOIN public.processing_goals g ON g.asset_version_id = r.asset_version_id \
+                 WHERE r.asset_version_id = $1::uuid ORDER BY r.started_at, r.id",
+            )
+            .bind(version)
+            .fetch_all(&mut conn)
+            .await
+            .unwrap()
+        }
+
+        /// The state, messages and user of the version's goal.
+        async fn goal_of(&self, version: &str) -> (String, Vec<String>, Option<i64>) {
+            let mut conn = PgConnection::connect_with(&self.db.options).await.unwrap();
+            sqlx::query_as(
+                "SELECT state, messages, actor_user_id FROM public.processing_goals \
+                 WHERE asset_version_id = $1::uuid",
+            )
+            .bind(version)
+            .fetch_one(&mut conn)
+            .await
+            .unwrap()
+        }
+    }
+
+    fn ran(operator: &str, status: &str, reason: Option<&str>, user: bool) -> RunRow {
+        (
+            operator.to_owned(),
+            status.to_owned(),
+            reason.map(str::to_owned),
+            user,
+            true,
+        )
+    }
+
+    #[tokio::test]
+    async fn restart_a_run_a_stopped_server_left_running_fails_and_its_goal_runs_again() {
+        let scratch = Dir::new();
+        let (launches, release) = (scratch.0.join("launches"), scratch.0.join("release"));
+        let script = format!(
+            "echo launched >> '{}'; while [ ! -f '{}' ]; do sleep 0.05; done; exec cat",
+            launches.display(),
+            release.display()
+        );
+        let stalled = Arc::new(WorkerRunner::new(WorkerCommand {
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), script.into(), "worker".into()],
+        }));
+        let mut instance =
+            Instance::with_library(move |library| library.with_previews(stalled)).await;
+        let response = instance.upload("m42.tif", &rgb_tiff()).await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let asset = json(response).await["asset"].clone();
+        let (id, version) = (
+            asset["id"].as_str().unwrap(),
+            asset["current_version_id"].as_str().unwrap(),
+        );
+        instance
+            .eventually(
+                "SELECT count(*) = 1 FROM public.operation_runs \
+                 WHERE operator_id = 'image.make-preview' AND status = 'running'",
+            )
+            .await;
+        instance.restart(|library| library).await;
+        // The stopped server's helper may now end: nothing records its run.
+        std::fs::write(&release, b"").unwrap();
+        instance.settle().await;
+        assert_eq!(
+            instance.runs_of(version).await,
+            [
+                ran(FILE_SIZE, "succeeded", None, true),
+                ran(READ_HEADER, "succeeded", None, true),
+                ran(MAKE_PREVIEW, "failed", Some(STOPPED), true),
+                ran(MAKE_PREVIEW, "succeeded", None, true),
+            ]
+        );
+        assert_eq!(instance.goal_of(version).await.0, "satisfied");
+        let read = instance.read_asset(id).await;
+        assert_eq!(read["processing"], "satisfied");
+        assert_eq!(read["preview_url"], format!("/api/assets/{id}/preview"));
+    }
+
+    #[tokio::test]
+    async fn restart_runs_a_goal_that_needs_attention_again() {
+        let mut instance = Instance::new().await;
+        let (id, version) = instance.uploaded_ids("cmyk.tif", &cmyk_tiff()).await;
+        assert_eq!(instance.goal_of(&version).await.0, "needs_attention");
+        instance.restart(|library| library).await;
+        instance.settle().await;
+        let previews: Vec<_> = instance
+            .runs_of(&version)
+            .await
+            .into_iter()
+            .filter(|run| run.0 == MAKE_PREVIEW)
+            .collect();
+        let unsupported = Some("the TIFF image type is not supported");
+        assert_eq!(
+            previews,
+            [
+                ran(MAKE_PREVIEW, "failed", unsupported, true),
+                ran(MAKE_PREVIEW, "failed", unsupported, true),
+            ]
+        );
+        assert_eq!(instance.runs_of(&version).await.len(), 4);
+        let read = instance.read_asset(&id).await;
+        assert_eq!(read["processing"], "needs_attention");
+        assert_eq!(
+            read["processing_messages"],
+            serde_json::json!(["the TIFF image type is not supported"])
+        );
+    }
+
+    #[tokio::test]
+    async fn restart_leaves_a_satisfied_goal_and_repeats_none_of_its_runs() {
+        let mut instance = Instance::new().await;
+        let (_, version) = instance.uploaded_ids("nebula.png", PNG).await;
+        let before = instance.runs_of(&version).await;
+        assert_eq!(before.len(), 3);
+        instance.restart(|library| library).await;
+        instance.settle().await;
+        assert_eq!(instance.runs_of(&version).await, before);
+        assert_eq!(instance.goal_of(&version).await.0, "satisfied");
+    }
+
+    #[tokio::test]
+    async fn restart_gives_an_image_saved_before_goals_a_goal_that_reuses_its_file_size() {
+        let mut instance = Instance::with_library(|library| {
+            library.with_goal_operators(vec![FILE_SIZE.to_owned()])
+        })
+        .await;
+        let (id, version) = instance.uploaded_ids("nebula.png", PNG).await;
+        // As a database from before goals: the run names no goal, and the
+        // version has none.
+        instance
+            .execute(
+                "UPDATE public.operation_runs SET goal_id = NULL; \
+                 DELETE FROM public.processing_goals;",
+            )
+            .await;
+        instance.restart(|library| library).await;
+        instance.settle().await;
+        let (state, messages, user) = instance.goal_of(&version).await;
+        assert_eq!(
+            (state.as_str(), messages, user),
+            ("satisfied", vec![], None)
+        );
+        let runs = instance.runs_of(&version).await;
+        let file_size = (
+            FILE_SIZE.to_owned(),
+            "succeeded".to_owned(),
+            None,
+            true,
+            false,
+        );
+        assert_eq!(
+            runs,
+            [
+                file_size,
+                ran(READ_HEADER, "succeeded", None, false),
+                ran(MAKE_PREVIEW, "succeeded", None, false),
+            ]
+        );
+        let read = instance.read_asset(&id).await;
+        assert_eq!(read["facets"], upload_facets(PNG.len()));
+        assert_eq!(read["preview_url"], format!("/api/assets/{id}/preview"));
+        assert_eq!(read["processing"], "satisfied");
+    }
+
+    #[tokio::test]
+    async fn restart_without_storage_blocks_a_pending_goal_until_storage_returns() {
+        let mut instance = Instance::new().await;
+        // The worker stops before it takes the goal, so it stays pending.
+        instance.library.as_ref().unwrap().stop_worker();
+        let response = instance.upload("nebula.png", PNG).await;
+        let asset = json(response).await["asset"].clone();
+        let (id, version) = (
+            asset["id"].as_str().unwrap().to_owned(),
+            asset["current_version_id"].as_str().unwrap().to_owned(),
+        );
+        assert_eq!(instance.goal_of(&version).await.0, "pending");
+        instance.restart_without_storage().await;
+        instance.settle().await;
+        assert_eq!(instance.goal_of(&version).await.0, "blocked");
+        assert!(instance.runs_of(&version).await.is_empty());
+        assert_eq!(instance.read_asset(&id).await["processing"], "blocked");
+        assert!(
+            instance.logged().contains(
+                &"1 processing goals are blocked: this server has no managed storage".to_owned()
+            ),
+            "{:?}",
+            instance.logged()
+        );
+        instance.restart(|library| library).await;
+        instance.settle().await;
+        assert_eq!(instance.goal_of(&version).await.0, "satisfied");
+        assert_eq!(instance.runs_of(&version).await.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn restart_a_goal_whose_runs_could_not_be_recorded_ends_satisfied_at_the_next_start() {
+        let mut instance = Instance::new().await;
+        instance
+            .execute(
+                "CREATE FUNCTION public.refuse() RETURNS trigger LANGUAGE plpgsql \
+                 AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$; \
+                 CREATE TRIGGER refuse BEFORE INSERT ON public.operation_runs \
+                 FOR EACH ROW EXECUTE FUNCTION public.refuse();",
+            )
+            .await;
+        let (id, version) = instance.uploaded_ids("nebula.png", PNG).await;
+        assert_eq!(instance.goal_of(&version).await.0, "running");
+        for operator in [FILE_SIZE, READ_HEADER, MAKE_PREVIEW] {
+            let prefix = format!("{operator} run not recorded for asset {id}:");
+            assert!(
+                instance
+                    .logged()
+                    .iter()
+                    .any(|line| line.starts_with(&prefix)),
+                "{prefix} {:?}",
+                instance.logged()
+            );
+        }
+        assert_eq!(instance.list().await.status(), StatusCode::OK);
+        assert_eq!(instance.read_asset(&id).await["processing"], "running");
+        instance
+            .execute("DROP TRIGGER refuse ON public.operation_runs; DROP FUNCTION public.refuse();")
+            .await;
+        instance.restart(|library| library).await;
+        instance.settle().await;
+        assert_eq!(instance.goal_of(&version).await.0, "satisfied");
+        assert_eq!(instance.runs_of(&version).await.len(), 3);
+    }
+}
+
 mod upload_disconnect {
     use super::*;
 
@@ -1123,16 +1763,12 @@ mod upload_disconnect {
         }))
         .await;
         let upload = instance.start_upload(PNG);
-        let deadline = tokio::time::Instant::now() + SECONDS;
-        while !started.load(Ordering::SeqCst) {
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "the run never started"
-            );
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        upload.abort();
-        assert!(upload.await.unwrap_err().is_cancelled());
+        wait_for(&started).await;
+        // The upload answered without waiting for the run; then the client
+        // goes away.
+        let response = upload.await.unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED);
+        drop(response);
         let later_runs: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM public.operation_runs \
              WHERE operator_id IN ('image.measure-file-size', 'image.read-header')",
@@ -1229,12 +1865,18 @@ mod list {
     #[tokio::test]
     async fn list_after_upload_shows_the_committed_entry() {
         let instance = Instance::new().await;
-        let uploaded = json(instance.upload("nebula.jpg", JPEG).await).await["asset"].clone();
+        let mut expected = json(instance.upload("nebula.jpg", JPEG).await).await["asset"].clone();
+        // The list follows the goal, which the worker may take at any time
+        // after the answer: list it once the goal is satisfied.
+        instance.settle().await;
+        let id = expected["id"].as_str().unwrap().to_owned();
+        expected["preview_url"] = serde_json::json!(format!("/api/assets/{id}/preview"));
+        expected["processing"] = serde_json::json!("satisfied");
         let response = instance.list().await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(
             json(response).await["assets"],
-            serde_json::json!([uploaded])
+            serde_json::json!([expected])
         );
     }
 
@@ -1307,9 +1949,10 @@ mod original {
     };
 
     impl Instance {
-        /// Upload `bytes` and answer the new Asset's id and object path.
+        /// Upload `bytes`, wait for its goal to be carried out, and answer
+        /// the new Asset's id and object path.
         async fn uploaded(&self, name: &str, bytes: &[u8]) -> (String, PathBuf) {
-            let response = self.upload(name, bytes).await;
+            let response = self.upload_settled(name, bytes).await;
             assert_eq!(response.status(), StatusCode::CREATED);
             let id = json(response).await["asset"]["id"]
                 .as_str()
@@ -1514,24 +2157,12 @@ mod original {
 
     #[tokio::test]
     async fn original_whose_read_fails_midway_is_a_failed_transfer() {
-        let db = TestDatabase::new();
-        let storage = Dir::new();
-        let root = StorageRoot::new(&storage.0).unwrap();
-        let (database, paired, _) =
-            initialize_with_storage(db.options.clone(), SECONDS, SECONDS, &root)
-                .await
-                .unwrap();
-        let objects = ObjectStore::open(&root, paired).unwrap();
-        let library = Library::new(Some(objects)).with_original_reader(Arc::new(|_file| {
-            Box::new(FailsAfter(PNG[..20].to_vec())) as Box<dyn Read + Send>
-        }));
-        let app = app_with_library(
-            database,
-            AllowedOrigins::default(),
-            Tuning::default(),
-            library,
-        );
-        let instance = Instance::signed_in(db, Some(storage), app).await;
+        let instance = Instance::with_library(|library| {
+            library.with_original_reader(Arc::new(|_file| {
+                Box::new(FailsAfter(PNG[..20].to_vec())) as Box<dyn Read + Send>
+            }))
+        })
+        .await;
         let (id, _) = instance.uploaded("nebula.png", PNG).await;
         let before = instance.library_rows().await;
         let response = instance.original(&id).await;
@@ -1664,7 +2295,7 @@ mod original {
     #[tokio::test]
     async fn preview_route_of_a_generic_png_preview_streams_it_as_image_png() {
         let instance = Instance::with_library(running(PngPreviews)).await;
-        let response = instance.upload("nebula.png", PNG).await;
+        let response = instance.upload_settled("nebula.png", PNG).await;
         assert_eq!(response.status(), StatusCode::CREATED);
         let id = json(response).await["asset"]["id"]
             .as_str()
@@ -1793,6 +2424,9 @@ mod original {
                  INSERT INTO public.asset_versions (id, asset_id, content_hash, byte_size, \
                  media_type, source_id, source_version, ingested_at) VALUES ('{version}', \
                  '{asset}', '{}', 4, 'image/png', 'image.manual-upload', '0.1.0', now()); \
+                 INSERT INTO public.processing_goals (id, asset_version_id, goal, state, \
+                 queued_at, updated_at) VALUES (gen_random_uuid(), '{version}', 'processed', \
+                 'pending', now(), now()); \
                  COMMIT;",
                 "a".repeat(64)
             ))
@@ -2003,7 +2637,7 @@ mod get_asset {
     #[tokio::test]
     async fn get_asset_wraps_the_list_entry_with_its_facets() {
         let instance = Instance::new().await;
-        instance.upload("nebula.png", PNG).await;
+        instance.upload_settled("nebula.png", PNG).await;
         let listed = json(instance.list().await).await["assets"][0].clone();
         let response = instance.read(listed["id"].as_str().unwrap()).await;
         assert_eq!(response.status(), StatusCode::OK);
@@ -2013,9 +2647,12 @@ mod get_asset {
         let mut asset = body["asset"].clone();
         assert!(asset["facets"].is_array());
         assert_eq!(asset["media_type"], "image/png");
-        asset.as_object_mut().unwrap().remove("facets");
-        asset.as_object_mut().unwrap().remove("media_type");
+        assert_eq!(asset["processing_messages"], serde_json::json!([]));
+        for field in ["facets", "media_type", "processing_messages"] {
+            asset.as_object_mut().unwrap().remove(field);
+        }
         assert_eq!(asset, listed);
+        assert_eq!(listed["processing"], "satisfied");
     }
 
     impl Instance {
@@ -2077,7 +2714,12 @@ mod get_asset {
     #[tokio::test]
     async fn get_asset_returns_the_file_size_without_provenance() {
         let instance = Instance::new().await;
-        let uploaded = json(instance.upload("nebula.png", &png_of_size(1_234_567)).await).await;
+        let uploaded = json(
+            instance
+                .upload_settled("nebula.png", &png_of_size(1_234_567))
+                .await,
+        )
+        .await;
         let response = instance
             .read(uploaded["asset"]["id"].as_str().unwrap())
             .await;
@@ -2090,9 +2732,8 @@ mod get_asset {
 
     #[tokio::test]
     async fn get_asset_with_no_facets_has_an_empty_list() {
-        let instance =
-            Instance::with_library(|library| library.with_upload_operators(vec![])).await;
-        let uploaded = json(instance.upload("nebula.png", PNG).await).await;
+        let instance = Instance::with_library(|library| library.with_goal_operators(vec![])).await;
+        let uploaded = json(instance.upload_settled("nebula.png", PNG).await).await;
         let response = instance
             .read(uploaded["asset"]["id"].as_str().unwrap())
             .await;
@@ -2108,9 +2749,8 @@ mod get_asset {
     /// unit; a value of another version is not.
     #[tokio::test]
     async fn get_asset_orders_facets_and_reads_each_with_its_own_schema() {
-        let instance =
-            Instance::with_library(|library| library.with_upload_operators(vec![])).await;
-        let uploaded = json(instance.upload("nebula.png", PNG).await).await;
+        let instance = Instance::with_library(|library| library.with_goal_operators(vec![])).await;
+        let uploaded = json(instance.upload_settled("nebula.png", PNG).await).await;
         let asset = uploaded["asset"]["id"].as_str().unwrap().to_owned();
         let version = uploaded["asset"]["current_version_id"]
             .as_str()
@@ -2247,13 +2887,19 @@ mod upload_run {
         }
     }
 
-    /// Upload `nebula.png` to a server whose upload runs `script`; check the
-    /// 201 and its body against the library list; answer the Asset's id.
+    /// Upload `nebula.png` to a server whose goal runs `script`; check the
+    /// 201, wait for the goal, and check the body against the library
+    /// list; answer the Asset's id.
     async fn uploaded(instance: &Instance) -> String {
         let response = instance.upload("nebula.png", PNG).await;
         assert_eq!(response.status(), StatusCode::CREATED);
-        let body = json(response).await;
-        let listed = json(instance.list().await).await["assets"].clone();
+        let mut body = json(response).await;
+        assert_eq!(body["asset"]["processing"], "pending");
+        instance.settle().await;
+        let mut listed = json(instance.list().await).await["assets"].clone();
+        // Only the goal's state moved on since the answer.
+        listed[0].as_object_mut().unwrap().remove("processing");
+        body["asset"].as_object_mut().unwrap().remove("processing");
         assert_eq!(listed, serde_json::json!([body["asset"]]));
         body["asset"]["id"].as_str().unwrap().to_owned()
     }
@@ -2352,7 +2998,7 @@ mod upload_run {
                  FOR EACH ROW EXECUTE FUNCTION public.refuse_update();",
             )
             .await;
-        let response = instance.upload("nebula.png", PNG).await;
+        let response = instance.upload_settled("nebula.png", PNG).await;
         assert_eq!(response.status(), StatusCode::CREATED);
         let id = json(response).await["asset"]["id"]
             .as_str()
@@ -2561,13 +3207,14 @@ mod preview_upload {
     }
 
     #[tokio::test]
-    async fn upload_of_an_8_bit_rgb_tiff_answers_201_with_its_preview() {
+    async fn upload_of_an_8_bit_rgb_tiff_gets_its_preview() {
         let instance = Instance::new().await;
         let response = instance.upload("m31.tif", &rgb_tiff(800, 600)).await;
         assert_eq!(response.status(), StatusCode::CREATED);
         let asset = json(response).await["asset"].clone();
         let id = asset["id"].as_str().unwrap();
-        assert_eq!(asset["preview_url"], format!("/api/assets/{id}/preview"));
+        assert_eq!(asset["preview_url"], Value::Null);
+        instance.settle().await;
         let sam = uploader(&instance).await;
         let previews: Vec<_> = runs_in_order(&instance)
             .await
@@ -2585,6 +3232,10 @@ mod preview_upload {
         )
         .await;
         assert_eq!(read["asset"]["media_type"], "image/tiff");
+        assert_eq!(
+            read["asset"]["preview_url"],
+            format!("/api/assets/{id}/preview")
+        );
         let facts: Vec<(String, i64)> = read["asset"]["facets"]
             .as_array()
             .unwrap()
@@ -2615,7 +3266,7 @@ mod preview_upload {
         ] {
             let instance = Instance::new().await;
             assert_eq!(
-                instance.upload(name, &bytes).await.status(),
+                instance.upload_settled(name, &bytes).await.status(),
                 StatusCode::CREATED
             );
             let operators: Vec<(String, String)> = runs_in_order(&instance)
@@ -2635,7 +3286,7 @@ mod preview_upload {
     #[tokio::test]
     async fn upload_of_nebula_png_gets_a_jpeg_preview_with_no_runs_of_its_own() {
         let instance = Instance::new().await;
-        instance.upload("nebula.png", PNG).await;
+        instance.upload_settled("nebula.png", PNG).await;
         let mut conn = PgConnection::connect_with(&instance.db.options)
             .await
             .unwrap();
@@ -2684,6 +3335,9 @@ mod preview_upload {
         assert_eq!(response.status(), StatusCode::CREATED);
         let first = json(response).await["asset"].clone();
         assert_eq!(first["preview_url"], Value::Null);
+        instance.settle().await;
+        let listed = json(instance.list().await).await["assets"][0].clone();
+        assert_eq!(listed["preview_url"], Value::Null);
         let preview = runs_in_order(&instance)
             .await
             .into_iter()
@@ -2696,14 +3350,16 @@ mod preview_upload {
         let again = instance.upload("again.tif", &cmyk_tiff()).await;
         assert_eq!(again.status(), StatusCode::CONFLICT);
         let found = json(again).await["asset"].clone();
-        assert_eq!(found, first);
+        assert_eq!(found, listed);
+        assert_eq!(found["id"], first["id"]);
         assert_eq!(found["preview_url"], Value::Null);
     }
 
     #[tokio::test]
     async fn upload_of_the_same_bytes_again_runs_nothing_and_answers_the_first_preview_url() {
         let instance = Instance::new().await;
-        let first = json(instance.upload("nebula.png", PNG).await).await["asset"].clone();
+        instance.upload_settled("nebula.png", PNG).await;
+        let first = json(instance.list().await).await["assets"][0].clone();
         let runs = instance
             .count("SELECT count(*) FROM public.operation_runs")
             .await;
@@ -2773,7 +3429,7 @@ mod preview_upload {
             registry.register_source(Box::new(FitsOnly));
             library
                 .with_registry(registry)
-                .with_upload_operators(Vec::new())
+                .with_goal_operators(Vec::new())
         })
         .await;
         let response = instance.upload("nebula.png", PNG).await;
@@ -2793,7 +3449,7 @@ mod preview_upload {
     }
 
     #[tokio::test]
-    async fn upload_previews_overlap_one_at_a_time() {
+    async fn upload_previews_run_one_at_a_time() {
         let scratch = Dir::new();
         let launches = scratch.0.join("launches");
         let release = scratch.0.join("release");
@@ -2810,7 +3466,9 @@ mod preview_upload {
         }));
         let shared = runner.clone();
         let instance = Instance::with_library(move |library| library.with_previews(shared)).await;
-        let first = instance.start_upload(PNG);
+        // Neither upload waits for a preview.
+        let first = instance.upload("nebula.png", PNG).await;
+        assert_eq!(first.status(), StatusCode::CREATED);
         let deadline = tokio::time::Instant::now() + SECONDS;
         while lines(&launches) < 1 {
             assert!(
@@ -2819,29 +3477,28 @@ mod preview_upload {
             );
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        let second = instance.start_upload(JPEG);
-        // The second upload's other runs end; its preview waits for the slot.
-        instance
-            .eventually(
-                "SELECT count(*) = 2 FROM public.operation_runs \
-                 WHERE operator_id = 'image.read-header' AND status <> 'running'",
-            )
-            .await;
+        let second = instance.upload("nebula.jpg", JPEG).await;
+        assert_eq!(second.status(), StatusCode::CREATED);
+        // The second goal waits for the first: none of its runs starts.
         tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(
+            instance
+                .count("SELECT count(*) FROM public.operation_runs WHERE operator_id = 'image.read-header'")
+                .await,
+            1
+        );
         assert_eq!(
             runner.copies_begun(),
             1,
             "the second preview copied its input"
         );
         assert_eq!(lines(&launches), 1, "the second helper launched");
-        assert!(!second.is_finished());
         std::fs::write(&release, b"").unwrap();
-        let first = first.await.unwrap();
-        assert_eq!(first.status(), StatusCode::CREATED);
-        assert!(json(first).await["asset"]["preview_url"].is_string());
-        let second = second.await.unwrap();
-        assert_eq!(second.status(), StatusCode::CREATED);
-        assert!(json(second).await["asset"]["preview_url"].is_string());
+        instance.settle().await;
+        let listed = json(instance.list().await).await;
+        for entry in listed["assets"].as_array().unwrap() {
+            assert!(entry["preview_url"].is_string(), "{entry}");
+        }
         assert_eq!(runner.copies_begun(), 2);
         assert_eq!(lines(&launches), 2);
     }

@@ -100,7 +100,8 @@ impl Fixture {
             RunRequest {
                 operator_id: "test.op".into(),
                 asset_version_id: version.version.id,
-                actor: self.nova,
+                goal_id: None,
+                actor: Some(self.nova),
             },
             cancelled,
         )

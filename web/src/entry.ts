@@ -2,9 +2,35 @@
 export interface Entry {
   id: string;
   name: string;
+  // The version the entry describes. A preview belongs to one version.
+  currentVersionId: string;
   originalUrl: string;
   // The address the image shows from: its preview, or else its original.
   imageUrl: string;
+  // Its processing state, as the server sends it.
+  processing: ProcessingState;
+  // The word for that state.
+  state: ProcessingWord;
+}
+
+// The word the screens show for each processing state the server sends.
+const PROCESSING_WORDS = {
+  pending: "Pending",
+  running: "Running",
+  blocked: "Blocked",
+  satisfied: "Done",
+  needs_attention: "Needs attention",
+} as const;
+
+export type ProcessingState = keyof typeof PROCESSING_WORDS;
+export type ProcessingWord = (typeof PROCESSING_WORDS)[ProcessingState];
+
+// The word for a `processing` value, or null when it is not one of the
+// five states the server sends.
+export function processingWordOf(value: unknown): ProcessingWord | null {
+  return typeof value === "string" && Object.hasOwn(PROCESSING_WORDS, value)
+    ? PROCESSING_WORDS[value as ProcessingState]
+    : null;
 }
 
 // An original is always fetched from this server's API, never from an
@@ -41,10 +67,15 @@ export function toEntry(item: unknown): Entry | null {
   }
   const imageUrl = imageUrlOf(item.id, item.preview_url);
   if (imageUrl === null) return null;
+  const state = processingWordOf(item.processing);
+  if (state === null) return null;
   return {
     id: item.id,
     name: item.name,
+    currentVersionId: item.current_version_id,
     originalUrl: item.original_url,
     imageUrl,
+    processing: item.processing as ProcessingState,
+    state,
   };
 }

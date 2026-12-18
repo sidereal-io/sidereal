@@ -165,6 +165,7 @@ describe("useUpload", () => {
               current_version_id: "v1",
               original_url: "/api/assets/a1/original",
               preview_url: null,
+              processing: "satisfied",
             },
           },
           { status: 409 },
@@ -178,6 +179,79 @@ describe("useUpload", () => {
       ]);
     });
     expect(result.current.saved).toBe(0);
+  });
+
+  it.each([
+    ["satisfied", "/api/assets/a1/preview"],
+    ["needs_attention", null],
+    ["pending", null],
+  ])(
+    "keeps the found Asset's name from a 409 whose processing is %s",
+    async (processing, previewUrl) => {
+      const found = deferred();
+      stubUploads(found);
+      const { result } = renderHook(() => useUpload(vi.fn(), live()));
+      act(() => {
+        result.current.send([png()]);
+      });
+      await act(async () => {
+        found.answer(
+          Response.json(
+            {
+              asset: {
+                id: "a1",
+                kind: "image",
+                name: "nebula.png",
+                current_version_id: "v1",
+                original_url: "/api/assets/a1/original",
+                preview_url: previewUrl,
+                processing,
+              },
+            },
+            { status: 409 },
+          ),
+        );
+        await found.promise;
+      });
+      await waitFor(() => {
+        expect(result.current.lines).toEqual([
+          { name: "m31.png", kind: "found", existing: "nebula.png" },
+        ]);
+      });
+    },
+  );
+
+  it("names no Asset from a 409 whose processing state it does not know", async () => {
+    const found = deferred();
+    stubUploads(found);
+    const { result } = renderHook(() => useUpload(vi.fn(), live()));
+    act(() => {
+      result.current.send([png()]);
+    });
+    await act(async () => {
+      found.answer(
+        Response.json(
+          {
+            asset: {
+              id: "a1",
+              kind: "image",
+              name: "nebula.png",
+              current_version_id: "v1",
+              original_url: "/api/assets/a1/original",
+              preview_url: null,
+              processing: "finished",
+            },
+          },
+          { status: 409 },
+        ),
+      );
+      await found.promise;
+    });
+    await waitFor(() => {
+      expect(result.current.lines).toEqual([
+        { name: "m31.png", kind: "found", existing: null },
+      ]);
+    });
   });
 
   it("reports a lost session when the upload answers 401", async () => {

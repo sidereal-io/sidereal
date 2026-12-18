@@ -6,6 +6,7 @@ let sockets: FakeWebSocket[];
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 let fetch: ReturnType<typeof vi.fn<Fetch>>;
 const onSignedOut = vi.fn();
+const feed = { opened: vi.fn(), message: vi.fn() };
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -13,6 +14,8 @@ beforeEach(() => {
   fetch = vi.fn<Fetch>(() => Promise.reject(new TypeError("network error")));
   vi.stubGlobal("fetch", fetch);
   onSignedOut.mockReset();
+  feed.opened.mockReset();
+  feed.message.mockReset();
 });
 
 afterEach(() => {
@@ -42,14 +45,14 @@ describe("eventsUrl", () => {
 
 describe("watchSession", () => {
   it("opens one socket to /api/events on the page's origin", () => {
-    watchSession(onSignedOut);
+    watchSession(onSignedOut, feed);
     expect(sockets.map((socket) => socket.url)).toEqual([
       `ws://${location.host}/api/events`,
     ]);
   });
 
   it("calls onSignedOut on a 1008 close and opens nothing more", async () => {
-    watchSession(onSignedOut);
+    watchSession(onSignedOut, feed);
     lastSocket().serverClose(1008);
     await vi.advanceTimersByTimeAsync(120_000);
     expect(onSignedOut).toHaveBeenCalledOnce();
@@ -58,7 +61,7 @@ describe("watchSession", () => {
   });
 
   it("closes the socket when stopped, and nothing fires after", async () => {
-    const stop = watchSession(onSignedOut);
+    const stop = watchSession(onSignedOut, feed);
     const socket = lastSocket();
     stop();
     expect(socket.closed).toBe(true);
@@ -82,7 +85,7 @@ describe("watchSession", () => {
 
   it("asks GET /api/session 5 s after another close, and reopens on a 200", async () => {
     answerSession(200);
-    watchSession(onSignedOut);
+    watchSession(onSignedOut, feed);
     lastSocket().serverClose(1006);
     await vi.advanceTimersByTimeAsync(4_999);
     expect(fetch).not.toHaveBeenCalled();
@@ -96,7 +99,7 @@ describe("watchSession", () => {
 
   it("calls onSignedOut when the ask answers 401", async () => {
     answerSession(401);
-    watchSession(onSignedOut);
+    watchSession(onSignedOut, feed);
     lastSocket().serverClose(1006);
     await vi.advanceTimersByTimeAsync(5_000);
     expect(onSignedOut).toHaveBeenCalledOnce();
@@ -107,7 +110,7 @@ describe("watchSession", () => {
 
   it("asks again 5 s after any other answer or a network error", async () => {
     answerSession(503, undefined, 200);
-    watchSession(onSignedOut);
+    watchSession(onSignedOut, feed);
     lastSocket().serverClose(1011);
     await vi.advanceTimersByTimeAsync(5_000);
     expect(fetch).toHaveBeenCalledTimes(1);
@@ -122,7 +125,7 @@ describe("watchSession", () => {
 
   it("closes a socket silent for 60 s, then asks 5 s later", async () => {
     answerSession(200);
-    watchSession(onSignedOut);
+    watchSession(onSignedOut, feed);
     const silent = lastSocket();
     await vi.advanceTimersByTimeAsync(59_999);
     expect(silent.closed).toBe(false);
@@ -136,7 +139,7 @@ describe("watchSession", () => {
   });
 
   it("keeps a socket that gets a heartbeat every 30 s", async () => {
-    watchSession(onSignedOut);
+    watchSession(onSignedOut, feed);
     const socket = lastSocket();
     for (let beat = 0; beat < 6; beat++) {
       await vi.advanceTimersByTimeAsync(30_000);
@@ -156,7 +159,7 @@ describe("watchSession", () => {
         answer = resolve;
       });
     });
-    const stop = watchSession(onSignedOut);
+    const stop = watchSession(onSignedOut, feed);
     lastSocket().serverClose(1006);
     await vi.advanceTimersByTimeAsync(5_000);
     expect(fetch).toHaveBeenCalledOnce();
@@ -169,11 +172,55 @@ describe("watchSession", () => {
   });
 
   it("clears the wait to ask when stopped", async () => {
-    const stop = watchSession(onSignedOut);
+    const stop = watchSession(onSignedOut, feed);
     lastSocket().serverClose(1006);
     stop();
     await vi.advanceTimersByTimeAsync(120_000);
     expect(fetch).not.toHaveBeenCalled();
     expect(sockets).toHaveLength(1);
+  });
+
+  it("reports each socket's opening, the reopened one included", async () => {
+    answerSession(200);
+    watchSession(onSignedOut, feed);
+    expect(feed.opened).not.toHaveBeenCalled();
+    lastSocket().open();
+    expect(feed.opened).toHaveBeenCalledOnce();
+    lastSocket().serverClose(1006);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(sockets).toHaveLength(2);
+    expect(feed.opened).toHaveBeenCalledOnce();
+    lastSocket().open();
+    expect(feed.opened).toHaveBeenCalledTimes(2);
+  });
+
+  it("passes each message's data on, and the message keeps the socket", async () => {
+    watchSession(onSignedOut, feed);
+    const socket = lastSocket();
+    await vi.advanceTimersByTimeAsync(59_000);
+    socket.receive('{"type":"asset"}');
+    expect(feed.message).toHaveBeenCalledExactlyOnceWith('{"type":"asset"}');
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(socket.closed).toBe(false);
+  });
+
+  it("reports nothing from a socket after it stops", () => {
+    const stop = watchSession(onSignedOut, feed);
+    const socket = lastSocket();
+    stop();
+    socket.open();
+    socket.receive('{"type":"asset"}');
+    expect(feed.opened).not.toHaveBeenCalled();
+    expect(feed.message).not.toHaveBeenCalled();
+  });
+
+  it("reports nothing from a socket it let go of after 60 s of silence", async () => {
+    watchSession(onSignedOut, feed);
+    const silent = lastSocket();
+    await vi.advanceTimersByTimeAsync(60_000);
+    silent.open();
+    silent.receive('{"type":"asset"}');
+    expect(feed.opened).not.toHaveBeenCalled();
+    expect(feed.message).not.toHaveBeenCalled();
   });
 });

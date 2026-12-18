@@ -306,6 +306,10 @@ images carry the page, and nothing else competes with them.
 - **The filename sits under each image,** `spacing-12` below it, in the mono
   face at `font-size-14`, `line-height-20` and `font-weight-400`, in
   `color-text-body`. It is the image's only label.
+- **The processing state follows the name,** `spacing-4` below it, as one
+  word: `Pending`, `Running`, `Blocked`, `Done` or `Needs attention`. It is
+  body-sm text in `color-text-secondary`, with no status color. It shows the
+  state as of the list's last load.
 - **Upload is one primary button.** It opens the file picker, and choosing
   files starts their upload at once.
 - **Every other state is one quiet line of `color-text-secondary` text** under
@@ -329,7 +333,7 @@ it holds the name and the facts.
   username and Sign out. The asset page has no Upload button and shows no
   upload status.
 - **These rules hold while the image is collapsed,** the page's usual state:
-  the top bar, the column, the name and the facts. While the image is
+  the top bar, the column, the name, the facts and the `Processing` line. While the image is
   expanded, the page shows only the image viewer; [Image viewer](#image-viewer)
   says what shows then.
 - **Below the top bar there are only the image and the column,** with a
@@ -366,6 +370,14 @@ it holds the name and the facts.
   it is. Every version
   has a media type, so the line shows even when no facets are recorded, and
   the facts are never empty.
+- **The `Processing` line sits `spacing-12` under the facts,** in the fact-line
+  style, with its own hairline rules: the label `Processing` on the left and
+  one word on the right, `Pending`, `Running`, `Blocked`, `Done` or
+  `Needs attention`. It shows the state as of the page's last load.
+- **When processing needs attention, each message follows the `Processing`
+  line,** in order, as literal text: body-sm in `color-text-secondary`,
+  `spacing-4` apart. In any other state there is no message. Like the facts,
+  the line and its messages hide while the image is expanded.
 - **An image that cannot display keeps its name and facts.** Its 3:2 frame
   shows `This image could not be displayed.` in `color-text-secondary` inside a
   `color-border-hairline` edge, as in the Library.

@@ -2,11 +2,13 @@
 //!
 //! Core mints every id and records the hash it computed. This module finds
 //! the original that already holds a set of bytes, or creates an original
-//! with its first version, and reads originals back with their previews; it
-//! offers no way to change or delete a version. A derived Asset, such as a
-//! preview, is read only as the preview of its original (ADR-018).
+//! with its first version and its processing goal, and reads originals back
+//! with their previews and the state of one goal; it offers no way to
+//! change or delete a version. A derived Asset, such as a preview, is read
+//! only as the preview of its original (ADR-018).
 use crate::{
     database::{Database, DatabaseError},
+    goals::{self, GoalState},
     ingest::Ingested,
 };
 use sidereal_plugin_abi::Accepted;
@@ -24,6 +26,11 @@ pub struct AssetRecord {
     pub version: VersionRecord,
     /// Whether the current version has a preview.
     pub has_preview: bool,
+    /// The state of the current version's goal that the query named.
+    pub processing: GoalState,
+    /// That goal's messages, in order: the reasons of the runs that failed
+    /// when it needs attention, and none in any other state.
+    pub processing_messages: Vec<String>,
 }
 
 /// One immutable Asset version.
@@ -46,6 +53,9 @@ pub(crate) struct NewVersion<'a> {
     pub accepted: &'a Accepted,
     pub content_hash: &'a str,
     pub byte_size: u64,
+    /// The goal recorded for a new version, and who asked for it.
+    pub goal: &'a str,
+    pub actor: Option<i64>,
 }
 
 /// The first key of the transaction lock that serializes uploads of the
@@ -74,20 +84,32 @@ const PREVIEW: &str = "LEFT JOIN LATERAL ( \
      WHERE l.input_version_id = v.id AND l.role = 'preview' \
      ORDER BY r.ended_at DESC, r.id DESC LIMIT 1) p ON true";
 
-/// Every original with its current version and whether that version has a
-/// preview. Callers add conditions with `AND`.
+/// Every original with its current version, whether that version has a
+/// preview, and the state and messages of its goal named `$1`. Callers bind
+/// the goal name first and add conditions with `AND`.
 fn select() -> String {
     format!(
         "SELECT a.id, a.kind, a.name, a.current_version_id, v.id, v.content_hash, v.byte_size, \
          v.media_type, v.source_id, v.source_version, {INGESTED_AT}, \
-         p.output_version_id IS NOT NULL \
+         p.output_version_id IS NOT NULL, g.state, g.messages \
          FROM public.assets a \
          JOIN public.asset_versions v ON v.asset_id = a.id AND v.id = a.current_version_id \
-         {PREVIEW} WHERE a.origin = 'source'"
+         {PREVIEW} \
+         LEFT JOIN public.processing_goals g ON g.asset_version_id = v.id AND g.goal = $1 \
+         WHERE a.origin = 'source'"
     )
 }
 
-fn record(row: &PgRow) -> Result<AssetRecord, sqlx::Error> {
+/// One row of `select`. An original with no goal, or a goal in a state core
+/// never writes, is a damaged database: ingest records every original's
+/// goal, and start recovery gives one to each original saved before goals.
+fn record(row: &PgRow) -> Result<AssetRecord, DatabaseError> {
+    let state: Option<String> = row.try_get(12)?;
+    let processing = state
+        .as_deref()
+        .and_then(GoalState::parse)
+        .ok_or(DatabaseError::Schema)?;
+    let processing_messages: Option<Vec<String>> = row.try_get(13)?;
     Ok(AssetRecord {
         id: row.try_get(0)?,
         kind: row.try_get(1)?,
@@ -95,6 +117,8 @@ fn record(row: &PgRow) -> Result<AssetRecord, sqlx::Error> {
         current_version_id: row.try_get(3)?,
         version: version_at(row, 4)?,
         has_preview: row.try_get(11)?,
+        processing,
+        processing_messages: processing_messages.unwrap_or_default(),
     })
 }
 
@@ -112,25 +136,30 @@ fn version_at(row: &PgRow, first: usize) -> Result<VersionRecord, sqlx::Error> {
 }
 
 impl Database {
-    /// Every committed original, oldest first, then by id.
-    pub async fn assets(&self) -> Result<Vec<AssetRecord>, DatabaseError> {
+    /// Every committed original, oldest first, then by id, with the state
+    /// of its goal named `goal`. An original with no such goal is
+    /// [`DatabaseError::Schema`].
+    pub async fn assets(&self, goal: &str) -> Result<Vec<AssetRecord>, DatabaseError> {
         let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "{} ORDER BY v.ingested_at, a.id",
             select()
         )))
+        .bind(goal)
         .fetch_all(self.pool())
         .await?;
-        Ok(rows.iter().map(record).collect::<Result<_, _>>()?)
+        rows.iter().map(record).collect()
     }
 
-    /// One committed original, when it exists. A derived Asset's id reads as
-    /// missing.
-    pub async fn asset(&self, id: Uuid) -> Result<Option<AssetRecord>, DatabaseError> {
-        let row = sqlx::query(sqlx::AssertSqlSafe(format!("{} AND a.id = $1", select())))
+    /// One committed original, when it exists, with the state of its goal
+    /// named `goal`. A derived Asset's id reads as missing; an original with
+    /// no such goal is [`DatabaseError::Schema`].
+    pub async fn asset(&self, id: Uuid, goal: &str) -> Result<Option<AssetRecord>, DatabaseError> {
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!("{} AND a.id = $2", select())))
+            .bind(goal)
             .bind(id)
             .fetch_optional(self.pool())
             .await?;
-        Ok(row.as_ref().map(record).transpose()?)
+        row.as_ref().map(record).transpose()
     }
 
     /// The preview version of the original `asset_id`'s current version,
@@ -152,9 +181,11 @@ impl Database {
     }
 
     /// Find the Asset with a version of `new`'s bytes, or else insert a new
-    /// Asset and its first version, in one transaction. The current-version
-    /// check runs at commit, so neither new row exists alone. A found Asset
-    /// is left as it is; `new.name` is used only for a new one.
+    /// Asset, its first version and that version's `pending` goal
+    /// `new.goal`, asked for by `new.actor`, in one transaction. The
+    /// current-version check runs at commit, so no new row exists alone. A
+    /// found Asset and its goal are left as they are; `new.name` is used
+    /// only for a new one.
     pub(crate) async fn find_or_create_asset(
         &self,
         new: NewVersion<'_>,
@@ -186,7 +217,8 @@ impl Database {
         .fetch_optional(&mut *tx)
         .await?;
         if let Some(asset) = existing {
-            let row = sqlx::query(sqlx::AssertSqlSafe(format!("{} AND a.id = $1", select())))
+            let row = sqlx::query(sqlx::AssertSqlSafe(format!("{} AND a.id = $2", select())))
+                .bind(new.goal)
                 .bind(asset)
                 .fetch_one(&mut *tx)
                 .await?;
@@ -219,7 +251,9 @@ impl Database {
         .bind(&new.accepted.provenance.source_version)
         .execute(&mut *tx)
         .await?;
-        let row = sqlx::query(sqlx::AssertSqlSafe(format!("{} AND a.id = $1", select())))
+        goals::insert_pending(&mut tx, version, new.goal, new.actor).await?;
+        let row = sqlx::query(sqlx::AssertSqlSafe(format!("{} AND a.id = $2", select())))
+            .bind(new.goal)
             .bind(asset)
             .fetch_one(&mut *tx)
             .await?;

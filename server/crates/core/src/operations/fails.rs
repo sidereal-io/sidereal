@@ -295,12 +295,42 @@ async fn an_operator_that_deletes_its_input_stores_nothing_and_publishes_no_prev
     .await;
     let reason = fixture.failed_reason().await;
     assert_eq!(outcome, RunOutcome::Failed(reason.clone()));
-    assert!(
-        reason.starts_with("the stored object could not be opened: "),
-        "{reason}"
-    );
+    assert_eq!(reason, "the stored object could not be opened");
     assert!(fixture.values().await.is_empty());
     fixture.assert_no_preview().await;
+}
+
+static RAN_WITHOUT_OBJECT: AtomicBool = AtomicBool::new(false);
+
+#[tokio::test]
+async fn a_stored_object_that_cannot_be_opened_gives_a_fixed_reason_with_no_path() {
+    let fixture = Fixture::new(|r| {
+        r.declare_facet(count("test.size"));
+        r.register_operator(op(&["test.size"], |c| {
+            RAN_WITHOUT_OBJECT.store(true, Ordering::SeqCst);
+            size(c)
+        }));
+    })
+    .await;
+    let version = fixture.version(b"abc").await;
+    let path = fixture.object(&version.version.content_hash);
+    std::fs::remove_file(&path).unwrap();
+    let outcome = fixture.run(&version).await.unwrap();
+    assert_eq!(
+        outcome,
+        RunOutcome::Failed("the stored object could not be opened".into())
+    );
+    let reason = fixture.failed_reason().await;
+    assert_eq!(reason, "the stored object could not be opened");
+    let root = fixture.temp.path.to_str().unwrap();
+    assert!(!reason.contains(root), "{reason} names the root");
+    assert!(!reason.contains('/'), "{reason} holds a path");
+    assert!(!reason.contains(&version.version.content_hash[..8]));
+    assert!(
+        !RAN_WITHOUT_OBJECT.load(Ordering::SeqCst),
+        "the operator ran"
+    );
+    assert!(fixture.values().await.is_empty());
 }
 
 #[test]

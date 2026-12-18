@@ -96,6 +96,7 @@
 }
 
 .library-name {
+  display: block;
   margin-top: var(--sr-spacing-12);
   overflow: hidden;
   color: var(--sr-color-text-body);
@@ -105,4 +106,15 @@
   font-weight: var(--sr-font-weight-400);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* The processing state, as one quiet word under the name. */
+.library-state {
+  display: block;
+  margin-top: var(--sr-spacing-4);
+  color: var(--sr-color-text-secondary);
+  font-family: var(--sr-font-family-sans);
+  font-size: var(--sr-font-size-12);
+  line-height: var(--sr-line-height-18);
+  font-weight: var(--sr-font-weight-400);
 }

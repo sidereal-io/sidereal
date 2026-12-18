@@ -1,5 +1,6 @@
 //! Read `sidereal.toml`, check the web and storage roots, then initialize
-//! PostgreSQL and pair storage, before binding any HTTP listener.
+//! PostgreSQL, pair storage and recover unfinished processing goals, before
+//! binding any HTTP listener.
 use sidereal_core::{
     database::{initialize, initialize_with_storage},
     storage::objects::ObjectStore,
@@ -15,6 +16,7 @@ use sidereal_server::{
         settings::{read_reference, Settings},
         storage_root, web_root, DatabaseConfig, ServerArgs, UsageError, SERVER_USAGE,
     },
+    processing::recover,
     storage::cleanup_lines,
     with_trusted_proxies, with_web_root, Library, Log, Tuning,
 };
@@ -94,6 +96,15 @@ async fn run(config_file: &Path) -> Result<(), Box<dyn std::error::Error>> {
         }
         None => (initialize(options, startup, migration).await?, None),
     };
+    // Before the server answers: runs a stopped server left `running` are
+    // recorded failed, and every unfinished goal goes back in the queue, or
+    // is blocked when there is no managed storage. A server that cannot
+    // write these rows cannot carry out goals either.
+    let library = Library::new(objects);
+    if let Err(error) = recover(&database, &library, &Log::default()).await {
+        database.close().await;
+        return Err(format!("processing goals could not be recovered: {error}").into());
+    }
     if relay(&database, Log::default()).await.is_err() {
         database.close().await;
         return Err(
@@ -125,7 +136,7 @@ async fn run(config_file: &Path) -> Result<(), Box<dyn std::error::Error>> {
                 database.clone(),
                 allowed_origins,
                 Tuning::default(),
-                Library::new(objects),
+                library,
             ),
             web_root.as_deref(),
         ),

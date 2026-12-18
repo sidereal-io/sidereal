@@ -31,27 +31,31 @@ Persisted version bytes and their descriptive record SHALL be immutable.
 
 `GET /api/assets` SHALL return 200 with a JSON `assets` array of committed
 originals. Each entry SHALL include `id`, `kind`, `name`,
-`current_version_id`, `original_url` and `preview_url`. The `preview_url`
-SHALL be `/api/assets/<id>/preview` when the Asset's current version has a
-preview, and `null` when it has none. The list SHALL NOT include a derived
-Asset, a staging file or an unreferenced stored object. A database failure
-SHALL return 503 rather than an empty library.
+`current_version_id`, `original_url`, `preview_url` and `processing`. The
+`preview_url` SHALL be `/api/assets/<id>/preview` when the Asset's current
+version has a preview, and `null` when it has none. The list SHALL NOT
+include a derived Asset, a staging file or an unreferenced stored object. A
+database failure SHALL return 503, not an empty library.
 
 #### Scenario: Empty library
 - **WHEN** a signed-in administrator lists a library with no Assets
 - **THEN** the response is 200 with `{"assets":[]}`
 
 #### Scenario: List after upload
-- **WHEN** Nova lists the library after uploading `nebula.jpg`, whose preview run succeeded
-- **THEN** the response includes its persisted name and identities, a URL for its original bytes and a URL for its preview
+- **WHEN** Nova lists the library after uploading `nebula.jpg`, whose goal is `satisfied`
+- **THEN** the response includes its persisted name and identities, a URL for its original bytes, a URL for its preview and `processing` `satisfied`
 
 #### Scenario: The list holds originals only
 - **WHEN** Nova lists the library after uploading `nebula.png` and `m42.tif`, whose preview runs both succeeded
 - **THEN** the `assets` array holds exactly two entries, `nebula.png` and `m42.tif`, and no entry for either preview
 
 #### Scenario: An Asset with no preview
-- **WHEN** Nova lists the library, which holds `m31.png`, saved before this change
-- **THEN** the entry for `m31.png` has `preview_url` `null`
+- **WHEN** Nova lists the library, which holds `m31.png`, saved before this change, whose goal is `pending`
+- **THEN** the entry for `m31.png` has `preview_url` `null` and `processing` `pending`
+
+#### Scenario: An Asset whose goal needs attention
+- **WHEN** Nova lists the library, which holds `cmyk.tif`, whose preview run failed
+- **THEN** the entry for `cmyk.tif` has `preview_url` `null` and `processing` `needs_attention`, and holds no message
 
 #### Scenario: Database unavailable
 - **WHEN** a list request passes the session check but PostgreSQL becomes unavailable before the library query
@@ -131,15 +135,16 @@ SHALL be served through the public web-file fallback.
 
 `GET /api/assets/{id}` SHALL return 200 with a JSON body of the form
 `{"asset": {…}}`. The `asset` object SHALL hold the same fields as a
-library list entry, `preview_url` included, plus `media_type`, the media
-type of the Asset's current version, and a `facets` array. A library list
-entry and the upload response SHALL NOT hold `media_type`. An id that no
-Asset has, the id of a derived Asset, or an id that is not well formed
-SHALL return 404. A database failure SHALL return 503.
+library list entry, plus `media_type` (that of its current
+version), a `facets` array and a `processing_messages` array. A
+library list entry and the upload response SHALL NOT hold
+`media_type` or `processing_messages`. An id that no Asset has, the id of a
+derived Asset, or an id that is not well formed SHALL return 404. A
+database failure SHALL return 503.
 
 #### Scenario: The body wraps the Asset
-- **WHEN** a signed-in administrator reads the Asset of `nebula.png`
-- **THEN** the response is 200, its body has one field, `asset`, and `asset` holds the `id`, `kind`, `name`, `current_version_id`, `original_url` and `preview_url` that the library list gives for that Asset, the `media_type` `image/png`, and a `facets` array
+- **WHEN** a signed-in administrator reads the Asset of `nebula.png`, whose goal is `satisfied`
+- **THEN** the response is 200, its body has one field, `asset`, and `asset` holds the `id`, `kind`, `name`, `current_version_id`, `original_url`, `preview_url` and `processing` that the library list gives for that Asset, the `media_type` `image/png`, a `facets` array, and `processing_messages` `[]`
 
 #### Scenario: A JPEG's media type
 - **WHEN** a signed-in administrator reads the Asset of `nebula.jpg`
@@ -155,7 +160,7 @@ SHALL return 404. A database failure SHALL return 503.
 
 #### Scenario: The list and the upload keep their shape
 - **WHEN** a signed-in administrator uploads `nebula.png` and then lists the library
-- **THEN** neither the 201 body nor the library list entry for that Asset holds `media_type`
+- **THEN** neither the 201 body nor the library list entry for that Asset holds `media_type` or `processing_messages`
 
 #### Scenario: Unknown or malformed id
 - **WHEN** a signed-in administrator reads an id that no Asset has, or the id `not-an-id`
@@ -307,3 +312,60 @@ Every preview response that carries file bytes (status 200) SHALL send
 #### Scenario: Preview response headers
 - **WHEN** Nova retrieves the preview of an accepted TIFF
 - **THEN** the response has Content-Type `image/jpeg`, `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`
+
+### Requirement: An Asset's answer carries its processing state
+
+The `processing` field of a library list entry, an upload answer and an
+Asset read SHALL be the state of the current version's processing goal:
+`pending`, `running`, `blocked`, `satisfied` or `needs_attention`. An Asset
+read's `processing_messages` SHALL hold that goal's messages, in order, as
+text: one for each run that failed when the goal is `needs_attention`, and
+none in any other state.
+
+#### Scenario: A goal that needs attention
+- **WHEN** a signed-in administrator reads the Asset of `cmyk.tif`, whose preview run failed with the reason `the TIFF image type is not supported`
+- **THEN** the response is 200, its `asset.processing` is `needs_attention` and its `asset.processing_messages` is `["the TIFF image type is not supported"]`
+
+### Requirement: An Asset message carries the Asset's list entry
+
+An Asset message SHALL be the text message `{"type":"asset","asset":{…}}` on the events socket. Its `asset` object SHALL hold the same fields, with the same meanings, as the Asset's entry in `GET /api/assets`: `id`, `kind`, `name`, `current_version_id`, `original_url`, `preview_url` and `processing`. It SHALL hold the entry as PostgreSQL holds it when the server reads it for the message. A message SHALL be about an original only, never about a derived Asset.
+
+#### Scenario: A message holds the list's fields
+- **WHEN** Sam has the socket open, and Nova uploads `nebula.png`
+- **THEN** the socket receives a message whose `type` is `asset` and whose `asset` holds exactly the fields `id`, `kind`, `name`, `current_version_id`, `original_url`, `preview_url` and `processing`, with `name` `nebula.png`
+
+#### Scenario: No message names a preview
+- **WHEN** Sam has the socket open, and Nova uploads `m42.tif`, whose preview run succeeds
+- **THEN** every Asset message the socket receives has the `id` of `m42.tif`, and none has the id of its preview
+
+### Requirement: Every open socket gets each Asset message in read order
+
+The server SHALL send each Asset message to every open events socket, in the order in which it read the messages' entries from PostgreSQL. It SHALL read each entry after the change that the message announces has committed. Neither the upload's answer nor the worker SHALL wait for that read or that send. A socket sends each message only after its session check, and closes when it misses one, as the instance-access capability says.
+
+#### Scenario: Two sockets get the same message
+- **WHEN** Sam has two sockets open, and Nova uploads `nebula.png`
+- **THEN** each socket receives an Asset message whose `asset.name` is `nebula.png`
+
+#### Scenario: The last message matches the list
+- **WHEN** Sam has the socket open, Nova uploads `nebula.png`, the socket receives within 5 seconds an Asset message for it with `processing` `satisfied`, and Sam then lists the library
+- **THEN** the last message the socket received for that Asset has an `asset` equal to the list's entry for `nebula.png`, with `processing` `satisfied` and `preview_url` `/api/assets/<id>/preview`
+
+### Requirement: A new original is announced on the events socket
+
+When ingest reports that a first upload committed a new original and its goal, the server SHALL send that Asset's message, even when the client that sent the upload goes away before the answer. A repeat upload answered 409, a refused upload and an upload that ends in an error SHALL send no message of their own, even when the error came after the commit landed. Such an Asset appears with the worker's `running` message, when the worker claims its goal, or with the next list load.
+
+#### Scenario: A first upload
+- **WHEN** Sam has the socket open, and Nova uploads `nebula.png` to an empty library and the server answers 201
+- **THEN** the socket receives an Asset message whose `asset.name` is `nebula.png` and whose `asset.id` is the 201 body's `asset.id`
+
+#### Scenario: The client that uploads goes away
+- **WHEN** Sam has the socket open, the worker is busy with another Asset's goal and stays busy until the test releases it, the `assets` table is locked in a mode that allows reads and blocks inserts, Nova's upload of `nebula.png` is sent, and its request is cancelled while the upload's insert waits on the lock, after which the lock is released
+- **THEN** within 5 seconds the socket receives an Asset message whose `asset.name` is `nebula.png` and whose `asset.processing` is `pending`, which only the upload sends, because the busy worker cannot yet claim that goal
+
+#### Scenario: A repeat upload
+- **WHEN** Sam has the socket open, a host's goal names first a test Operator that does not end until the test releases it, the worker is busy with the goal of `m31.jpg`, Nova uploads `nebula.png` and the server answers 201, the socket receives an Asset message for `nebula.png` with `processing` `pending`, the test then releases the Operator for `m31.jpg`, the socket receives a message for `nebula.png` with `processing` `running`, the test then releases the Operator for `nebula.png`, the socket receives a message for `nebula.png` with `processing` `satisfied`, and Nova then uploads the same bytes of `nebula.png` again and the server answers 409
+- **THEN** the socket receives no Asset message within 2 seconds of the answer
+
+#### Scenario: A refused upload
+- **WHEN** Sam has the socket open, and Nova uploads a text file and the server answers 415
+- **THEN** the socket receives no Asset message within 2 seconds of the answer
