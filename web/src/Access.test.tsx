@@ -922,6 +922,20 @@ describe("Access", () => {
         ([url, init]) => url === "/api/session" && !init?.method,
       ).length;
 
+    // shouldAdvanceTime lets the fake clock run on with real time, so on a
+    // busy machine a check at a fixed fake time can come after the ask.
+    // Record when each ask goes out on that clock instead.
+    function sessionAskTimes(fetch: ReturnType<typeof stubServer>) {
+      const times: number[] = [];
+      const answer = fetch.getMockImplementation();
+      if (!answer) throw new Error("the stub server has no answers");
+      fetch.mockImplementation((input, init) => {
+        if (input === "/api/session" && !init?.method) times.push(Date.now());
+        return answer(input, init);
+      });
+      return times;
+    }
+
     const theSocket = () => {
       expect(sockets).toHaveLength(1);
       const socket = sockets.at(0);
@@ -929,10 +943,20 @@ describe("Access", () => {
       return socket;
     };
 
+    // findByRole resolves once the button is in the DOM, but React opens or
+    // closes the socket later, in an effect. On a busy machine the test
+    // would check the socket before that effect runs, so let React finish
+    // its pending effects first.
+    async function findSettled(...query: Parameters<typeof screen.findByRole>) {
+      const element = await screen.findByRole(...query);
+      await act(async () => {});
+      return element;
+    }
+
     async function showingSam(answers: Record<string, Answer>) {
       const fetch = stubServer(answers);
       render(<Access />);
-      await screen.findByRole("button", { name: "Sign out" });
+      await findSettled("button", { name: "Sign out" });
       return fetch;
     }
 
@@ -944,14 +968,14 @@ describe("Access", () => {
       render(<Access />);
       expect(sockets).toHaveLength(0);
       await submit("Sign in");
-      await screen.findByRole("button", { name: "Sign out" });
+      await findSettled("button", { name: "Sign out" });
       expect(theSocket().url).toBe(`ws://${location.host}/api/events`);
     });
 
     it("opens no socket while signed out", async () => {
       stubServer(signedOut);
       render(<Access />);
-      await screen.findByRole("button", { name: "Sign in" });
+      await findSettled("button", { name: "Sign in" });
       await vi.advanceTimersByTimeAsync(120_000);
       expect(sockets).toHaveLength(0);
     });
@@ -960,7 +984,7 @@ describe("Access", () => {
       await showingSam({ ...signedIn });
       const socket = theSocket();
       fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
-      await screen.findByRole("button", { name: "Sign in" });
+      await findSettled("button", { name: "Sign in" });
       expect(socket.closed).toBe(true);
       await vi.advanceTimersByTimeAsync(120_000);
       expect(sockets).toHaveLength(1);
@@ -971,7 +995,7 @@ describe("Access", () => {
       act(() => {
         theSocket().serverClose(1008);
       });
-      await screen.findByRole("button", { name: "Sign in" });
+      await findSettled("button", { name: "Sign in" });
       expect(button("Sign out")).toBeNull();
       expect(document.querySelector(".access-message")).toBeNull();
       await vi.advanceTimersByTimeAsync(120_000);
@@ -980,16 +1004,19 @@ describe("Access", () => {
 
     it("keeps showing sam after another close, and reopens on a 200", async () => {
       const fetch = await showingSam({ ...signedIn });
+      const asks = sessionAskTimes(fetch);
+      let closedAt = 0;
       act(() => {
+        closedAt = Date.now();
         theSocket().serverClose(1006);
       });
-      await vi.advanceTimersByTimeAsync(4_999);
-      expect(sessionAsks(fetch)).toBe(1);
       screen.getByText("sam");
-      await vi.advanceTimersByTimeAsync(1);
+      await vi.advanceTimersByTimeAsync(5_000);
       await waitFor(() => {
         expect(sockets).toHaveLength(2);
       });
+      expect(asks).toHaveLength(1);
+      expect(asks.at(0)).toBeGreaterThanOrEqual(closedAt + 5_000);
       screen.getByText("sam");
     });
 
@@ -1001,7 +1028,7 @@ describe("Access", () => {
         theSocket().serverClose(1006);
       });
       await vi.advanceTimersByTimeAsync(5_000);
-      await screen.findByRole("button", { name: "Sign in" });
+      await findSettled("button", { name: "Sign in" });
       expect(sockets).toHaveLength(1);
     });
 
@@ -1042,7 +1069,7 @@ describe("Access", () => {
       });
       await vi.advanceTimersByTimeAsync(2_000);
       fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
-      await screen.findByRole("button", { name: "Sign in" });
+      await findSettled("button", { name: "Sign in" });
       await vi.advanceTimersByTimeAsync(120_000);
       expect(sessionAsks(fetch)).toBe(1);
       expect(sockets).toHaveLength(1);
