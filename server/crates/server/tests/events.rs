@@ -878,15 +878,23 @@ mod asset_messages {
         assert_dropped_after_messages(&mut socket).await;
     }
 
+    /// Hold `LOCK TABLE <table> IN ACCESS EXCLUSIVE MODE` in another
+    /// transaction until the connection drops.
+    async fn lock(db: &TestDatabase, table: &str) -> PgConnection {
+        let mut locker = PgConnection::connect_with(&db.options).await.unwrap();
+        sqlx::raw_sql(AssertSqlSafe(format!(
+            "BEGIN; LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE"
+        )))
+        .execute(&mut locker)
+        .await
+        .unwrap();
+        locker
+    }
+
     /// Hold `LOCK TABLE public.sessions IN ACCESS EXCLUSIVE MODE` in another
     /// transaction until the connection drops.
     async fn lock_sessions(db: &TestDatabase) -> PgConnection {
-        let mut locker = PgConnection::connect_with(&db.options).await.unwrap();
-        sqlx::raw_sql("BEGIN; LOCK TABLE public.sessions IN ACCESS EXCLUSIVE MODE")
-            .execute(&mut locker)
-            .await
-            .unwrap();
-        locker
+        lock(db, "public.sessions").await
     }
 
     /// instance-access "A session check that stalls".
@@ -962,28 +970,37 @@ mod asset_messages {
         let served = served(&db, LATE).await;
         let mut socket = served.open().await.unwrap();
         let opened = Instant::now();
-        // Each client message runs a session check. The pool hands out its
-        // idle connections in turn, and holds at most five, so ten checks
-        // prepare the check's statement on each of them. A check that must
-        // still prepare it would let the second lock in between the prepare
-        // and the read, and stall.
-        for _ in 0..10 {
-            socket.send(Message::text("warm")).await.unwrap();
-        }
-        // The check before the Asset message starts a second before the tick
-        // and waits behind the first lock.
+        // The order of the two session checks comes from the operational
+        // pool, which holds five connections and hands them out first come,
+        // first served. PostgreSQL's lock queue cannot give it: a waiting
+        // statement whose cached plan goes stale lets its lock go and asks
+        // again, behind whoever came later.
+        //
+        // Four reads of the library wait behind a lock on public.assets and
+        // hold four of the five connections until the test ends.
+        let _assets = lock(&db, "public.assets").await;
+        let mut reads: Vec<_> = (0..4).map(|_| read_assets(&served)).collect();
+        until_waiting_on(&db, "public.assets", 4).await;
+        // The check before the Asset message takes the fifth connection. It
+        // starts a second before the tick and waits behind the lock on
+        // public.sessions.
         tokio::time::sleep_until(opened + Duration::from_secs(3)).await;
-        let mut first = lock_sessions(&db).await;
+        let mut sessions = lock_sessions(&db).await;
         served.library.announcer().send(notice("held"));
         until_waiting(&db, 1).await;
-        // The second lock waits behind that check, and so holds the
-        // heartbeat's check once the first lock goes.
-        let second = tokio::spawn(lock_sessions_owned(db.options.clone()));
-        until_waiting(&db, 2).await;
+        // A fifth read queues for a connection. The heartbeat's check, which
+        // starts only once the check before the message ends, queues behind
+        // it.
+        reads.push(read_assets(&served));
         // The check before the message ends past the tick, which was due 4
-        // seconds after the open, and finds the session alive.
+        // seconds after the open, and finds the session alive. Its
+        // connection goes to the fifth read, which waits on public.assets,
+        // so the heartbeat's check waits for a connection until its limit.
         tokio::time::sleep_until(opened + Duration::from_millis(5500)).await;
-        sqlx::raw_sql("ROLLBACK").execute(&mut first).await.unwrap();
+        sqlx::raw_sql("ROLLBACK")
+            .execute(&mut sessions)
+            .await
+            .unwrap();
         let (frames, ending) = frames_to_end(&mut socket, Duration::from_secs(5)).await;
         let ended = Instant::now();
         assert!(
@@ -998,18 +1015,18 @@ mod asset_messages {
             "closed {:?} after the open",
             ended - opened
         );
-        second.abort();
+        for read in reads {
+            read.abort();
+        }
     }
 
-    /// [`lock_sessions`] over a connection of its own, for a spawned task.
-    /// The lock is held until the task is aborted.
-    async fn lock_sessions_owned(options: sqlx::postgres::PgConnectOptions) {
-        let mut locker = PgConnection::connect_with(&options).await.unwrap();
-        sqlx::raw_sql("BEGIN; LOCK TABLE public.sessions IN ACCESS EXCLUSIVE MODE")
-            .execute(&mut locker)
-            .await
-            .unwrap();
-        std::future::pending::<()>().await;
+    /// Read the library through the server's operational pool, in a task of
+    /// its own.
+    fn read_assets(served: &Served) -> tokio::task::JoinHandle<()> {
+        let database = served.database.clone();
+        tokio::spawn(async move {
+            let _ = database.assets("preview").await;
+        })
     }
 }
 
