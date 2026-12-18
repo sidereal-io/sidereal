@@ -929,10 +929,20 @@ describe("Access", () => {
       return socket;
     };
 
+    // findByRole resolves once the button is in the DOM, but React opens or
+    // closes the socket later, in an effect. On a busy machine the test
+    // would check the socket before that effect runs, so let React finish
+    // its pending effects first.
+    async function findSettled(...query: Parameters<typeof screen.findByRole>) {
+      const element = await screen.findByRole(...query);
+      await act(async () => {});
+      return element;
+    }
+
     async function showingSam(answers: Record<string, Answer>) {
       const fetch = stubServer(answers);
       render(<Access />);
-      await screen.findByRole("button", { name: "Sign out" });
+      await findSettled("button", { name: "Sign out" });
       return fetch;
     }
 
