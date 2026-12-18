@@ -268,3 +268,30 @@ async fn values_stay_on_the_runs_own_input() {
         ]
     );
 }
+
+#[tokio::test]
+async fn an_operator_that_reads_its_whole_input_without_changing_it_stores_its_value() {
+    let fixture = Fixture::new(|r| {
+        r.declare_facet(count("test.size"));
+        r.register_operator(op(&["test.size"], |context| {
+            let mut whole = vec![0; 1000];
+            let mut read = 0;
+            while read < whole.len() {
+                match context.read_candidate(read as u64, &mut whole[read..]) {
+                    Ok(0) | Err(_) => return Err(OperatorError::Failed("read".into())),
+                    Ok(n) => read += n,
+                }
+            }
+            context
+                .propose_facet("test.size", FacetValue::Integer(read as i64))
+                .map_err(|_| OperatorError::Failed("proposal".into()))
+        }));
+    })
+    .await;
+    let version = fixture.version(&[7; 1000]).await;
+    assert_eq!(fixture.run(&version).await.unwrap(), RunOutcome::Succeeded);
+    let values = fixture.values().await;
+    assert_eq!(values.len(), 1);
+    assert_eq!(values[0].facet, "test.size");
+    assert_eq!(values[0].value, serde_json::json!(1000));
+}

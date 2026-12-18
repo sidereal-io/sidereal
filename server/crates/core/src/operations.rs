@@ -326,6 +326,9 @@ pub async fn run_operator(
 }
 
 const CANCELLED: &str = "the run was cancelled";
+/// The reason a run over a stored object that differs from its version
+/// records, whether core found the difference before or after the run.
+const CHANGED: &str = "the stored object no longer matches its version";
 /// The reason for a run whose stored object would not open. The storage
 /// error names a path, so it goes to standard error, never into a reason.
 const OBJECT_NOT_OPENED: &str = "the stored object could not be opened";
@@ -338,8 +341,11 @@ const PREVIEW_MEDIA_TYPES: &[&str] = &["image/jpeg", "image/png"];
 
 /// On a blocking worker: open the object of the version `version_id`, check
 /// that its length is the version's recorded size, and run the Operator
-/// over it, staging any preview bytes it writes. The error is the reason the
-/// run failed; the staging is dropped with it.
+/// over it, staging any preview bytes it writes. After the Operator
+/// returns, however it ended, check the object again: an object that
+/// changed during the run fails the run with [`CHANGED`], in place of any
+/// other reason. The error is the reason the run failed; the staging is
+/// dropped with it. A panic ends the worker before the second check.
 async fn execute(
     objects: &ObjectStore,
     registry: &Arc<Registry>,
@@ -356,17 +362,13 @@ async fn execute(
     let media_type = version.media_type.clone();
     let cancelled = cancelled.clone();
     let outcome = tokio::task::spawn_blocking(move || {
-        let (file, length) = objects.open_object(&hash).map_err(|error| {
-            eprintln!(
-                "operator {operator_id}: the stored object of version {version_id} \
-                 could not be opened: {error}"
-            );
-            OBJECT_NOT_OPENED.to_owned()
-        })?;
+        let (file, length) = objects
+            .open_object(&hash)
+            .map_err(|error| not_opened(&operator_id, version_id, &error))?;
         if length != size {
-            return Err("the stored object does not match its version".to_owned());
+            return Err(CHANGED.to_owned());
         }
-        let mut output = StagingOutput::new(objects);
+        let mut output = StagingOutput::new(objects.clone());
         let outcome = registry.execute_operator(
             &operator_id,
             &mut ObjectBytes { file, size },
@@ -375,6 +377,10 @@ async fn execute(
             &mut |line| eprintln!("operator {operator_id}: {line:?}"),
             &|| cancelled.load(Ordering::SeqCst),
         );
+        unchanged(&objects, &hash, size).map_err(|error| match error {
+            Unchanged::Differs => CHANGED.to_owned(),
+            Unchanged::NotRead(error) => not_opened(&operator_id, version_id, &error),
+        })?;
         // A staging failure is what stopped the run when the Operator
         // reports success, or says that a preview write stopped it. Any
         // other failure keeps the Operator's own reason.
@@ -392,6 +398,41 @@ async fn execute(
     })
     .await;
     outcome.unwrap_or_else(|_| Err("the operator stopped".to_owned()))
+}
+
+/// The reason a run records when core cannot open or read its version's
+/// object. The storage error names a path, so it goes to standard error,
+/// never into the reason.
+fn not_opened(operator_id: &str, version_id: Uuid, error: &dyn std::fmt::Display) -> String {
+    eprintln!(
+        "operator {operator_id}: the stored object of version {version_id} \
+         could not be opened: {error}"
+    );
+    OBJECT_NOT_OPENED.to_owned()
+}
+
+/// Why core cannot say that a version's object still holds the bytes the
+/// version recorded. A passing read error is not a changed object.
+enum Unchanged {
+    Differs,
+    NotRead(String),
+}
+
+/// Open the object `hash` again and hash at most one byte more than `size`.
+/// The error is [`Unchanged::Differs`] when its length or BLAKE3 hash
+/// differs from the version's.
+fn unchanged(objects: &ObjectStore, hash: &str, size: u64) -> Result<(), Unchanged> {
+    use std::io::Read;
+    let (file, _) = objects
+        .open_object(hash)
+        .map_err(|error| Unchanged::NotRead(error.to_string()))?;
+    let mut hasher = blake3::Hasher::new();
+    let read = std::io::copy(&mut file.take(size.saturating_add(1)), &mut hasher)
+        .map_err(|error| Unchanged::NotRead(error.to_string()))?;
+    if read != size || hasher.finalize().to_hex().as_str() != hash {
+        return Err(Unchanged::Differs);
+    }
+    Ok(())
 }
 
 /// The reason core records: every zero character removed, because
