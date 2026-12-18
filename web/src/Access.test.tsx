@@ -954,7 +954,7 @@ describe("Access", () => {
       render(<Access />);
       expect(sockets).toHaveLength(0);
       await submit("Sign in");
-      await screen.findByRole("button", { name: "Sign out" });
+      await findSettled("button", { name: "Sign out" });
       expect(theSocket().url).toBe(`ws://${location.host}/api/events`);
     });
 
