@@ -10,6 +10,7 @@
 //! Source's own reason for refusing a file, so no path or driver error
 //! reaches a client; the operational log names the cause.
 use crate::access::Log;
+use crate::announce::Announcer;
 use crate::preview::{WorkerCommand, WorkerRunner};
 use crate::processing::Worker;
 use axum::{
@@ -79,6 +80,8 @@ pub struct Library {
     /// Runs every preview, one at a time, in the preview helper.
     previews: Arc<WorkerRunner>,
     worker: Arc<Worker>,
+    /// Carries each Asset message to every open events socket.
+    announcer: Announcer,
 }
 
 impl Library {
@@ -108,6 +111,7 @@ impl Library {
             reader: Arc::new(|file| Box::new(file)),
             previews,
             worker: Arc::default(),
+            announcer: Announcer::default(),
         }
     }
 
@@ -130,6 +134,12 @@ impl Library {
 
     pub(crate) fn worker(&self) -> Arc<Worker> {
         self.worker.clone()
+    }
+
+    /// The broadcast that carries this library's Asset messages to every
+    /// open events socket.
+    pub fn announcer(&self) -> Announcer {
+        self.announcer.clone()
     }
 
     /// Whether the worker is claiming or carrying out a goal now.
@@ -238,7 +248,7 @@ fn production_registry(previews: &Arc<WorkerRunner>) -> Registry {
 /// One Asset as the API shows it. `preview_url` is `null` when its current
 /// version has no preview; `processing` is the state of that version's
 /// goal.
-fn entry(record: &AssetRecord) -> Value {
+pub(crate) fn entry(record: &AssetRecord) -> Value {
     json!({
         "id": record.id.to_string(),
         "kind": record.kind,
@@ -635,7 +645,9 @@ async fn upload(
 /// transaction whatever it answered: a commit that succeeded but reported
 /// an error still leaves a goal to carry out, and a wake that finds none
 /// costs one claim. `cancelled` reaches ingest only. A repeat upload runs
-/// nothing and changes no goal.
+/// nothing and changes no goal. A new original's Asset message is asked
+/// for here, in the spawned task, so a client that goes away does not stop
+/// it.
 async fn save(
     assets: Assets,
     actor: i64,
@@ -662,6 +674,15 @@ async fn save(
         cancelled,
     )
     .await;
+    // Ask for the new original's message after its commit and before the
+    // wake, so its read comes before any the worker asks for. A repeat, a
+    // refusal or an error announces nothing.
+    if let Ok(Ingested::Created(record)) = &ingested {
+        assets
+            .library
+            .announcer
+            .request(&assets.library.plan.name, record.id);
+    }
     assets.library.worker.wake();
     ingested
 }

@@ -1048,4 +1048,269 @@ describe("Access", () => {
       expect(sockets).toHaveLength(1);
     });
   });
+
+  describe("the Library feed", () => {
+    // A request that answers only when the test says so.
+    function held() {
+      let answer: (response: Response) => void = () => undefined;
+      const promise = new Promise<Response>((resolve) => {
+        answer = resolve;
+      });
+      return { promise, answer };
+    }
+
+    type Held = ReturnType<typeof held>;
+
+    // A server where sam starts signed out, and every sign-in, sign-out and
+    // list request waits for the test.
+    function raceServer() {
+      const signIns: Held[] = [];
+      const signOuts: Held[] = [];
+      const lists: Held[] = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn((input: string, init?: RequestInit) => {
+          const key = `${init?.method ?? "GET"} ${input}`;
+          const queue =
+            key === "POST /api/session"
+              ? signIns
+              : key === "DELETE /api/session"
+                ? signOuts
+                : key === "GET /api/assets"
+                  ? lists
+                  : null;
+          if (queue) {
+            const request = held();
+            queue.push(request);
+            return request.promise;
+          }
+          const answer = {
+            "GET /api/claim": [200, { open: false }],
+            "GET /api/session": [401, { error: "unauthenticated" }],
+          }[key] as Answer | undefined;
+          if (!answer) return Promise.reject(new TypeError("network error"));
+          return Promise.resolve(
+            Response.json(answer[1], { status: answer[0] }),
+          );
+        }),
+      );
+      const at = (queue: Held[], index: number) => {
+        const request = queue.at(index);
+        if (!request) throw new Error(`request ${String(index)} was not sent`);
+        return request;
+      };
+      return {
+        signIn: (index: number) => at(signIns, index),
+        signOut: () => at(signOuts, 0),
+        list: (index: number) => at(lists, index),
+        lists,
+      };
+    }
+
+    const asset = (id: string, name: string, processing = "pending") => ({
+      id,
+      kind: "image",
+      name,
+      current_version_id: `${id}-v`,
+      original_url: `/api/assets/${id}/original`,
+      preview_url: null,
+      processing,
+    });
+
+    const message = (entry: unknown) =>
+      JSON.stringify({ type: "asset", asset: entry });
+
+    // Let answered requests' continuations run, without letting React
+    // render.
+    const flush = () =>
+      new Promise<void>((resolve) => {
+        setTimeout(resolve, 0);
+      });
+
+    // A body that reads at once, so a sign-in lands within one act.
+    const samAtOnce = () =>
+      ({
+        status: 200,
+        json: () => Promise.resolve({ username: "sam", role: "admin" }),
+      }) as Response;
+
+    const socket = (index: number) => {
+      const found = sockets.at(index);
+      if (!found) throw new Error(`socket ${String(index)} was not opened`);
+      return found;
+    };
+
+    // Answer every list request not yet answered with `assets`.
+    async function answerLists(
+      server: ReturnType<typeof raceServer>,
+      ...assets: unknown[]
+    ) {
+      await act(async () => {
+        for (const request of server.lists) {
+          request.answer(Response.json({ assets }));
+        }
+        await flush();
+      });
+    }
+
+    // Two presses of Sign in before either answers; the first answer shows
+    // the Library, whose list request waits.
+    async function signedInTwice(server: ReturnType<typeof raceServer>) {
+      render(<Access />);
+      await submit("Sign in");
+      fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+      await waitFor(() => {
+        server.signIn(1);
+      });
+      await act(async () => {
+        server.signIn(0).answer(samAtOnce());
+        await flush();
+      });
+      await screen.findByText("Loading the library…");
+      expect(sockets).toHaveLength(1);
+    }
+
+    // The sign-out answers, then the second sign-in, before React renders.
+    // `then` runs in the same act, once both have landed.
+    async function signOutAndInAgain(
+      server: ReturnType<typeof raceServer>,
+      then: () => void,
+    ) {
+      fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+      await waitFor(() => {
+        server.signOut();
+      });
+      await act(async () => {
+        server.signOut().answer(new Response(null, { status: 204 }));
+        server.signIn(1).answer(samAtOnce());
+        await flush();
+        then();
+        await flush();
+      });
+    }
+
+    // The new view is signed in, and a message on its socket reaches its
+    // Library.
+    async function newViewStays(server: ReturnType<typeof raceServer>) {
+      screen.getByRole("button", { name: "Sign out" });
+      expect(sockets).toHaveLength(2);
+      act(() => {
+        socket(1).open();
+      });
+      await answerLists(server);
+      act(() => {
+        socket(1).receive(message(asset("a2", "m31.jpg")));
+      });
+      await screen.findByRole("img", { name: "m31.jpg" });
+      screen.getByRole("button", { name: "Sign out" });
+    }
+
+    it("adds a card from a message after the opening's list load", async () => {
+      const server = raceServer();
+      render(<Access />);
+      await submit("Sign in");
+      await act(async () => {
+        server.signIn(0).answer(samAtOnce());
+        await flush();
+      });
+      await screen.findByText("Loading the library…");
+      act(() => {
+        socket(0).open();
+      });
+      expect(server.lists).toHaveLength(2);
+      await answerLists(server, asset("a1", "nebula.png"));
+      act(() => {
+        socket(0).receive(message(asset("a2", "m31.jpg")));
+      });
+      await screen.findByRole("img", { name: "m31.jpg" });
+      screen.getByRole("img", { name: "nebula.png" });
+    });
+
+    // image-upload "While the socket is down".
+    it("keeps the list, with no message, while the socket is down", async () => {
+      const server = raceServer();
+      render(<Access />);
+      await submit("Sign in");
+      await act(async () => {
+        server.signIn(0).answer(samAtOnce());
+        await flush();
+      });
+      await answerLists(server, asset("a1", "nebula.png"));
+      const before = screen.getByRole("region", {
+        name: "Library",
+      }).textContent;
+      act(() => {
+        socket(0).serverClose(1006);
+      });
+      screen.getByRole("img", { name: "nebula.png" });
+      expect(screen.getByRole("region", { name: "Library" }).textContent).toBe(
+        before,
+      );
+    });
+
+    it("keeps the new session when the old socket closes with 1008 before React renders", async () => {
+      const server = raceServer();
+      await signedInTwice(server);
+      await signOutAndInAgain(server, () => {
+        socket(0).serverClose(1008);
+      });
+      await newViewStays(server);
+    });
+
+    it("keeps the new session when the old socket closes with 1008 after React renders", async () => {
+      const server = raceServer();
+      await signedInTwice(server);
+      await signOutAndInAgain(server, () => undefined);
+      act(() => {
+        socket(0).serverClose(1008);
+      });
+      await newViewStays(server);
+    });
+
+    it("keeps the new session when the old Library's list answers 401 before React renders", async () => {
+      const server = raceServer();
+      await signedInTwice(server);
+      await signOutAndInAgain(server, () => {
+        server
+          .list(0)
+          .answer(Response.json({ error: "unauthenticated" }, { status: 401 }));
+      });
+      await newViewStays(server);
+    });
+
+    describe("at an asset page address", () => {
+      const id = "0b6f3c2e-8d1a-4f7b-9c3e-2a5d6e7f8091";
+
+      beforeEach(() => {
+        history.replaceState(null, "", `/assets/${id}`);
+      });
+
+      afterEach(() => {
+        history.replaceState(null, "", "/");
+      });
+
+      // image-upload "The asset page does not change".
+      it("leaves the asset page as it is when a message arrives", async () => {
+        const nebula = {
+          ...asset(id, "nebula.png"),
+          processing_messages: [],
+          media_type: "image/png",
+          facets: [],
+        };
+        stubServer({
+          "GET /api/claim": [200, { open: false }],
+          "GET /api/session": [200, { username: "sam", role: "admin" }],
+          [`GET /api/assets/${id}`]: [200, { asset: nebula }],
+        });
+        render(<Access />);
+        await screen.findByText("Pending");
+        act(() => {
+          socket(0).open();
+          socket(0).receive(message(asset(id, "nebula.png", "satisfied")));
+        });
+        screen.getByText("Pending");
+        expect(screen.queryByText("Done")).toBeNull();
+      });
+    });
+  });
 });

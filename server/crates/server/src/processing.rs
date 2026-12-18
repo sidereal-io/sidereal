@@ -6,6 +6,9 @@
 //! goal, carries it out, and claims the next; when none is left it waits
 //! until an upload wakes it. Each goal runs in its own task, so a panic
 //! leaves that goal `running` for the next start and the worker goes on.
+//!
+//! The worker asks for the goal's Asset message after each claim and after
+//! each return from the goal's task; the start step asks for none.
 use crate::{assets::Library, Log};
 use sidereal_core::{
     database::{Database, DatabaseError},
@@ -80,6 +83,7 @@ pub(crate) fn start(library: &Library, database: Database, log: Log) {
         return;
     }
     let (registry, plan) = (library.registry(), library.plan_handle());
+    let announcer = library.announcer();
     let looping = worker.clone();
     let main = tokio::spawn(async move {
         let worker = looping;
@@ -87,6 +91,8 @@ pub(crate) fn start(library: &Library, database: Database, log: Log) {
             worker.holding.store(true, Ordering::SeqCst);
             match claim_next(&database, &plan.name).await {
                 Ok(Some(goal)) => {
+                    // The claim set the goal `running`.
+                    announcer.request(&plan.name, goal.asset_id);
                     let task = tokio::spawn({
                         let (database, objects, registry, plan, log) = (
                             database.clone(),
@@ -104,14 +110,21 @@ pub(crate) fn start(library: &Library, database: Database, log: Log) {
                         }
                     });
                     lock(&worker.tasks).goal = Some(task.abort_handle());
-                    if let Err(error) = task.await {
-                        if error.is_panic() {
+                    match task.await {
+                        // Whatever state it returns, `running` included
+                        // when it could not record one, as PostgreSQL holds
+                        // it now.
+                        Ok(_) => announcer.request(&plan.name, goal.asset_id),
+                        // A goal task that panicked or was aborted
+                        // announces nothing more.
+                        Err(error) if error.is_panic() => {
                             log.line(&format!(
                                 "the goal of asset {} stopped: its task panicked; \
                                  it runs again at the next start",
                                 goal.asset_id
                             ));
                         }
+                        Err(_) => {}
                     }
                     lock(&worker.tasks).goal = None;
                     worker.holding.store(false, Ordering::SeqCst);

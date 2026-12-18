@@ -13,13 +13,25 @@ export function eventsUrl(page: string): string {
   return url.href;
 }
 
+// Where the socket's openings and messages go.
+export interface SocketFeed {
+  // Called each time a socket opens, the first time included.
+  opened(): void;
+  // Called with each message's data, after the silence timer restarts.
+  message(data: unknown): void;
+}
+
 // Hold the events socket open while the session lives. `onSignedOut` runs
-// once the server says the session is gone. The returned function stops
-// everything, and nothing fires after it.
+// once the server says the session is gone. Each opening and each message
+// goes to `feed`. The returned function stops everything, and nothing fires
+// after it.
 //
 // A browser cannot see the status of a refused upgrade, so after any close
 // but 1008 this asks GET /api/session whether the session still lives.
-export function watchSession(onSignedOut: () => void): () => void {
+export function watchSession(
+  onSignedOut: () => void,
+  feed: SocketFeed,
+): () => void {
   let stopped = false;
   let socket: WebSocket | undefined;
   let silence: ReturnType<typeof setTimeout> | undefined;
@@ -45,10 +57,18 @@ export function watchSession(onSignedOut: () => void): () => void {
     const current = new WebSocket(eventsUrl(location.href));
     socket = current;
     hush();
-    current.onmessage = hush;
+    // A socket this module already let go of reports nothing.
+    const live = () => !stopped && socket === current;
+    current.onopen = () => {
+      if (live()) feed.opened();
+    };
+    current.onmessage = (event: MessageEvent) => {
+      if (!live()) return;
+      hush();
+      feed.message(event.data);
+    };
     current.onclose = (event) => {
-      // A socket this module already let go of reports nothing.
-      if (stopped || socket !== current) return;
+      if (!live()) return;
       socket = undefined;
       clearTimeout(silence);
       if (event.code === POLICY_CLOSE) signedOut();

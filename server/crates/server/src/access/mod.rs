@@ -26,7 +26,7 @@ mod guard;
 pub mod limit;
 pub mod sweep;
 
-use events::EventTiming;
+use events::EventsSetup;
 use forwarded::Forwarded;
 use limit::{Key, Limiter, Refusal};
 use std::{sync::Arc, time::Duration};
@@ -41,7 +41,7 @@ use tokio::task::JoinHandle;
 pub fn routes(
     database: Database,
     allowed_origins: AllowedOrigins,
-    timing: EventTiming,
+    events: EventsSetup,
     limiter: Arc<Limiter>,
     log: Log,
     protected: Router<Database>,
@@ -55,7 +55,12 @@ pub fn routes(
         )
         .route(
             "/api/events",
-            get(events::open).with_state((database.clone(), timing)),
+            get(events::open).with_state((
+                database.clone(),
+                events.timing,
+                events.announcer,
+                events.gate,
+            )),
         )
         .route("/api", any(not_found))
         .route("/api/", any(not_found))

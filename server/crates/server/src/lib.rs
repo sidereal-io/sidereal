@@ -14,11 +14,14 @@ use sidereal_core::database::Database;
 use std::{
     path::{Component, Path},
     sync::Arc,
+    time::Duration,
 };
+use tokio::sync::Semaphore;
 use tower::ServiceExt;
 use tower_http::services::{ServeDir, ServeFile};
 
 pub mod access;
+pub mod announce;
 pub mod assets;
 pub mod config;
 pub mod preview;
@@ -40,6 +43,12 @@ pub struct Tuning {
     pub clock: Clock,
     /// Where the access routes write their `security event:` lines.
     pub log: Log,
+    /// How long the reading task may take to read an Asset for its message,
+    /// counted from the request.
+    pub announce_read: Duration,
+    /// When set, each events socket's task first takes one permit from it,
+    /// so a test decides when each task starts. `None` in production.
+    pub socket_gate: Option<Arc<Semaphore>>,
 }
 
 impl Default for Tuning {
@@ -48,6 +57,8 @@ impl Default for Tuning {
             events: EventTiming::default(),
             clock: access::limit::system_clock(),
             log: Log::default(),
+            announce_read: announce::READ_LIMIT,
+            socket_gate: None,
         }
     }
 }
@@ -85,7 +96,11 @@ pub fn app_with_library(
     library: Library,
 ) -> Router {
     let limiter = Arc::new(Limiter::new(tuning.clock));
+    library
+        .announcer()
+        .start(database.clone(), tuning.log.clone(), tuning.announce_read);
     processing::start(&library, database.clone(), tuning.log.clone());
+    let announcer = library.announcer();
     let assets = assets::routes(database.clone(), library, tuning.log.clone());
     app().merge(
         Router::new()
@@ -93,7 +108,11 @@ pub fn app_with_library(
             .merge(access::routes(
                 database.clone(),
                 allowed_origins,
-                tuning.events,
+                access::events::EventsSetup {
+                    timing: tuning.events,
+                    announcer,
+                    gate: tuning.socket_gate,
+                },
                 limiter,
                 tuning.log,
                 assets,
