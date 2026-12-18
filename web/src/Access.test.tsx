@@ -289,6 +289,7 @@ describe("Access", () => {
               current_version_id: "v1",
               original_url: "/api/assets/a1/original",
               preview_url: null,
+              processing: "satisfied",
             },
           ],
         },
@@ -349,6 +350,7 @@ describe("Access", () => {
               current_version_id: "v1",
               original_url: "/api/assets/a1/original",
               preview_url: null,
+              processing: "satisfied",
             },
           ],
         }),
@@ -370,6 +372,8 @@ describe("Access", () => {
         current_version_id: "7d2c9e10-1f3a-4b5c-8d6e-9f0a1b2c3d4e",
         original_url: `/api/assets/${id}/original`,
         preview_url: null,
+        processing: "satisfied",
+        processing_messages: [],
         media_type: "image/png",
         facets: [
           {

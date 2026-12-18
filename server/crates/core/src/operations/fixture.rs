@@ -4,7 +4,7 @@ use super::*;
 use crate::{
     assets::AssetRecord,
     database::initialize_with_storage,
-    ingest::{ingest, Ingested},
+    ingest::{ingest, IngestRequest, Ingested},
     storage::{objects::ObjectStore, tests::TempRoot},
     test_support::TestDatabase,
 };
@@ -14,6 +14,9 @@ use sidereal_plugin_abi::{
 };
 use sqlx::{Connection, PgConnection, Row};
 use std::{path::PathBuf, time::Duration};
+
+/// The goal every fixture upload records.
+pub(crate) const GOAL: &str = "processed";
 
 const SECONDS: Duration = Duration::from_secs(3);
 
@@ -34,7 +37,7 @@ impl Source for Anything {
 }
 
 /// A test Operator whose run is a plain function.
-pub(super) struct Scripted {
+pub(crate) struct Scripted {
     pub id: &'static str,
     pub version: &'static str,
     pub writes: &'static [&'static str],
@@ -64,7 +67,7 @@ impl Operator for Scripted {
 }
 
 /// An Operator `test.op` at version `1.2.3`.
-pub(super) fn op(
+pub(crate) fn op(
     writes: &'static [&'static str],
     script: fn(&mut AssetContext<'_>) -> Result<(), OperatorError>,
 ) -> Box<dyn Operator> {
@@ -79,7 +82,7 @@ pub(super) fn op(
 }
 
 /// A count schema at version 1, in bytes, on the Asset version.
-pub(super) fn count(name: &str) -> FacetSchema {
+pub(crate) fn count(name: &str) -> FacetSchema {
     FacetSchema {
         name: name.into(),
         label: "Size".into(),
@@ -91,7 +94,7 @@ pub(super) fn count(name: &str) -> FacetSchema {
 }
 
 /// The pack `test`: the Source, then whatever the test registers.
-pub(super) struct TestPack(pub Box<dyn Fn(&mut Registry)>);
+pub(crate) struct TestPack(pub Box<dyn Fn(&mut Registry)>);
 impl Pack for TestPack {
     fn id(&self) -> &str {
         "test"
@@ -102,7 +105,7 @@ impl Pack for TestPack {
     }
 }
 
-pub(super) fn registry(register: impl Fn(&mut Registry) + 'static) -> Arc<Registry> {
+pub(crate) fn registry(register: impl Fn(&mut Registry) + 'static) -> Arc<Registry> {
     let mut registry = Registry::new();
     registry
         .register_pack(&TestPack(Box::new(register)))
@@ -112,12 +115,13 @@ pub(super) fn registry(register: impl Fn(&mut Registry) + 'static) -> Arc<Regist
 
 /// One stored row of `operation_runs`.
 #[derive(Debug)]
-pub(super) struct Run {
+pub(crate) struct Run {
     pub id: Uuid,
     pub operator_id: String,
     pub operator_version: String,
     pub asset_version_id: Uuid,
-    pub actor: i64,
+    pub actor: Option<i64>,
+    pub goal_id: Option<Uuid>,
     pub status: String,
     pub reason: Option<String>,
     pub ended_after_start: Option<bool>,
@@ -125,7 +129,7 @@ pub(super) struct Run {
 
 /// One stored row of `facet_values`, with its schema's label and unit.
 #[derive(Debug)]
-pub(super) struct Value {
+pub(crate) struct Value {
     pub facet: String,
     pub schema_version: i32,
     pub asset_id: Option<Uuid>,
@@ -139,7 +143,7 @@ pub(super) struct Value {
     pub unit: String,
 }
 
-pub(super) struct Fixture {
+pub(crate) struct Fixture {
     pub db: TestDatabase,
     pub temp: TempRoot,
     pub database: Database,
@@ -191,8 +195,12 @@ impl Fixture {
             &self.database,
             &self.objects,
             self.registry.clone(),
-            "test.anything",
-            "nebula.png",
+            IngestRequest {
+                source: "test.anything",
+                name: "nebula.png",
+                goal: GOAL,
+                actor: Some(self.nova),
+            },
             staging.finish().unwrap(),
             Arc::new(AtomicBool::new(false)),
         )
@@ -270,7 +278,8 @@ impl Fixture {
             RunRequest {
                 operator_id: operator.into(),
                 asset_version_id: version_id,
-                actor: self.nova,
+                goal_id: None,
+                actor: Some(self.nova),
             },
             cancelled,
         )
@@ -292,7 +301,8 @@ impl Fixture {
     pub async fn runs(&self) -> Vec<Run> {
         sqlx::query(
             "SELECT id, operator_id, operator_version, asset_version_id, actor_user_id, status, \
-             reason, ended_at >= started_at FROM public.operation_runs ORDER BY started_at, id",
+             reason, ended_at >= started_at, goal_id FROM public.operation_runs \
+             ORDER BY started_at, id",
         )
         .fetch_all(&mut self.conn().await)
         .await
@@ -307,6 +317,7 @@ impl Fixture {
             status: row.get(5),
             reason: row.get(6),
             ended_after_start: row.get(7),
+            goal_id: row.get(8),
         })
         .collect()
     }

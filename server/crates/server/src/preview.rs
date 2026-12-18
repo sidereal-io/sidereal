@@ -24,7 +24,7 @@ use std::{
     pin::pin,
     process::{Child, ChildStdout, Command, ExitStatus, Stdio},
     sync::{
-        atomic::{AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicUsize, Ordering},
         Arc, Condvar, Mutex, MutexGuard,
     },
     task::{Context, Poll, Wake, Waker},
@@ -78,29 +78,8 @@ pub struct WorkerRunner {
     command: WorkerCommand,
     deadline: Duration,
     slot: Arc<Semaphore>,
-    /// A slot permit an upload took before it asked core to run the preview,
-    /// with the ticket of the admission that took it.
-    admitted: Mutex<Option<(u64, OwnedSemaphorePermit)>>,
-    /// The ticket the next admission gets.
-    tickets: AtomicU64,
     /// How many runs have begun copying their input.
     copies: AtomicUsize,
-}
-
-/// The slot an upload holds for the preview run it starts next. Dropping it
-/// frees a slot no run took. It never frees a slot a later upload holds.
-pub struct Admission<'a> {
-    runner: &'a WorkerRunner,
-    ticket: u64,
-}
-
-impl Drop for Admission<'_> {
-    fn drop(&mut self) {
-        let mut admitted = lock(&self.runner.admitted);
-        if matches!(&*admitted, Some((ticket, _)) if *ticket == self.ticket) {
-            admitted.take();
-        }
-    }
 }
 
 impl WorkerRunner {
@@ -112,8 +91,6 @@ impl WorkerRunner {
             command,
             deadline: Self::DEADLINE,
             slot: Arc::new(Semaphore::new(1)),
-            admitted: Mutex::new(None),
-            tickets: AtomicU64::new(0),
             copies: AtomicUsize::new(0),
         }
     }
@@ -124,35 +101,14 @@ impl WorkerRunner {
         self
     }
 
-    /// Wait, without holding a thread, for the preview slot, and keep it for
-    /// the next run.
-    pub async fn admit(&self) -> Admission<'_> {
-        let permit = self
-            .slot
-            .clone()
-            .acquire_owned()
-            .await
-            .expect("the slot is never closed");
-        let ticket = self.tickets.fetch_add(1, Ordering::SeqCst);
-        *lock(&self.admitted) = Some((ticket, permit));
-        Admission {
-            runner: self,
-            ticket,
-        }
-    }
-
     /// How many runs have begun copying their input. A run begins its copy
     /// only once it holds the slot.
     pub fn copies_begun(&self) -> usize {
         self.copies.load(Ordering::SeqCst)
     }
 
-    /// The slot an upload took for this run, or else the slot once it is
-    /// free.
+    /// The slot, once it is free.
     fn take_slot(&self) -> OwnedSemaphorePermit {
-        if let Some((_, permit)) = lock(&self.admitted).take() {
-            return permit;
-        }
         block_on(self.slot.clone().acquire_owned()).expect("the slot is never closed")
     }
 }

@@ -3,14 +3,15 @@
 //!
 //! Upload streams one multipart field into core's staging in bounded chunks,
 //! then core runs the manual-upload Source, publishes the object and commits
-//! the Asset, or finds the original that already holds the bytes (409). A
-//! new Asset then has the file-size, header and preview Operators run over
-//! its version, in that order. The preview run waits for the server's one
-//! preview slot first. Every refusal has a fixed body, apart from the
+//! the Asset with its `processed` goal, or finds the original that already
+//! holds the bytes (409). The upload answers once that commit ends; the
+//! server's worker then runs the goal's file-size, header and preview
+//! Operators (`processing`). Every refusal has a fixed body, apart from the
 //! Source's own reason for refusing a file, so no path or driver error
 //! reaches a client; the operational log names the cause.
 use crate::access::Log;
 use crate::preview::{WorkerCommand, WorkerRunner};
+use crate::processing::Worker;
 use axum::{
     body::{Body, BodyDataStream, Bytes},
     extract::{
@@ -31,8 +32,8 @@ use sidereal_core::{
     access::User,
     assets::{AssetRecord, VersionRecord},
     database::Database,
-    ingest::{ingest, IngestError, Ingested},
-    operations::{run_operator, OperationError, RunOutcome, RunRequest},
+    goals::GoalPlan,
+    ingest::{ingest, IngestError, IngestRequest, Ingested},
     storage::objects::{ObjectStore, StageError, Staged, Staging, MAX_UPLOAD_BYTES},
 };
 use sidereal_pack_astro::AstroPack;
@@ -54,6 +55,10 @@ use tower_http::limit::RequestBodyLimitLayer;
 /// epilogue included: the 100 MiB file plus 1 MiB.
 pub const TRANSPORT_LIMIT: usize = 105_906_176;
 
+/// The processing goal each new original's version gets: its file size,
+/// its header and its preview.
+pub const PROCESSED: &str = "processed";
+
 /// Staged writes go to disk in chunks of about this size.
 const WRITE_CHUNK: usize = 1024 * 1024;
 
@@ -62,16 +67,18 @@ const WRITE_CHUNK: usize = 1024 * 1024;
 pub type OriginalReader = Arc<dyn Fn(std::fs::File) -> Box<dyn Read + Send> + Send + Sync>;
 
 /// What the Asset routes work with: the object store, when the server has
-/// managed storage, the Registry of every compiled-in pack, and the
-/// Operators that upload runs over each new version.
+/// managed storage, the Registry of every compiled-in pack, the goal plan
+/// that the worker carries out for each new original's version, and that
+/// worker.
 #[derive(Clone)]
 pub struct Library {
     objects: Option<ObjectStore>,
     registry: Arc<Registry>,
-    upload_operators: Vec<String>,
+    plan: Arc<GoalPlan>,
     reader: OriginalReader,
     /// Runs every preview, one at a time, in the preview helper.
     previews: Arc<WorkerRunner>,
+    worker: Arc<Worker>,
 }
 
 impl Library {
@@ -90,14 +97,52 @@ impl Library {
         Self {
             objects,
             registry: Arc::new(production_registry(&previews)),
-            upload_operators: vec![
-                FILE_SIZE.to_owned(),
-                READ_HEADER.to_owned(),
-                MAKE_PREVIEW.to_owned(),
-            ],
+            plan: Arc::new(GoalPlan {
+                name: PROCESSED.to_owned(),
+                operators: vec![
+                    FILE_SIZE.to_owned(),
+                    READ_HEADER.to_owned(),
+                    MAKE_PREVIEW.to_owned(),
+                ],
+            }),
             reader: Arc::new(|file| Box::new(file)),
             previews,
+            worker: Arc::default(),
         }
+    }
+
+    /// The goal the worker carries out for each new original's version.
+    pub fn plan(&self) -> &GoalPlan {
+        &self.plan
+    }
+
+    pub(crate) fn plan_handle(&self) -> Arc<GoalPlan> {
+        self.plan.clone()
+    }
+
+    pub(crate) fn objects(&self) -> Option<ObjectStore> {
+        self.objects.clone()
+    }
+
+    pub(crate) fn registry(&self) -> Arc<Registry> {
+        self.registry.clone()
+    }
+
+    pub(crate) fn worker(&self) -> Arc<Worker> {
+        self.worker.clone()
+    }
+
+    /// Whether the worker is claiming or carrying out a goal now.
+    #[doc(hidden)]
+    pub fn holds_goal(&self) -> bool {
+        self.worker.holds_goal()
+    }
+
+    /// Stop the worker and the goal it carries out at once, as a stopped
+    /// process would.
+    #[doc(hidden)]
+    pub fn stop_worker(&self) {
+        self.worker.stop();
     }
 
     /// The runner that makes this library's previews.
@@ -127,12 +172,15 @@ impl Library {
         }
     }
 
-    /// Run `operators`, in order, over each uploaded version, in place of
-    /// the file-size and header Operators.
+    /// Carry out `operators`, in order, for each goal, in place of the
+    /// file-size, header and preview Operators.
     #[doc(hidden)]
-    pub fn with_upload_operators(self, operators: Vec<String>) -> Self {
+    pub fn with_goal_operators(self, operators: Vec<String>) -> Self {
         Self {
-            upload_operators: operators,
+            plan: Arc::new(GoalPlan {
+                name: self.plan.name.clone(),
+                operators,
+            }),
             ..self
         }
     }
@@ -188,7 +236,8 @@ fn production_registry(previews: &Arc<WorkerRunner>) -> Registry {
 }
 
 /// One Asset as the API shows it. `preview_url` is `null` when its current
-/// version has no preview.
+/// version has no preview; `processing` is the state of that version's
+/// goal.
 fn entry(record: &AssetRecord) -> Value {
     json!({
         "id": record.id.to_string(),
@@ -199,12 +248,13 @@ fn entry(record: &AssetRecord) -> Value {
         "preview_url": record
             .has_preview
             .then(|| format!("/api/assets/{}/preview", record.id)),
+        "processing": record.processing.as_str(),
     })
 }
 
 /// Every committed Asset. A database failure is 503, never an empty list.
 async fn list(State(assets): State<Assets>) -> Response {
-    match assets.database.assets().await {
+    match assets.database.assets(&assets.library.plan.name).await {
         Ok(records) => {
             let entries: Vec<Value> = records.iter().map(entry).collect();
             Json(json!({ "assets": entries })).into_response()
@@ -216,8 +266,9 @@ async fn list(State(assets): State<Assets>) -> Response {
     }
 }
 
-/// One Asset with its current version's media type and the facet values of
-/// the Asset and that version.
+/// One Asset with its current version's media type, the facet values of
+/// the Asset and that version, and its goal's messages: the reasons of the
+/// runs that failed when the goal needs attention, and none otherwise.
 /// A database failure is 503, so it never reads as a missing Asset or as an
 /// Asset with no facets.
 async fn read(State(assets): State<Assets>, Path(id): Path<String>) -> Response {
@@ -228,7 +279,7 @@ async fn read(State(assets): State<Assets>, Path(id): Path<String>) -> Response 
         assets.log.line(&format!("asset read failed: {error}"));
         unavailable()
     };
-    let record = match assets.database.asset(id).await {
+    let record = match assets.database.asset(id, &assets.library.plan.name).await {
         Ok(Some(record)) => record,
         Ok(None) => return not_found(),
         Err(error) => return failed(&error),
@@ -243,6 +294,7 @@ async fn read(State(assets): State<Assets>, Path(id): Path<String>) -> Response 
     };
     let mut asset = entry(&record);
     asset["media_type"] = json!(record.version.media_type);
+    asset["processing_messages"] = json!(record.processing_messages);
     asset["facets"] = facets
         .iter()
         .map(|facet| {
@@ -265,7 +317,7 @@ async fn original(State(assets): State<Assets>, Path(id): Path<String>) -> Respo
     let Ok(id) = uuid::Uuid::try_parse(&id) else {
         return not_found();
     };
-    let version = match assets.database.asset(id).await {
+    let version = match assets.database.asset(id, &assets.library.plan.name).await {
         Ok(Some(record)) => record.version,
         Ok(None) => return not_found(),
         Err(error) => {
@@ -554,11 +606,14 @@ async fn upload(
         .map_err(|e| failed(&e))?;
     let cancelled = Arc::new(AtomicBool::new(false));
     let _cancel = CancelOnDrop(cancelled.clone());
-    // One task saves the Asset and then runs the upload's Operators. A
+    // One task saves the Asset and its goal, then wakes the worker. A
     // spawned task keeps running when the request is dropped, so once it has
-    // started, a client that goes away stops neither the commit nor the run.
+    // started, a client that goes away stops neither the commit nor the
+    // wake.
     let task = tokio::spawn(save(assets.clone(), actor, name, staged, cancelled));
     match task.await {
+        // Built from the committed record, whose goal is `pending`, even
+        // when the worker has already taken it.
         Ok(Ok(Ingested::Created(record))) => Ok((
             StatusCode::CREATED,
             Json(json!({ "asset": entry(&record) })),
@@ -575,14 +630,12 @@ async fn upload(
     }
 }
 
-/// Ingest `staged`. When that makes a new Asset, run each upload Operator over
-/// its version, with `actor` as the user who started the run. `cancelled`
-/// reaches ingest only: the runs get their own flag, which nothing sets. Each
-/// run is independent: a failed run never stops the next one, and never
-/// fails the upload. This task logs each failure under its Operator's id,
-/// since the request may be gone. The preview run first waits, without a
-/// thread, for the preview slot; the record it answers says whether that run
-/// made the version's preview.
+/// Ingest `staged`, recording a new Asset's `processed` goal as asked for by
+/// `actor`, then wake the worker. The wake follows the end of the Asset's
+/// transaction whatever it answered: a commit that succeeded but reported
+/// an error still leaves a goal to carry out, and a wake that finds none
+/// costs one claim. `cancelled` reaches ingest only. A repeat upload runs
+/// nothing and changes no goal.
 async fn save(
     assets: Assets,
     actor: i64,
@@ -599,56 +652,18 @@ async fn save(
         &assets.database,
         objects,
         assets.library.registry.clone(),
-        MANUAL_UPLOAD,
-        &name,
+        IngestRequest {
+            source: MANUAL_UPLOAD,
+            name: &name,
+            goal: &assets.library.plan.name,
+            actor: Some(actor),
+        },
         staged,
         cancelled,
     )
-    .await?;
-    let Ingested::Created(mut record) = ingested else {
-        // The bytes are already in the library: its version needs no new run.
-        return Ok(ingested);
-    };
-    for operator in &assets.library.upload_operators {
-        let previewing = operator == MAKE_PREVIEW;
-        let admission = if previewing {
-            Some(assets.library.previews.admit().await)
-        } else {
-            None
-        };
-        let outcome = run_operator(
-            &assets.database,
-            objects,
-            assets.library.registry.clone(),
-            RunRequest {
-                operator_id: operator.clone(),
-                asset_version_id: record.version.id,
-                actor,
-            },
-            Arc::new(AtomicBool::new(false)),
-        )
-        .await;
-        drop(admission);
-        let id = record.id;
-        if previewing {
-            // Core commits the preview with the run's success.
-            record.has_preview = outcome == Ok(RunOutcome::Succeeded);
-        }
-        match outcome {
-            // An Operator that does not accept the version did not run, so
-            // there is nothing to log.
-            Ok(RunOutcome::Succeeded | RunOutcome::NotAccepted) => {}
-            Ok(RunOutcome::Failed(reason)) => assets
-                .log
-                .line(&format!("{operator} run failed for asset {id}: {reason}")),
-            Err(error @ OperationError::Unrecorded(_))
-            | Err(error @ OperationError::UnknownOperator)
-            | Err(error @ OperationError::UnknownVersion) => assets.log.line(&format!(
-                "{operator} run not recorded for asset {id}: {error}"
-            )),
-        }
-    }
-    Ok(Ingested::Created(record))
+    .await;
+    assets.library.worker.wake();
+    ingested
 }
 
 /// Write `bytes` to staging on a blocking worker.
@@ -682,14 +697,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_production_registry_runs_the_file_size_header_and_preview_operators_on_upload() {
+    fn the_processed_goal_runs_the_file_size_header_and_preview_operators() {
         let library = Library::new(None);
         assert!(library.registry.operator(FILE_SIZE).is_some());
         assert!(library.registry.operator(READ_HEADER).is_some());
         assert!(library.registry.operator(MAKE_PREVIEW).is_some());
         assert!(library.registry.source(MANUAL_UPLOAD).is_some());
+        assert_eq!(library.plan().name, "processed");
         assert_eq!(
-            library.upload_operators,
+            library.plan().operators,
             [FILE_SIZE, READ_HEADER, MAKE_PREVIEW]
         );
     }

@@ -142,3 +142,28 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* The Processing line, `spacing-12` under the facts, with its messages
+   `spacing-4` apart under it. */
+.asset-processing {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sr-spacing-4);
+}
+
+/* body-sm, as literal text. */
+.asset-messages {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sr-spacing-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--sr-color-text-secondary);
+  font-family: var(--sr-font-family-sans);
+  font-size: var(--sr-font-size-12);
+  line-height: var(--sr-line-height-18);
+  font-weight: var(--sr-font-weight-400);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

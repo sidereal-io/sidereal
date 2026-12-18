@@ -24,13 +24,16 @@ use std::{
 };
 use uuid::Uuid;
 
-/// Which Operator to run, over which version, for whom.
+/// Which Operator to run, over which version, for which goal and whom.
 #[derive(Clone, Debug)]
 pub struct RunRequest {
     pub operator_id: String,
     pub asset_version_id: Uuid,
-    /// The `users.id` of the user whose action started the run.
-    pub actor: i64,
+    /// The processing goal the run serves, when it serves one.
+    pub goal_id: Option<Uuid>,
+    /// The `users.id` of the user whose action started the run; `None` for
+    /// a run that serves a goal no user asked for.
+    pub actor: Option<i64>,
 }
 
 /// How a recorded run ended, as its row says.
@@ -256,22 +259,32 @@ pub async fn run_operator(
     let run_id = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO public.operation_runs \
-         (id, operator_id, operator_version, asset_version_id, actor_user_id, status, started_at) \
-         VALUES ($1, $2, $3, $4, $5, 'running', now())",
+         (id, operator_id, operator_version, asset_version_id, actor_user_id, goal_id, status, \
+          started_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, 'running', now())",
     )
     .bind(run_id)
     .bind(entry.id())
     .bind(entry.version())
     .bind(run.asset_version_id)
     .bind(run.actor)
+    .bind(run.goal_id)
     .execute(database.pool())
     .await?;
 
-    let (proposals, staging) =
-        match execute(objects, &registry, &run.operator_id, &version, &cancelled).await {
-            Ok(ran) => ran,
-            Err(reason) => return Ok(record_failure(database, run_id, &reason).await?),
-        };
+    let (proposals, staging) = match execute(
+        objects,
+        &registry,
+        &run.operator_id,
+        run.asset_version_id,
+        &version,
+        &cancelled,
+    )
+    .await
+    {
+        Ok(ran) => ran,
+        Err(reason) => return Ok(record_failure(database, run_id, &reason).await?),
+    };
     let preview = match check(&registry, &proposals, staging) {
         Ok(preview) => preview,
         Err(reason) => return Ok(record_failure(database, run_id, &reason).await?),
@@ -313,6 +326,9 @@ pub async fn run_operator(
 }
 
 const CANCELLED: &str = "the run was cancelled";
+/// The reason for a run whose stored object would not open. The storage
+/// error names a path, so it goes to standard error, never into a reason.
+const OBJECT_NOT_OPENED: &str = "the stored object could not be opened";
 const VALUES_NOT_STORED: &str = "the values could not be stored";
 const PREVIEW_NOT_STORED: &str = "the preview could not be stored";
 const PREVIEW_TOO_LARGE: &str = "the preview is larger than 100 MiB";
@@ -320,14 +336,15 @@ const PREVIEW_TOO_LARGE: &str = "the preview is larger than 100 MiB";
 /// The media types a browser shows, which a preview may have.
 const PREVIEW_MEDIA_TYPES: &[&str] = &["image/jpeg", "image/png"];
 
-/// On a blocking worker: open the version's object, check that its length
-/// is the version's recorded size, and run the Operator over it, staging
-/// any preview bytes it writes. The error is the reason the run failed; the
-/// staging is dropped with it.
+/// On a blocking worker: open the object of the version `version_id`, check
+/// that its length is the version's recorded size, and run the Operator
+/// over it, staging any preview bytes it writes. The error is the reason the
+/// run failed; the staging is dropped with it.
 async fn execute(
     objects: &ObjectStore,
     registry: &Arc<Registry>,
     operator_id: &str,
+    version_id: Uuid,
     version: &Version,
     cancelled: &Arc<AtomicBool>,
 ) -> Result<(OperatorProposals, Option<Staging>), String> {
@@ -339,9 +356,13 @@ async fn execute(
     let media_type = version.media_type.clone();
     let cancelled = cancelled.clone();
     let outcome = tokio::task::spawn_blocking(move || {
-        let (file, length) = objects
-            .open_object(&hash)
-            .map_err(|error| format!("the stored object could not be opened: {error}"))?;
+        let (file, length) = objects.open_object(&hash).map_err(|error| {
+            eprintln!(
+                "operator {operator_id}: the stored object of version {version_id} \
+                 could not be opened: {error}"
+            );
+            OBJECT_NOT_OPENED.to_owned()
+        })?;
         if length != size {
             return Err("the stored object does not match its version".to_owned());
         }
@@ -648,7 +669,7 @@ mod fails;
 #[cfg(test)]
 mod finished;
 #[cfg(test)]
-mod fixture;
+pub(crate) mod fixture;
 #[cfg(test)]
 mod refuses;
 #[cfg(test)]

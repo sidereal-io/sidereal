@@ -7,7 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import { InBar } from "./Bar.tsx";
-import { imageUrlOf } from "./entry.ts";
+import { imageUrlOf, processingWordOf, type ProcessingWord } from "./entry.ts";
 import ImageViewer from "./ImageViewer.tsx";
 import { Link } from "./navigation.tsx";
 import "./AssetPage.css";
@@ -25,6 +25,11 @@ interface Asset {
   // The current version's media type, such as `image/png`.
   mediaType: string;
   facts: Fact[];
+  // The word for its processing state, as of the page's last load.
+  processing: ProcessingWord;
+  // Why processing needs attention, in the server's order; shown only in
+  // that state.
+  messages: string[];
 }
 
 type Page = "loading" | "not-found" | "failed" | Asset;
@@ -73,8 +78,19 @@ function facts(list: unknown): Fact[] | null {
   return found;
 }
 
+// The messages of a list, or null when it is not a list of text.
+function messages(list: unknown): string[] | null {
+  if (!Array.isArray(list)) return null;
+  const found: string[] = [];
+  for (const item of list as unknown[]) {
+    if (typeof item !== "string") return null;
+    found.push(item);
+  }
+  return found;
+}
+
 // The Asset in a body, or null when the body is not this page's Asset with
-// its media type and facets. The image is fetched only from this Asset's own
+// its media type, facets and processing state. The image is fetched only from this Asset's own
 // preview route, or else its original route, and the name, media type and
 // labels are only ever shown as text.
 function assetOf(body: unknown, id: string): Asset | null {
@@ -94,11 +110,17 @@ function assetOf(body: unknown, id: string): Asset | null {
   if (!list) return null;
   const imageUrl = imageUrlOf(id, asset.preview_url);
   if (imageUrl === null) return null;
+  const processing = processingWordOf(asset.processing);
+  if (processing === null) return null;
+  const said = messages(asset.processing_messages);
+  if (said === null) return null;
   return {
     name: asset.name,
     imageUrl,
     mediaType: asset.media_type,
     facts: list,
+    processing,
+    messages: said,
   };
 }
 
@@ -201,7 +223,8 @@ function Picture({ asset }: { asset: Asset }) {
 }
 
 // The facts: the Format line first, from the media type, then one line per
-// facet in the server's order.
+// facet in the server's order. Under them, the `Processing` line, and, when
+// processing needs attention, each of its messages as text.
 function Details({ asset }: { asset: Asset }) {
   return (
     <section className="asset-details" aria-label="Details">
@@ -224,6 +247,27 @@ function Details({ asset }: { asset: Asset }) {
           </div>
         ))}
       </dl>
+      <div className="asset-processing">
+        <dl className="asset-facts">
+          <div className="asset-fact">
+            <dt>Processing</dt>
+            <dd>{asset.processing}</dd>
+          </div>
+        </dl>
+        {asset.processing === "Needs attention" &&
+          asset.messages.length > 0 && (
+            <ul
+              className="asset-messages"
+              aria-label="Why processing needs attention"
+            >
+              {asset.messages.map((message, index) => (
+                // The messages never reorder while they show.
+                // eslint-disable-next-line @eslint-react/no-array-index-key
+                <li key={index}>{message}</li>
+              ))}
+            </ul>
+          )}
+      </div>
     </section>
   );
 }

@@ -26,12 +26,14 @@ import {
 
 // The first-image journey, on the stack that `mise run e2e` makes for this
 // run: Nova claims the instance, signs in, uploads a real PNG and JPEG in
-// one pick, uploads the PNG's bytes again under another name and is told it
-// is already there, and still sees exactly the two images after the runner
-// restarts the server. Then Nova opens the PNG's asset page and reads its
-// format, file size, height and width, before and after a reload. Last,
-// Nova uploads a TIFF, which the browser cannot show itself, and sees it
-// through its preview in the Library and on its page. The Rust process test
+// one pick, sees each one's processing state under its name, uploads the
+// PNG's bytes again under another name and is told it is already there, and
+// still sees exactly the two images, each `Done`, after the runner restarts
+// the server. Then Nova opens the PNG's asset page and reads its format,
+// file size, height, width and processing state, before and after a reload.
+// Last, Nova uploads a TIFF, which the browser cannot show itself, reloads
+// the Library until its processing is `Done`, and sees it through its
+// preview in the Library and on its page. The Rust process test
 // (server/crates/server/tests/journey.rs) checks ids and bytes; this test
 // checks what Nova sees.
 const runDir = process.env.SIDEREAL_E2E_RUN_DIR ?? "";
@@ -93,6 +95,25 @@ function rgbTiff(width: number, height: number): Buffer {
   return Buffer.concat([header, pixels, bits, directory]);
 }
 
+// The processing state under an image's name in the Library.
+const stateOf = (page: Page, name: string) =>
+  page.getByRole("link", { name }).locator(".library-state");
+
+// The upload answers before the worker carries out the image's goal, and
+// the Library shows the state as of its last load. The worker may already
+// have finished a small image when the list loads.
+async function expectJustUploaded(page: Page, name: string) {
+  await expect(stateOf(page, name)).toHaveText(/^(Pending|Running|Done)$/);
+}
+
+// Reloads the Library until it shows `Done` under the image's name.
+async function reloadUntilDone(page: Page, name: string, timeout = 60_000) {
+  await expect(async () => {
+    await page.reload();
+    await expect(stateOf(page, name)).toHaveText("Done", { timeout: 2_000 });
+  }).toPass({ timeout, intervals: [250, 500, 1_000] });
+}
+
 // The image is on screen and the browser decoded it.
 async function expectShown(page: Page, name: string) {
   await expect(page.getByText(name, { exact: true })).toBeVisible();
@@ -130,6 +151,7 @@ test("Nova uploads a PNG and a JPEG and sees them after a restart", async ({
   for (const name of images) {
     await expect(page.getByText(`${name} was uploaded.`)).toBeVisible();
     await expectShown(page, name);
+    await expectJustUploaded(page, name);
   }
 
   // The same bytes as nebula.png, under another name, find that image.
@@ -158,6 +180,8 @@ test("Nova uploads a PNG and a JPEG and sees them after a restart", async ({
   await page.reload();
   for (const name of images) await expectShown(page, name);
   await expect(page.getByRole("img")).toHaveCount(images.length);
+  // Each goal ends after the restart, if it had not before.
+  for (const name of images) await reloadUntilDone(page, name);
 });
 
 test("Nova opens an image's page, reads its facts, reloads it and goes back", async ({
@@ -168,8 +192,8 @@ test("Nova opens an image's page, reads its facts, reloads it and goes back", as
     statSync(join(fixtures, name)).size,
   );
   // nebula.png is 32 by 24 pixels.
-  const terms = ["Format", "File size", "Height", "Width"];
-  const values = ["PNG", `${bytes} bytes`, "24 pixels", "32 pixels"];
+  const terms = ["Format", "File size", "Height", "Width", "Processing"];
+  const values = ["PNG", `${bytes} bytes`, "24 pixels", "32 pixels", "Done"];
   const expectFacts = async () => {
     await expect(page.getByRole("term")).toHaveText(terms);
     await expect(page.getByRole("definition")).toHaveText(values);
@@ -212,8 +236,8 @@ test("Nova uploads a TIFF and sees it through its preview", async ({
   const name = "m42.tif";
   const tiff = rgbTiff(120, 80);
   const bytes = new Intl.NumberFormat("en-US").format(tiff.length);
-  const terms = ["Format", "File size", "Height", "Width"];
-  const values = ["TIFF", `${bytes} bytes`, "80 pixels", "120 pixels"];
+  const terms = ["Format", "File size", "Height", "Width", "Processing"];
+  const values = ["TIFF", `${bytes} bytes`, "80 pixels", "120 pixels", "Done"];
   const preview = /^\/api\/assets\/[0-9a-f-]{36}\/preview$/;
   const expectPage = async () => {
     await expect(page.getByRole("heading", { name })).toBeVisible();
@@ -234,6 +258,8 @@ test("Nova uploads a TIFF and sees it through its preview", async ({
     await chooser
   ).setFiles({ name, mimeType: "image/tiff", buffer: tiff });
   await expect(page.getByText(`${name} was uploaded.`)).toBeVisible();
+  await expectJustUploaded(page, name);
+  await reloadUntilDone(page, name);
   await expectShown(page, name);
   await expect(page.getByRole("img", { name })).toHaveAttribute("src", preview);
 
@@ -256,6 +282,8 @@ async function upload(page: Page, name: string, buffer: Buffer) {
   await expect(page.getByText(`${name} was uploaded.`)).toBeVisible({
     timeout: 30_000,
   });
+  // The viewer tests open the image once its preview is made.
+  await reloadUntilDone(page, name, 180_000);
 }
 
 // Signs in, uploads the image if the Library does not show it yet, and
