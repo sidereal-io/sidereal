@@ -224,6 +224,31 @@ fn header_keyword_on_two_cards_takes_the_first() {
 }
 
 #[test]
+fn header_axis_card_without_its_value_indicator_cannot_be_read() {
+    let frame = frame_of_cards(vec![
+        card("SIMPLE", "T"),
+        card("BITPIX", "16"),
+        card("NAXIS", "2"),
+        line("NAXIS1  =66000"),
+        card("NAXIS2", "4000"),
+    ]);
+    assert_unreadable(frame);
+}
+
+#[test]
+fn header_keyword_whose_first_card_has_no_value_cannot_be_read() {
+    let frame = frame_of_cards(vec![
+        card("SIMPLE", "T"),
+        card("BITPIX", "16"),
+        card("NAXIS", "2"),
+        line("NAXIS1    6000"),
+        card("NAXIS1", "6000"),
+        card("NAXIS2", "4000"),
+    ]);
+    assert_unreadable(frame);
+}
+
+#[test]
 fn header_operator_reads_no_pixel_data() {
     let run = run(&mut FailFrom(sample_frame(), 2880), "image/fits").unwrap();
     assert_eq!(dimensions(&run), (8, 8));
