@@ -179,6 +179,55 @@ fn header_that_ends_early_cannot_be_read() {
     assert_unreadable(version);
 }
 
+#[test]
+fn header_axis_values_that_are_not_whole_numbers_cannot_be_read() {
+    for value in [
+        "8.0",
+        "'8'",
+        "-8",
+        "8 8",
+        "9007199254740992",
+        "99999999999999999999",
+    ] {
+        assert_eq!(
+            run(&mut Bytes(axes_with_width(value)), "image/fits").map(|run| run.proposals),
+            Err(ExecutionError::Failed(
+                "the FITS header could not be read".into()
+            )),
+            "{value}"
+        );
+    }
+}
+
+#[test]
+fn header_axis_value_may_hold_the_largest_count() {
+    assert_eq!(
+        dimensions_of(axes_with_width("9007199254740991")),
+        (9_007_199_254_740_991, 8)
+    );
+}
+
+#[test]
+fn header_axis_value_with_a_plus_sign() {
+    assert_eq!(dimensions_of(axes_with_width("+6000")), (6000, 8));
+}
+
+#[test]
+fn header_keyword_on_two_cards_takes_the_first() {
+    let frame = frame(&[
+        ("NAXIS", "2"),
+        ("NAXIS1", "6000"),
+        ("NAXIS2", "4000"),
+        ("NAXIS1", "10"),
+    ]);
+    assert_eq!(dimensions_of(frame), (6000, 4000));
+}
+
+/// A two-axis frame whose `NAXIS1` value is `width` and whose `NAXIS2` is 8.
+fn axes_with_width(width: &str) -> Vec<u8> {
+    frame(&[("NAXIS", "2"), ("NAXIS1", width), ("NAXIS2", "8")])
+}
+
 /// The run over `version`, as a FITS version, fails as an unreadable
 /// header, so core gets no proposal.
 fn assert_unreadable(version: Vec<u8>) {
