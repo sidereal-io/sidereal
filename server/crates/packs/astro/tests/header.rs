@@ -189,6 +189,12 @@ fn header_axis_values_that_are_not_whole_numbers_cannot_be_read() {
         "8 8",
         "9007199254740992",
         "99999999999999999999",
+        "\t8",
+        "8\t",
+        "",
+        "+",
+        "++6000",
+        "+ 6000",
     ] {
         assert_eq!(
             run(&mut Bytes(axes_with_width(value)), "image/fits").map(|run| run.proposals),
@@ -244,6 +250,19 @@ fn header_keyword_whose_first_card_has_no_value_cannot_be_read() {
         card("NAXIS", "2"),
         line("NAXIS1    6000"),
         card("NAXIS1", "6000"),
+        card("NAXIS2", "4000"),
+    ]);
+    assert_unreadable(frame);
+}
+
+#[test]
+fn header_cards_after_the_end_card_do_not_count() {
+    let frame = frame_of_cards(vec![
+        card("SIMPLE", "T"),
+        card("BITPIX", "16"),
+        card("NAXIS", "2"),
+        card("NAXIS1", "6000"),
+        line("END"),
         card("NAXIS2", "4000"),
     ]);
     assert_unreadable(frame);
