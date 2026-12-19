@@ -250,15 +250,17 @@ fn production_registry(previews: &Arc<WorkerRunner>) -> Registry {
     registry
 }
 
-/// One Asset as the API shows it. `preview_url` is `null` when its current
-/// version has no preview; `processing` is the state of that version's
-/// goal.
+/// One Asset as the API shows it. `media_type` is its current version's,
+/// as its Source recognised it from the bytes; `preview_url` is `null` when
+/// that version has no preview; `processing` is the state of that
+/// version's goal.
 pub(crate) fn entry(record: &AssetRecord) -> Value {
     json!({
         "id": record.id.to_string(),
         "kind": record.kind,
         "name": record.name,
         "current_version_id": record.current_version_id.to_string(),
+        "media_type": record.version.media_type,
         "original_url": format!("/api/assets/{}/original", record.id),
         "preview_url": record
             .has_preview
@@ -281,8 +283,8 @@ async fn list(State(assets): State<Assets>) -> Response {
     }
 }
 
-/// One Asset with its current version's media type, the facet values of
-/// the Asset and that version, and its goal's messages: the reasons of the
+/// One Asset's list entry with the facet values of the Asset and its
+/// current version, and its goal's messages: the reasons of the
 /// runs that failed when the goal needs attention, and none otherwise.
 /// A database failure is 503, so it never reads as a missing Asset or as an
 /// Asset with no facets.
@@ -308,7 +310,6 @@ async fn read(State(assets): State<Assets>, Path(id): Path<String>) -> Response 
         Err(error) => return failed(&error),
     };
     let mut asset = entry(&record);
-    asset["media_type"] = json!(record.version.media_type);
     asset["processing_messages"] = json!(record.processing_messages);
     asset["facets"] = facets
         .iter()

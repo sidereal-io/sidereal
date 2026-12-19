@@ -2650,7 +2650,7 @@ mod get_asset {
         assert!(asset["facets"].is_array());
         assert_eq!(asset["media_type"], "image/png");
         assert_eq!(asset["processing_messages"], serde_json::json!([]));
-        for field in ["facets", "media_type", "processing_messages"] {
+        for field in ["facets", "processing_messages"] {
             asset.as_object_mut().unwrap().remove(field);
         }
         assert_eq!(asset, listed);
@@ -2704,13 +2704,38 @@ mod get_asset {
     }
 
     #[tokio::test]
-    async fn media_type_is_neither_in_the_upload_body_nor_in_the_list() {
+    async fn media_type_is_in_the_upload_body_and_the_list_without_facets_or_messages() {
         let instance = Instance::new().await;
         let uploaded = json(instance.upload("nebula.png", PNG).await).await;
-        assert!(uploaded["asset"].get("media_type").is_none(), "{uploaded}");
         let listed = json(instance.list().await).await;
         assert_eq!(listed["assets"][0]["id"], uploaded["asset"]["id"]);
-        assert!(listed["assets"][0].get("media_type").is_none(), "{listed}");
+        for entry in [&uploaded["asset"], &listed["assets"][0]] {
+            assert_eq!(entry["media_type"], "image/png", "{entry}");
+            assert!(entry.get("facets").is_none(), "{entry}");
+            assert!(entry.get("processing_messages").is_none(), "{entry}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_repeat_uploads_answer_carries_the_media_type() {
+        let instance = Instance::new().await;
+        instance.upload_settled("nebula.png", PNG).await;
+        let response = instance.upload("nebula.png", PNG).await;
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let found = json(response).await;
+        assert_eq!(found["asset"]["media_type"], "image/png");
+        assert!(found["asset"].get("facets").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_frame_in_the_list_has_its_media_type() {
+        let instance = Instance::new().await;
+        instance.upload_settled("m42.fits", FRAME).await;
+        let listed = json(instance.list().await).await["assets"][0].clone();
+        assert_eq!(listed["name"], "m42.fits");
+        assert_eq!(listed["media_type"], "image/fits");
+        assert_eq!(listed["preview_url"], Value::Null);
+        assert_eq!(listed["processing"], "satisfied");
     }
 
     #[tokio::test]
