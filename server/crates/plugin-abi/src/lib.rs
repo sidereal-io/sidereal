@@ -27,9 +27,15 @@ use std::fmt;
 /// - `3`: an [`Operator`] declares the media types it accepts and reads its
 ///   version's media type through its [`AssetContext`], and it can propose a
 ///   preview and stream its bytes to the host's [`Output`].
-pub const ABI_VERSION: u32 = 3;
+/// - `4`: a [`Source`] names the formats it recognises, and a host offers a
+///   candidate to every registered Source in turn through
+///   [`Registry::execute_sources`].
+pub const ABI_VERSION: u32 = 4;
 
 /// Brings files into the library as Assets (e.g. manual upload).
+///
+/// The Registry asks for [`Source::formats`] once, when the Source
+/// registers, and keeps the answer: later answers change nothing.
 pub trait Source: Send + Sync {
     /// Stable, namespaced identifier, e.g. `"astro.fits"`.
     fn id(&self) -> &str;
@@ -37,6 +43,15 @@ pub trait Source: Send + Sync {
     /// The implementation's version, recorded in each Asset version's
     /// provenance.
     fn version(&self) -> &str;
+
+    /// The short names of the formats this Source recognises, such as
+    /// `"PNG"`, in the order it prefers. The host names them when no Source
+    /// accepts a file. A name must not be empty, start or end with a space,
+    /// or hold a control character, or [`Registry::register_pack`] refuses
+    /// the pack. A Source that does not read a file's format names none.
+    fn formats(&self) -> &[&str] {
+        &[]
+    }
 
     /// Look at one candidate through `context` and propose at most one
     /// Asset, or refuse it.
@@ -554,6 +569,12 @@ pub enum RegistryError {
         operator: String,
         reason: &'static str,
     },
+    /// The Source names a format that the host could not show in a
+    /// sentence.
+    InvalidSource {
+        source: String,
+        reason: &'static str,
+    },
 }
 
 impl fmt::Display for RegistryError {
@@ -583,11 +604,22 @@ impl fmt::Display for RegistryError {
                 "operator {} cannot be recorded: {reason}",
                 operator.escape_debug()
             ),
+            Self::InvalidSource { source, reason } => write!(
+                f,
+                "source {} cannot be registered: {reason}",
+                source.escape_debug()
+            ),
         }
     }
 }
 
 impl std::error::Error for RegistryError {}
+
+/// A registered [`Source`] and the format names it registered with.
+struct RegisteredSource {
+    source: Box<dyn Source>,
+    formats: Vec<String>,
+}
 
 /// Exports assets to an external system (e.g. Immich).
 pub trait Sink: Send + Sync {
@@ -600,7 +632,7 @@ pub trait Sink: Send + Sync {
 /// internals.
 #[derive(Default)]
 pub struct Registry {
-    sources: Vec<Box<dyn Source>>,
+    sources: Vec<RegisteredSource>,
     operators: Vec<RegisteredOperator>,
     sinks: Vec<Box<dyn Sink>>,
     facets: Vec<DeclaredFacet>,
@@ -615,9 +647,12 @@ impl Registry {
         Self::default()
     }
 
-    /// Register a [`Source`].
+    /// Register a [`Source`]. Its format names are recorded now, once.
     pub fn register_source(&mut self, source: Box<dyn Source>) {
-        self.sources.push(source);
+        self.sources.push(RegisteredSource {
+            formats: source.formats().iter().map(|&f| f.to_owned()).collect(),
+            source,
+        });
     }
 
     /// Register an [`Operator`]. Its id, version, grants and accepted media
@@ -698,6 +733,14 @@ impl Registry {
                 return Err(RegistryError::FacetAlreadyDeclared(name.clone()));
             }
         }
+        for entry in &staged.sources {
+            if let Some(reason) = unnameable_formats(&entry.formats) {
+                return Err(RegistryError::InvalidSource {
+                    source: entry.source.id().to_owned(),
+                    reason,
+                });
+            }
+        }
         for (index, entry) in staged.operators.iter().enumerate() {
             if let Some(reason) = unrecordable_operator(entry) {
                 return Err(RegistryError::InvalidOperator {
@@ -720,7 +763,23 @@ impl Registry {
 
     /// The registered Source with this id.
     pub fn source(&self, id: &str) -> Option<&dyn Source> {
-        self.sources.iter().find(|s| s.id() == id).map(|s| &**s)
+        self.sources
+            .iter()
+            .find(|s| s.source.id() == id)
+            .map(|s| &*s.source)
+    }
+
+    /// Every format name the registered Sources recorded, in registration
+    /// order and, within one Source, in that Source's order. Each name
+    /// appears once.
+    pub fn formats(&self) -> Vec<&str> {
+        let mut names: Vec<&str> = Vec::new();
+        for name in self.sources.iter().flat_map(|s| &s.formats) {
+            if !names.contains(&name.as_str()) {
+                names.push(name);
+            }
+        }
+        names
     }
 
     /// Run the Source registered as `id` over one candidate. The result's
@@ -810,7 +869,7 @@ impl Registry {
 
     /// Ids of all registered sources, in registration order.
     pub fn source_ids(&self) -> Vec<&str> {
-        self.sources.iter().map(|s| s.id()).collect()
+        self.sources.iter().map(|s| s.source.id()).collect()
     }
 
     /// Ids of all registered operators, in registration order.
@@ -845,6 +904,23 @@ fn unstorable_facet(schema: &FacetSchema) -> Option<&'static str> {
         Some("its label holds a zero character")
     } else if schema.unit.contains('\0') {
         Some("its unit holds a zero character")
+    } else {
+        None
+    }
+}
+
+/// Why the host could not name these formats in a sentence, if it could
+/// not.
+fn unnameable_formats(formats: &[String]) -> Option<&'static str> {
+    if formats.iter().any(|f| f.is_empty()) {
+        Some("it names an empty format")
+    } else if formats
+        .iter()
+        .any(|f| f.starts_with(' ') || f.ends_with(' '))
+    {
+        Some("it names a format that starts or ends with a space")
+    } else if formats.iter().any(|f| f.chars().any(char::is_control)) {
+        Some("it names a format that holds a control character")
     } else {
         None
     }
@@ -1444,8 +1520,8 @@ mod operator_registration {
     }
 
     #[test]
-    fn operator_registration_is_abi_version_3() {
-        assert_eq!(ABI_VERSION, 3);
+    fn source_formats_is_abi_version_4() {
+        assert_eq!(ABI_VERSION, 4);
     }
 }
 
@@ -1944,6 +2020,121 @@ mod pack_registration {
         }));
         assert!(outcome.is_err());
         assert_unchanged(&registry);
+    }
+
+    /// A Source that names `formats` and refuses every candidate.
+    struct Naming(&'static str, &'static [&'static str]);
+    impl Source for Naming {
+        fn id(&self) -> &str {
+            self.0
+        }
+        fn version(&self) -> &str {
+            "1"
+        }
+        fn formats(&self) -> &[&str] {
+            self.1
+        }
+        fn run(&self, _: &mut AssetContext<'_>) -> Result<(), SourceError> {
+            Err(SourceError::Refused("no".into()))
+        }
+    }
+
+    #[test]
+    fn pack_registration_refuses_a_malformed_format_name() {
+        for formats in [
+            &["PNG", ""][..],
+            &["   "],
+            &[" PNG"],
+            &["PNG "],
+            &["PNG\n"],
+            &["P\u{7}NG"],
+        ] {
+            assert_refused("test.naming", move |r| {
+                r.register_source(Box::new(Naming("test.naming", formats)));
+            });
+            let mut registry = with_earlier_pack();
+            let error = registry
+                .register_pack(&pack(move |r| {
+                    r.register_source(Box::new(Naming("test.naming", formats)))
+                }))
+                .unwrap_err();
+            assert!(
+                matches!(&error, RegistryError::InvalidSource { source, .. } if source == "test.naming"),
+                "{formats:?}: {error:?}"
+            );
+            assert!(registry.formats().is_empty());
+        }
+    }
+
+    #[test]
+    fn pack_registration_keeps_well_formed_format_names() {
+        let mut registry = Registry::new();
+        registry
+            .register_pack(&pack(|r| {
+                r.register_source(Box::new(Naming("test.a", &["PNG", "Camera raw"])));
+                r.register_source(Box::new(Named("test.b")));
+            }))
+            .unwrap();
+        assert_eq!(registry.formats(), ["PNG", "Camera raw"]);
+        assert_eq!(registry.source_ids(), ["test.a", "test.b"]);
+    }
+}
+
+#[cfg(test)]
+mod source_formats {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    /// A Source whose format names change once `widened` is set.
+    struct Shifty(Arc<AtomicBool>);
+    impl Source for Shifty {
+        fn id(&self) -> &str {
+            "test.shifty"
+        }
+        fn version(&self) -> &str {
+            "1"
+        }
+        fn formats(&self) -> &[&str] {
+            if self.0.load(Ordering::SeqCst) {
+                &["PNG", "GIF"]
+            } else {
+                &["PNG"]
+            }
+        }
+        fn run(&self, _: &mut AssetContext<'_>) -> Result<(), SourceError> {
+            Err(SourceError::Refused("no".into()))
+        }
+    }
+
+    struct Silent;
+    impl Source for Silent {
+        fn id(&self) -> &str {
+            "test.silent"
+        }
+        fn version(&self) -> &str {
+            "1"
+        }
+        fn run(&self, _: &mut AssetContext<'_>) -> Result<(), SourceError> {
+            Err(SourceError::Unsupported)
+        }
+    }
+
+    #[test]
+    fn source_formats_are_recorded_once_at_registration() {
+        let widened = Arc::new(AtomicBool::new(false));
+        let mut registry = Registry::new();
+        registry.register_source(Box::new(Shifty(widened.clone())));
+        widened.store(true, Ordering::SeqCst);
+        assert_eq!(registry.formats(), ["PNG"]);
+    }
+
+    #[test]
+    fn source_formats_default_to_none() {
+        let mut registry = Registry::new();
+        registry.register_source(Box::new(Silent));
+        assert_eq!(Silent.formats(), [] as [&str; 0]);
+        assert!(registry.formats().is_empty());
     }
 }
 
