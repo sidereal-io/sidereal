@@ -22,7 +22,7 @@
 
 ## 5. Integration [depends-on: 3, 4]
 
-- [ ] 5.1 [easy] The whole gate passes, and every requirement in the change's three spec files (`fits-frames`, `processing-goals`, `asset-page`) has at least one black-box or invariant test; list any requirement without one in the Deviations Ledger and add its test (verify: `mise run check`)
+- [x] 5.1 [easy] The whole gate passes, and every requirement in the change's three spec files (`fits-frames`, `processing-goals`, `asset-page`) has at least one black-box or invariant test; list any requirement without one in the Deviations Ledger and add its test (verify: `mise run check`) (✓ `mise run check` passed)
 
 ## Deviations Ledger
 
