@@ -3874,6 +3874,127 @@ mod fits_upload {
         );
     }
 
+    /// The sample frame with these fixed-format cards added after its axis
+    /// cards, before its `END` card. It keeps one header block, so it is
+    /// still 5,760 bytes.
+    fn frame_with(cards: &[(&str, &str)]) -> Vec<u8> {
+        let end = 5 * 80;
+        assert_eq!(&FRAME[end..end + 8], b"END     ");
+        let mut header = FRAME[..end].to_vec();
+        for (keyword, value) in cards {
+            header.extend(format!("{keyword:<8}= {value:>20}{:50}", "").into_bytes());
+        }
+        header.extend(format!("{:<80}", "END").into_bytes());
+        assert!(header.len() <= 2880);
+        header.resize(2880, b' ');
+        header.extend_from_slice(&FRAME[2880..]);
+        header
+    }
+
+    /// The entry of `facets` named `name`, if there is one.
+    fn entry<'a>(facets: &'a Value, name: &str) -> Option<&'a Value> {
+        facets
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|facet| facet["name"] == name)
+    }
+
+    #[tokio::test]
+    async fn a_frames_upload_records_its_exposure_facts() {
+        let instance = Instance::new().await;
+        let light = frame_with(&[
+            ("EXPTIME", "300.0"),
+            ("CCD-TEMP", "-9.899999618530273"),
+            ("GAIN", "100"),
+            ("OFFSET", "50"),
+        ]);
+        assert_eq!(light.len(), 5760);
+        let (id, version) = instance.uploaded_ids("light.fits", &light).await;
+        let asset = instance.read_asset(&id).await;
+        assert_eq!(asset["processing"], "satisfied");
+        let facets = &asset["facets"];
+        let names: Vec<_> = facets
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|facet| facet["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "astro.fits.exposure-time",
+                "astro.fits.gain",
+                "astro.fits.offset",
+                "astro.fits.sensor-temperature",
+                "image.file-size",
+                "image.height",
+                "image.width"
+            ]
+        );
+        assert_eq!(
+            entry(facets, "astro.fits.sensor-temperature").unwrap(),
+            &serde_json::json!({
+                "name": "astro.fits.sensor-temperature",
+                "label": "Sensor temperature",
+                "type": "decimal",
+                "value": -9.899999618530273,
+                "unit": "°C"
+            })
+        );
+        for (name, label, value, unit) in [
+            (
+                "astro.fits.exposure-time",
+                "Exposure time",
+                300.0,
+                "seconds",
+            ),
+            ("astro.fits.gain", "Gain", 100.0, ""),
+            ("astro.fits.offset", "Offset", 50.0, ""),
+        ] {
+            let facet = entry(facets, name).unwrap();
+            assert_eq!(facet["label"], label, "{name}");
+            assert_eq!(facet["type"], "decimal", "{name}");
+            assert_eq!(facet["value"].as_f64(), Some(value), "{name}");
+            assert_eq!(facet["unit"], unit, "{name}");
+            assert_eq!(facet.as_object().unwrap().len(), 5, "{name}: {facet}");
+        }
+        for (name, value) in [("image.height", 8), ("image.width", 8)] {
+            assert_eq!(entry(facets, name).unwrap()["value"], value, "{name}");
+        }
+        for facet in [
+            "astro.fits.exposure-time",
+            "astro.fits.sensor-temperature",
+            "astro.fits.gain",
+            "astro.fits.offset",
+        ] {
+            assert_eq!(
+                instance.producer_of(&version, facet).await,
+                astro("astro.read-header"),
+                "{facet}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_frame_with_an_unusable_exposure_value_is_still_satisfied() {
+        let instance = Instance::new().await;
+        let light = frame_with(&[("GAIN", "'high'"), ("OFFSET", "50")]);
+        let (id, _) = instance.uploaded_ids("light.fits", &light).await;
+        let asset = instance.read_asset(&id).await;
+        assert_eq!(asset["processing"], "satisfied");
+        assert_eq!(asset["processing_messages"], serde_json::json!([]));
+        let facets = &asset["facets"];
+        assert_eq!(
+            entry(facets, "astro.fits.offset").unwrap()["value"].as_f64(),
+            Some(50.0)
+        );
+        assert_eq!(entry(facets, "astro.fits.gain"), None);
+        for (name, value) in [("image.height", 8), ("image.width", 8)] {
+            assert_eq!(entry(facets, name).unwrap()["value"], value, "{name}");
+        }
+    }
+
     #[tokio::test]
     async fn a_pngs_upload_runs_no_astro_operator() {
         let instance = Instance::new().await;
