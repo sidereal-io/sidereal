@@ -47,9 +47,13 @@ artifacts:
          then it stays `no`.
 
       Commit brainstorm.md on its own as `docs:`. Then push the branch and
-      open a draft pull request whose description says `Closes #<n>`.
-      When the step prompt has a `## Stack` section, follow it where you
-      open the draft pull request.
+      open a draft pull request. Put the item's work item reference on its
+      own line in the description: the `reference` field that `lets-plan`
+      kept from `lets backlog item <i>`, unchanged. When this session kept
+      none, run `lets backlog item <i>` first and take its `reference`
+      field; when it prints an `error` field, show the user its `message`
+      field and stop. When the step prompt has a `## Stack` section,
+      follow it where you open the draft pull request.
     requires: []
 
   - id: proposal
