@@ -159,3 +159,11 @@ fn the_source_keeps_reading_until_it_has_30_bytes() {
     let accepted = run(&mut Trickle(SAMPLE_FRAME.to_vec())).unwrap();
     assert_eq!(accepted.proposal, frame());
 }
+
+#[test]
+fn a_value_without_exactly_one_t_is_refused() {
+    for start in [&b"SIMPLE  = "[..], b"SIMPLE  = TT", b"SIMPLE  = T T"] {
+        let bytes = card(start);
+        assert_eq!(recognise(&bytes), Err(refused()), "{start:?}");
+    }
+}
