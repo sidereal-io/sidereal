@@ -107,6 +107,16 @@ pub(crate) fn count(name: &str) -> FacetSchema {
     }
 }
 
+/// A decimal schema at version 1, in degrees, on the Asset version.
+pub(crate) fn decimal(name: &str) -> FacetSchema {
+    FacetSchema {
+        label: "Temperature".into(),
+        value_type: FacetType::Decimal,
+        unit: "°C".into(),
+        ..count(name)
+    }
+}
+
 /// The pack `test`: the Source, then whatever the test registers.
 pub(crate) struct TestPack(pub Box<dyn Fn(&mut Registry)>);
 impl Pack for TestPack {

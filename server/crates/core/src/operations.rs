@@ -166,12 +166,18 @@ fn scope_text(scope: FacetScope) -> &'static str {
 fn type_text(value_type: FacetType) -> &'static str {
     match value_type {
         FacetType::Count => "count",
+        FacetType::Decimal => "decimal",
     }
 }
 
 fn json(value: FacetValue) -> serde_json::Value {
     match value {
         FacetValue::Integer(n) => n.into(),
+        // check_facets refuses a decimal that is not finite, so `None`
+        // cannot reach storage.
+        FacetValue::Decimal(x) => {
+            serde_json::Number::from_f64(x).map_or(serde_json::Value::Null, Into::into)
+        }
     }
 }
 
@@ -509,6 +515,16 @@ fn check_facets(registry: &Registry, proposals: &OperatorProposals) -> Result<()
                 return Err(format!(
                     "facet {name} is a count from 0 to {MAX_COUNT}, not {n}"
                 ))
+            }
+            (FacetType::Decimal, FacetValue::Decimal(x)) if x.is_finite() => {}
+            (FacetType::Decimal, FacetValue::Decimal(x)) => {
+                return Err(format!("facet {name} is a decimal, not {x}"))
+            }
+            (FacetType::Count, FacetValue::Decimal(_)) => {
+                return Err(format!("facet {name} is a count, not a decimal"))
+            }
+            (FacetType::Decimal, FacetValue::Integer(_)) => {
+                return Err(format!("facet {name} is a decimal, not a whole number"))
             }
         }
     }

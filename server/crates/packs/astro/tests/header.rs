@@ -389,7 +389,9 @@ fn dimensions(run: &OperatorProposals) -> (i64, i64) {
     assert_eq!(run.proposals.len(), 2, "{:?}", run.proposals);
     let value = |name: &str| {
         let proposal = run.proposals.iter().find(|p| p.name == name).unwrap();
-        let FacetValue::Integer(value) = proposal.value;
+        let FacetValue::Integer(value) = proposal.value else {
+            panic!("{name} is not a whole number: {:?}", proposal.value)
+        };
         value
     };
     (value("image.width"), value("image.height"))
