@@ -792,28 +792,54 @@ impl Registry {
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Accepted, ExecutionError> {
         let source = self.source(id).ok_or(ExecutionError::UnknownSource)?;
-        let mut context = AssetContext::new(RunKind::Source, candidate, None, None, log, cancelled);
-        let outcome = source.run(&mut context);
-        if context.is_cancelled() {
-            return Err(ExecutionError::Cancelled);
+        run_source(source, candidate, log, cancelled)
+    }
+
+    /// Offer one candidate to each registered Source in turn, in
+    /// registration order, each through a fresh context.
+    ///
+    /// A Source that refuses the candidate, or cannot run yet, passes it on
+    /// to the next. The first Source that proposes an Asset decides it, and
+    /// no later Source runs. A Source that fails, breaks the context's rules
+    /// or proposes nothing ends the call with that error, as does a
+    /// cancelled run. When every Source passes the candidate on, the result
+    /// is [`ExecutionError::Refused`] with [`Registry::refusal`], never one
+    /// Source's own reason.
+    ///
+    /// Each line a Source logs reaches `log` with that Source's id, as do a
+    /// line for each refusal, `refused: <reason>`, and for each Source that
+    /// cannot run yet, `cannot run yet`.
+    pub fn execute_sources(
+        &self,
+        candidate: &mut dyn Candidate,
+        log: &mut dyn FnMut(&str, &str),
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Accepted, ExecutionError> {
+        for entry in &self.sources {
+            let source = &*entry.source;
+            let id = source.id();
+            let outcome = run_source(source, candidate, &mut |line| log(id, line), cancelled);
+            match outcome {
+                Err(ExecutionError::Refused(reason)) => log(id, &format!("refused: {reason}")),
+                Err(ExecutionError::Unsupported) => log(id, "cannot run yet"),
+                other => return other,
+            }
         }
-        match outcome {
-            Err(SourceError::Refused(reason)) => return Err(ExecutionError::Refused(reason)),
-            Err(SourceError::Unsupported) => return Err(ExecutionError::Unsupported),
-            Err(SourceError::Failed(reason)) => return Err(ExecutionError::Failed(reason)),
-            Ok(()) => {}
-        }
-        if let Some(reason) = context.broken {
-            return Err(ExecutionError::Failed(reason));
-        }
-        let proposal = context.proposal.ok_or(ExecutionError::NoProposal)?;
-        Ok(Accepted {
-            proposal,
-            provenance: Provenance {
-                source_id: source.id().to_owned(),
-                source_version: source.version().to_owned(),
-            },
-        })
+        Err(ExecutionError::Refused(self.refusal()))
+    }
+
+    /// The reason a host gives when no Source accepts a file:
+    /// `only <formats> files are supported`, naming [`Registry::formats`]
+    /// joined by `, ` with ` and ` before the last, or
+    /// `no file format is supported` when no Source names a format.
+    pub fn refusal(&self) -> String {
+        let formats = self.formats();
+        let list = match formats.split_last() {
+            None => return "no file format is supported".to_owned(),
+            Some((last, [])) => (*last).to_owned(),
+            Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        };
+        format!("only {list} files are supported")
     }
 
     /// Run the Operator registered as `id` over one Asset version's bytes,
@@ -907,6 +933,38 @@ fn unstorable_facet(schema: &FacetSchema) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+/// Run one Source over one candidate. The result's provenance names that
+/// Source.
+fn run_source(
+    source: &dyn Source,
+    candidate: &mut dyn Candidate,
+    log: &mut dyn FnMut(&str),
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Accepted, ExecutionError> {
+    let mut context = AssetContext::new(RunKind::Source, candidate, None, None, log, cancelled);
+    let outcome = source.run(&mut context);
+    if context.is_cancelled() {
+        return Err(ExecutionError::Cancelled);
+    }
+    match outcome {
+        Err(SourceError::Refused(reason)) => return Err(ExecutionError::Refused(reason)),
+        Err(SourceError::Unsupported) => return Err(ExecutionError::Unsupported),
+        Err(SourceError::Failed(reason)) => return Err(ExecutionError::Failed(reason)),
+        Ok(()) => {}
+    }
+    if let Some(reason) = context.broken {
+        return Err(ExecutionError::Failed(reason));
+    }
+    let proposal = context.proposal.ok_or(ExecutionError::NoProposal)?;
+    Ok(Accepted {
+        proposal,
+        provenance: Provenance {
+            source_id: source.id().to_owned(),
+            source_version: source.version().to_owned(),
+        },
+    })
 }
 
 /// Why the host could not name these formats in a sentence, if it could
@@ -1206,6 +1264,253 @@ mod source_execution {
             run_scripted(|_| Err(SourceError::Unsupported), b"I"),
             Err(ExecutionError::Unsupported)
         );
+    }
+}
+
+#[cfg(test)]
+mod source_sequence {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    struct Bytes(Vec<u8>);
+    impl Candidate for Bytes {
+        fn size(&self) -> u64 {
+            self.0.len() as u64
+        }
+        fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> std::io::Result<usize> {
+            let start = (offset as usize).min(self.0.len());
+            let n = buf.len().min(self.0.len() - start);
+            buf[..n].copy_from_slice(&self.0[start..start + n]);
+            Ok(n)
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    enum Does {
+        /// Reads the first byte and proposes an Asset when it is `I`.
+        Accept,
+        Refuse(&'static str),
+        CannotRunYet,
+        Fail,
+        ProposeNothing,
+    }
+
+    /// A test Source that counts its runs and logs one line per run.
+    struct Test {
+        id: &'static str,
+        formats: &'static [&'static str],
+        does: Does,
+        runs: Arc<AtomicUsize>,
+    }
+    impl Source for Test {
+        fn id(&self) -> &str {
+            self.id
+        }
+        fn version(&self) -> &str {
+            "2.0.0"
+        }
+        fn formats(&self) -> &[&str] {
+            self.formats
+        }
+        fn run(&self, context: &mut AssetContext<'_>) -> Result<(), SourceError> {
+            self.runs.fetch_add(1, Ordering::SeqCst);
+            context.log("looked");
+            match self.does {
+                Does::Accept => {
+                    let mut first = [0; 1];
+                    context
+                        .read_candidate(0, &mut first)
+                        .map_err(|_| SourceError::Failed("read".into()))?;
+                    if first != *b"I" {
+                        return Err(SourceError::Failed("did not start at byte 0".into()));
+                    }
+                    context
+                        .propose_asset(AssetProposal::new("image", "image/x-test"))
+                        .map_err(|_| SourceError::Failed("proposal".into()))
+                }
+                Does::Refuse(reason) => {
+                    let mut all = [0; 8];
+                    let _ = context.read_candidate(0, &mut all);
+                    Err(SourceError::Refused(reason.into()))
+                }
+                Does::CannotRunYet => Err(SourceError::Unsupported),
+                Does::Fail => Err(SourceError::Failed("broke".into())),
+                Does::ProposeNothing => Ok(()),
+            }
+        }
+    }
+
+    /// A Registry of test Sources, registered one by one outside any pack,
+    /// and each Source's run count.
+    fn registry(
+        sources: &[(&'static str, &'static [&'static str], Does)],
+    ) -> (Registry, Vec<Arc<AtomicUsize>>) {
+        let mut registry = Registry::new();
+        let mut counts = Vec::new();
+        for &(id, formats, does) in sources {
+            let runs = Arc::new(AtomicUsize::new(0));
+            counts.push(runs.clone());
+            registry.register_source(Box::new(Test {
+                id,
+                formats,
+                does,
+                runs,
+            }));
+        }
+        (registry, counts)
+    }
+
+    fn offer(registry: &Registry) -> Result<Accepted, ExecutionError> {
+        registry.execute_sources(&mut Bytes(b"Image".to_vec()), &mut |_, _| {}, &|| false)
+    }
+
+    fn decided_by(outcome: Result<Accepted, ExecutionError>) -> String {
+        outcome.unwrap().provenance.source_id
+    }
+
+    fn runs(counts: &[Arc<AtomicUsize>]) -> Vec<usize> {
+        counts.iter().map(|c| c.load(Ordering::SeqCst)).collect()
+    }
+
+    #[test]
+    fn source_sequence_passes_a_refused_candidate_on() {
+        let (registry, counts) = registry(&[
+            ("test.a", &[], Does::Refuse("no")),
+            ("test.b", &[], Does::Accept),
+        ]);
+        let accepted = offer(&registry).unwrap();
+        assert_eq!(
+            accepted.provenance,
+            Provenance {
+                source_id: "test.b".into(),
+                source_version: "2.0.0".into()
+            }
+        );
+        assert_eq!(
+            accepted.proposal,
+            AssetProposal::new("image", "image/x-test")
+        );
+        assert_eq!(runs(&counts), [1, 1]);
+    }
+
+    #[test]
+    fn source_sequence_lets_the_first_accepting_source_decide() {
+        let (registry, counts) =
+            registry(&[("test.a", &[], Does::Accept), ("test.b", &[], Does::Accept)]);
+        assert_eq!(decided_by(offer(&registry)), "test.a");
+        assert_eq!(runs(&counts), [1, 0]);
+    }
+
+    #[test]
+    fn source_sequence_passes_over_a_source_that_cannot_run_yet() {
+        let (registry, counts) = registry(&[
+            ("test.a", &[], Does::CannotRunYet),
+            ("test.b", &[], Does::Accept),
+        ]);
+        assert_eq!(decided_by(offer(&registry)), "test.b");
+        assert_eq!(runs(&counts), [1, 1]);
+    }
+
+    #[test]
+    fn source_sequence_stops_at_a_failing_source() {
+        let (registry, counts) =
+            registry(&[("test.a", &[], Does::Fail), ("test.b", &[], Does::Accept)]);
+        assert_eq!(
+            offer(&registry),
+            Err(ExecutionError::Failed("broke".into()))
+        );
+        assert_eq!(runs(&counts), [1, 0]);
+    }
+
+    #[test]
+    fn source_sequence_stops_at_a_source_that_proposes_nothing() {
+        let (registry, counts) = registry(&[
+            ("test.a", &[], Does::ProposeNothing),
+            ("test.b", &[], Does::Accept),
+        ]);
+        assert_eq!(offer(&registry), Err(ExecutionError::NoProposal));
+        assert_eq!(runs(&counts), [1, 0]);
+    }
+
+    #[test]
+    fn source_sequence_stops_when_the_run_is_cancelled() {
+        let (registry, counts) = registry(&[
+            ("test.a", &[], Does::Refuse("no")),
+            ("test.b", &[], Does::Accept),
+        ]);
+        let outcome =
+            registry.execute_sources(&mut Bytes(b"Image".to_vec()), &mut |_, _| {}, &|| true);
+        assert_eq!(outcome, Err(ExecutionError::Cancelled));
+        assert_eq!(runs(&counts), [1, 0]);
+    }
+
+    #[test]
+    fn source_sequence_names_each_source_beside_its_log_lines() {
+        let (registry, _) = registry(&[
+            ("test.a", &[], Does::Refuse("not mine")),
+            ("test.b", &[], Does::CannotRunYet),
+            ("test.c", &[], Does::Accept),
+        ]);
+        let mut lines = Vec::new();
+        registry
+            .execute_sources(
+                &mut Bytes(b"Image".to_vec()),
+                &mut |id, line| lines.push(format!("{id}|{line}")),
+                &|| false,
+            )
+            .unwrap();
+        assert_eq!(
+            lines,
+            [
+                "test.a|looked",
+                "test.a|refused: not mine",
+                "test.b|looked",
+                "test.b|cannot run yet",
+                "test.c|looked",
+            ]
+        );
+    }
+
+    fn refusal_of(sources: &[(&'static str, &'static [&'static str], Does)]) -> ExecutionError {
+        let (registry, counts) = registry(sources);
+        let outcome = offer(&registry).unwrap_err();
+        assert!(runs(&counts).iter().all(|&n| n == 1));
+        outcome
+    }
+
+    #[test]
+    fn source_sequence_refuses_with_every_format_named_once_in_order() {
+        let refused = |reason: &str| ExecutionError::Refused(reason.into());
+        assert_eq!(
+            refusal_of(&[
+                ("test.a", &["PNG", "JPEG"], Does::Refuse("no")),
+                ("test.b", &["JPEG"], Does::Refuse("no")),
+            ]),
+            refused("only PNG and JPEG files are supported")
+        );
+        assert_eq!(
+            refusal_of(&[
+                ("test.a", &["PNG"], Does::Refuse("no")),
+                ("test.b", &["JPEG", "FITS"], Does::CannotRunYet),
+            ]),
+            refused("only PNG, JPEG and FITS files are supported")
+        );
+        assert_eq!(
+            refusal_of(&[("test.a", &["FITS", "FITS"], Does::Refuse("not today"))]),
+            refused("only FITS files are supported")
+        );
+        assert_eq!(
+            refusal_of(&[("test.a", &["PNG", "FITS"], Does::Refuse("no"))]),
+            refused("only PNG and FITS files are supported")
+        );
+    }
+
+    #[test]
+    fn source_sequence_refuses_with_no_format_when_none_is_named() {
+        let refused = ExecutionError::Refused("no file format is supported".into());
+        assert_eq!(refusal_of(&[("test.a", &[], Does::Refuse("no"))]), refused);
+        assert_eq!(refusal_of(&[]), refused);
     }
 }
 
