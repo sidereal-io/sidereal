@@ -734,4 +734,17 @@ mod tests {
             [FILE_SIZE, READ_HEADER, MAKE_PREVIEW]
         );
     }
+
+    #[test]
+    fn the_image_pack_registers_before_the_astro_pack() {
+        let library = Library::new(None);
+        assert_eq!(
+            library.registry.source_ids(),
+            ["image.manual-upload", "astro.fits"]
+        );
+        assert_eq!(
+            library.registry.refusal(),
+            "only PNG, JPEG, TIFF and FITS files are supported"
+        );
+    }
 }

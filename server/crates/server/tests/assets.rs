@@ -42,6 +42,8 @@ use test_support::TestDatabase;
 const PASSWORD: &str = "correct-horse-battery";
 const SECONDS: Duration = Duration::from_secs(10);
 const PNG: &[u8] = include_bytes!("fixtures/nebula.png");
+/// The astro pack's sample frame: 5,760 bytes of FITS.
+const FRAME: &[u8] = include_bytes!("../../packs/astro/tests/fixtures/mono-16-8x8.fits");
 const JPEG: &[u8] = include_bytes!("fixtures/nebula.jpg");
 const LIMIT: usize = 104_857_600;
 const BOUNDARY: &str = "sidereal-test-boundary";
@@ -3386,6 +3388,7 @@ mod preview_upload {
             ("nebula.svg", b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>"),
             ("empty.tif", b""),
             ("nebula.tif", b"plain text, not a TIFF"),
+            ("m42.fits", b"plain text, not a FITS file"),
         ] {
             let response = instance.upload(name, bytes).await;
             assert_eq!(
@@ -3680,5 +3683,49 @@ mod source_order {
             "only PNG, JPEG and FITS files are supported",
         )
         .await;
+    }
+}
+
+/// The production server sends each file to the pack that recognises it.
+mod fits_upload {
+    use super::*;
+
+    impl Instance {
+        /// The Source the version of the original named `name` names.
+        async fn provenance_of(&self, name: &str) -> String {
+            let mut conn = PgConnection::connect_with(&self.db.options).await.unwrap();
+            sqlx::query_scalar(
+                "SELECT v.source_id FROM public.asset_versions v \
+                 JOIN public.assets a ON a.id = v.asset_id \
+                 WHERE a.origin = 'source' AND a.name = $1",
+            )
+            .bind(name)
+            .fetch_one(&mut conn)
+            .await
+            .unwrap()
+        }
+    }
+
+    #[tokio::test]
+    async fn each_file_reaches_the_pack_that_recognises_it() {
+        let instance = Instance::new().await;
+        for (name, bytes) in [("nebula.png", PNG), ("m42.fits", FRAME)] {
+            let response = instance.upload(name, bytes).await;
+            assert_eq!(response.status(), StatusCode::CREATED, "{name}");
+        }
+        assert_eq!(
+            instance.provenance_of("nebula.png").await,
+            "image.manual-upload"
+        );
+        assert_eq!(instance.provenance_of("m42.fits").await, "astro.fits");
+    }
+
+    #[tokio::test]
+    async fn a_frame_named_like_a_png_is_still_a_frame() {
+        let instance = Instance::new().await;
+        // `upload` sends the client type image/png.
+        let (id, _) = instance.uploaded_ids("nebula.png", FRAME).await;
+        assert_eq!(instance.read_asset(&id).await["media_type"], "image/fits");
+        assert_eq!(instance.provenance_of("nebula.png").await, "astro.fits");
     }
 }
