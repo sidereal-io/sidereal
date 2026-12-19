@@ -957,6 +957,14 @@ describe("AssetPage", () => {
       ],
     ],
     [
+      "a decimal of 1e400, past the largest double",
+      [200, assetWithDecimalText("1e400")],
+    ],
+    [
+      "a decimal of -1e400, past the most negative double",
+      [200, assetWithDecimalText("-1e400")],
+    ],
+    [
       "a facet type that names an object property",
       [200, asset({ facets: [{ ...fileSize, type: "constructor" }] })],
     ],
