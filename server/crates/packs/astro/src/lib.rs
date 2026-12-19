@@ -9,10 +9,14 @@
 //! recognises a frame by its first header card alone and reads nothing
 //! else. Its file-size Operator records a frame's size in bytes under the
 //! image pack's facet `image.file-size`: one facet per fact (ADR-008), and
-//! the pack that adds a format adds its Operators (ADR-019).
+//! the pack that adds a format adds its Operators (ADR-019). Its header
+//! Operator reads a frame's primary header and records its width and
+//! height under the image pack's `image.width` and `image.height`.
 //!
 //! The plate-solve Operator and the Immich Sink are id-bearing stubs with no
 //! behaviour yet; the Operator says so when run.
+
+mod header;
 
 use sidereal_plugin_abi::{
     AssetContext, AssetProposal, FacetValue, Operator, OperatorError, Pack, Registry, Sink, Source,
@@ -33,6 +37,17 @@ pub const FILE_SIZE: &str = "astro.measure-file-size";
 /// two names agree.
 pub const FILE_SIZE_FACET: &str = "image.file-size";
 
+/// The id of the header Operator.
+pub const READ_HEADER: &str = "astro.read-header";
+
+/// The facet the header Operator writes a frame's width to. The image pack
+/// declares it; the server checks that the two names agree.
+pub const WIDTH_FACET: &str = "image.width";
+
+/// The facet the header Operator writes a frame's height to. The image pack
+/// declares it; the server checks that the two names agree.
+pub const HEIGHT_FACET: &str = "image.height";
+
 /// The refusal the FITS Source gives for anything that is not a frame.
 const NOT_FITS: &str = "only FITS files are supported";
 
@@ -51,6 +66,7 @@ impl Pack for AstroPack {
     fn register(&self, registry: &mut Registry) {
         registry.register_source(Box::new(FitsSource));
         registry.register_operator(Box::new(MeasureFileSize));
+        registry.register_operator(Box::new(ReadHeader));
         registry.register_operator(Box::new(PlateSolveOperator));
         registry.register_sink(Box::new(ImmichSink));
     }
@@ -130,6 +146,61 @@ impl Operator for MeasureFileSize {
         context
             .propose_facet(FILE_SIZE_FACET, FacetValue::Integer(size))
             .map_err(|_| OperatorError::Failed("the proposal was refused".into()))
+    }
+}
+
+/// Records a frame's width and height from `NAXIS1` and `NAXIS2` in its
+/// primary header. It reads the header to its `END` card and no further,
+/// so it never reads pixel data. Any header it cannot get both values from
+/// fails the run with one reason; a failed read fails it as a storage
+/// problem.
+struct ReadHeader;
+impl Operator for ReadHeader {
+    fn id(&self) -> &str {
+        READ_HEADER
+    }
+
+    fn version(&self) -> &str {
+        env!("CARGO_PKG_VERSION")
+    }
+
+    fn writes(&self) -> &[&str] {
+        &[WIDTH_FACET, HEIGHT_FACET]
+    }
+
+    fn accepts(&self) -> &[&str] {
+        &[FITS_MEDIA_TYPE]
+    }
+
+    fn run(&self, context: &mut AssetContext<'_>) -> Result<(), OperatorError> {
+        let unreadable = || OperatorError::Failed("the FITS header could not be read".into());
+        let values =
+            header::read_values(context, &["NAXIS", "NAXIS1", "NAXIS2"]).map_err(|error| {
+                match error {
+                    header::HeaderError::Storage => {
+                        OperatorError::Failed("the stored file could not be read".into())
+                    }
+                    header::HeaderError::Unreadable => unreadable(),
+                }
+            })?;
+        let [axes, width, height] = [0, 1, 2].map(|i| {
+            values
+                .get(i)
+                .and_then(Option::as_deref)
+                .and_then(header::whole_number)
+        });
+        let (Some(axes), Some(width), Some(height)) = (axes, width, height) else {
+            return Err(unreadable());
+        };
+        if axes < 2 || width < 1 || height < 1 {
+            return Err(unreadable());
+        }
+        for (name, value) in [(WIDTH_FACET, width), (HEIGHT_FACET, height)] {
+            context
+                .propose_facet(name, FacetValue::Integer(value))
+                .map_err(|_| OperatorError::Failed("the proposal was refused".into()))?;
+        }
+        Ok(())
     }
 }
 
