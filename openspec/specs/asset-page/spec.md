@@ -271,8 +271,8 @@ uses. It SHALL NOT request the original, and SHALL offer no `Expand`
 control. The name and the facts SHALL show as for any other Asset.
 
 #### Scenario: A frame's page
-- **WHEN** Nova opens the asset page of `m42.fits`, the sample frame of 5,760 bytes, whose goal is `satisfied` and whose `preview_url` is `null`
-- **THEN** the page shows `No preview yet.` in the image's place, the name `m42.fits`, the lines `Format` with `FITS` and `File size` with `5,760 bytes`, in that order, and the line `Processing` with `Done`
+- **WHEN** Nova opens the asset page of `m42.fits`, the sample frame of 5,760 bytes and 8 by 8 pixels, whose goal is `satisfied` and whose `preview_url` is `null`
+- **THEN** the page shows `No preview yet.` in the image's place, the name `m42.fits`, the lines `Format` with `FITS`, `File size` with `5,760 bytes`, `Height` with `8 pixels` and `Width` with `8 pixels`, in that order, and the line `Processing` with `Done`
 - **AND** the page makes no request to `/api/assets/<id>/original` and shows no `Expand` control
 
 #### Scenario: A frame that has a preview

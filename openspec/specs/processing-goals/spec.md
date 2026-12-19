@@ -62,7 +62,7 @@ user who asked for the goal. A client that goes away SHALL NOT stop a goal.
 
 #### Scenario: A frame's goal is carried out
 - **WHEN** Nova uploads the sample frame `m42.fits`, and its goal is carried out
-- **THEN** the goal is `satisfied`, and its version has one succeeded run of the astro pack's file-size Operator, started by Nova, and no other run
+- **THEN** the goal is `satisfied`, and its version has one succeeded run of the astro pack's file-size Operator and one succeeded run of `astro.read-header`, in that order, each started by Nova, and no other run
 
 ### Requirement: A goal is satisfied when every run it needs succeeded
 
@@ -217,10 +217,12 @@ Each time the worker takes a goal and sets it `running`, and each time the goal'
 ### Requirement: The processed goal names its Operators in order
 
 The `processed` goal SHALL name these Operators, in this order:
-`image.measure-file-size`, `astro.measure-file-size`, `image.read-header`
-and `image.make-preview`. The astro pack's file-size Operator SHALL come
-after the image pack's and before the header Operator.
+`image.measure-file-size`, `astro.measure-file-size`, `image.read-header`,
+`astro.read-header` and `image.make-preview`. The astro pack's file-size
+Operator SHALL come after the image pack's and before the image pack's
+header Operator. The astro pack's header Operator SHALL come after the image
+pack's header Operator and before the preview Operator.
 
 #### Scenario: The goal's Operator list
 - **WHEN** the production server builds its `processed` goal
-- **THEN** the goal names exactly `image.measure-file-size`, `astro.measure-file-size`, `image.read-header` and `image.make-preview`, in that order
+- **THEN** the goal names exactly `image.measure-file-size`, `astro.measure-file-size`, `image.read-header`, `astro.read-header` and `image.make-preview`, in that order
