@@ -21,6 +21,8 @@ https://github.com/sidereal-io/sidereal/issues/600
 | D10 | Where does the first sample FITS file come from? | A tiny synthetic frame, such as 8 by 8 pixels at 16 bits, a few KiB, committed with a README that says exactly how it was made. | Assumption |
 | D11 | What does "frame" mean? | One FITS image file as the camera or a stacking program wrote it. Added to `openspec/glossary.md` (Assets and processing); this story's specs use the term. | User |
 | D12 | Does a TIFF with no preview also show the placeholder? | No. Only `image/fits` shows `No preview yet.` A TIFF keeps today's specified behaviour: it loads its original and falls back to `This image could not be displayed.` A later fix can bring TIFF in. | Assumption |
+| D13 | How does the library card learn that an Asset is a FITS frame? (Asked in the plan step, after the ledger was confirmed.) | Add `media_type` to the list entry, so the list, the upload answer and every Asset message carry it. This reverses the asset-library rule that a list entry and the upload response hold no `media_type`; that rule's reason, that nothing else needed the media type, no longer holds. | Assumption |
+| D14 | Which Operator records a frame's file size? (Asked in the plan step, after the ledger was confirmed.) | A new astro pack Operator that accepts `image/fits` and writes the facet `astro.file-size`, labelled `File size`, in `bytes`. The `processed` goal runs it after the image pack's file-size Operator. The image pack stays unaware of FITS, as ADR-019 expects of a pack that adds a format. | Assumption |
 
 ## Changes from the story
 
