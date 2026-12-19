@@ -223,6 +223,32 @@ fn header_keyword_on_two_cards_takes_the_first() {
     assert_eq!(dimensions_of(frame), (6000, 4000));
 }
 
+#[test]
+fn header_operator_reads_no_pixel_data() {
+    let run = run(&mut FailFrom(sample_frame(), 2880), "image/fits").unwrap();
+    assert_eq!(dimensions(&run), (8, 8));
+}
+
+#[test]
+fn header_run_fails_when_the_stored_file_cannot_be_read() {
+    assert_eq!(
+        run(&mut FailFrom(sample_frame(), 0), "image/fits").map(|run| run.proposals),
+        Err(ExecutionError::Failed(
+            "the stored file could not be read".into()
+        ))
+    );
+}
+
+#[test]
+fn header_run_fails_when_a_read_in_the_second_block_fails() {
+    assert_eq!(
+        run(&mut FailFrom(two_block_frame(), 2880), "image/fits").map(|run| run.proposals),
+        Err(ExecutionError::Failed(
+            "the stored file could not be read".into()
+        ))
+    );
+}
+
 /// A two-axis frame whose `NAXIS1` value is `width` and whose `NAXIS2` is 8.
 fn axes_with_width(width: &str) -> Vec<u8> {
     frame(&[("NAXIS", "2"), ("NAXIS1", width), ("NAXIS2", "8")])
