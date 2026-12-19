@@ -258,6 +258,31 @@ function setWindow(width: number, height: number, ratio = 1) {
 
 type Answer = [status: number, body?: unknown];
 
+// A body sent as this exact JSON text. Response.json would turn -0 into 0,
+// and cannot write a number too large for a double, such as 1e400.
+class JsonText {
+  readonly text: string;
+  constructor(text: string) {
+    this.text = text;
+  }
+}
+
+// An Asset whose one facet is a decimal written in the body as `value`.
+function assetWithDecimalText(value: string) {
+  const body = asset({
+    facets: [
+      {
+        name: "test.decimal",
+        label: "Decimal",
+        type: "decimal",
+        value: "<value>",
+        unit: "",
+      },
+    ],
+  });
+  return new JsonText(JSON.stringify(body).replace('"<value>"', value));
+}
+
 const id = "0b6f3c2e-8d1a-4f7b-9c3e-2a5d6e7f8091";
 const address = `/api/assets/${id}`;
 
@@ -275,6 +300,9 @@ function stubServer(...answers: (Answer | "network error")[]) {
       return Promise.reject(new TypeError("network error"));
     }
     const [status, body] = answer;
+    if (body instanceof JsonText) {
+      return Promise.resolve(new Response(body.text, { status }));
+    }
     return Promise.resolve(
       body === undefined
         ? new Response(null, { status })
@@ -1015,7 +1043,6 @@ describe("AssetPage", () => {
     [1e300, "1E300"],
     [5e-324, "5E-324"],
     [1.5e-7, "1.5E-7"],
-    [-0, "0"],
   ])("shows the decimal %s as %s", async (value, shown) => {
     stubServer([
       200,
@@ -1034,6 +1061,13 @@ describe("AssetPage", () => {
     showPage();
     await loaded();
     expect(definitions()).toEqual(["PNG", shown, "Done"]);
+  });
+
+  it("shows a decimal of -0 from the server as 0", async () => {
+    stubServer([200, assetWithDecimalText("-0")]);
+    showPage();
+    await loaded();
+    expect(definitions()).toEqual(["PNG", "0", "Done"]);
   });
 
   it("shows a long sensor reading to 6 significant digits", async () => {
