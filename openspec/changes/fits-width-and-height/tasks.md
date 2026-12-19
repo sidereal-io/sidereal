@@ -18,7 +18,7 @@
 
 ## 4. The asset page
 
-- [ ] 4.1 [parallel] [easy] The asset page test for a frame with no preview gives `m42.fits` the facets `File size` 5,760 bytes, `Height` 8 pixels and `Width` 8 pixels, and expects the lines `FITS`, `5,760 bytes`, `8 pixels`, `8 pixels` and `Done`, in that order; no code in `web/src/AssetPage.tsx` changes (asset-page "A frame with no preview says so on the page") (verify: `cd web && pnpm test -- AssetPage`)
+- [x] 4.1 [parallel] [easy] The asset page test for a frame with no preview gives `m42.fits` the facets `File size` 5,760 bytes, `Height` 8 pixels and `Width` 8 pixels, and expects the lines `FITS`, `5,760 bytes`, `8 pixels`, `8 pixels` and `Done`, in that order; no code in `web/src/AssetPage.tsx` changes (asset-page "A frame with no preview says so on the page") (verify: `cd web && pnpm test -- AssetPage`) (✓ `cd web && pnpm test -- AssetPage` passed)
 
 ## 5. Integration [depends-on: 3, 4]
 
