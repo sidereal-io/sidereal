@@ -317,7 +317,9 @@ images carry the page, and nothing else competes with them.
   result), and a list that failed to load, which adds a quiet Retry button. An empty library shows one plain line
   in the grid's place. An image that cannot display keeps its name, and its
   3:2 frame shows the message in `color-text-secondary` inside a
-  `color-border-hairline` edge.
+  `color-border-hairline` edge. A frame (a FITS file) with no preview yet
+  shows `No preview yet.` in that same frame, and the Library does not load
+  its original; its preview replaces the message once it arrives.
 
 ### Asset page
 

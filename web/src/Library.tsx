@@ -8,6 +8,7 @@ import {
 import { InBar } from "./Bar.tsx";
 import {
   isObject,
+  noPreviewYet,
   toEntry,
   type Entry,
   type ProcessingState,
@@ -94,7 +95,8 @@ async function fetchList(
 // one link to the image's asset page, named for the image. The image shows
 // from its preview, or else its original; the list gives a new card when
 // that address or the version changes, so a failure to show one image does
-// not hide a preview, or a new version, that arrives later.
+// not hide a preview, or a new version, that arrives later. A frame with
+// no preview yet shows `No preview yet.` and requests nothing.
 function Picture({ entry }: { entry: Entry }) {
   const [ratio, setRatio] = useState<number | null>(null);
   const [broken, setBroken] = useState(false);
@@ -110,7 +112,9 @@ function Picture({ entry }: { entry: Entry }) {
       aria-label={entry.name}
     >
       <figure className="library-figure">
-        {broken ? (
+        {noPreviewYet(entry.mediaType, entry.imageUrl !== entry.originalUrl) ? (
+          <p className="library-frame library-broken">No preview yet.</p>
+        ) : broken ? (
           <p className="library-frame library-broken">
             This image could not be displayed.
           </p>
