@@ -3728,4 +3728,89 @@ mod fits_upload {
         assert_eq!(instance.read_asset(&id).await["media_type"], "image/fits");
         assert_eq!(instance.provenance_of("nebula.png").await, "astro.fits");
     }
+
+    impl Instance {
+        /// Each run over `version`: its Operator, outcome and user.
+        async fn runs_over(&self, version: &str) -> Vec<(String, String, String)> {
+            let mut conn = PgConnection::connect_with(&self.db.options).await.unwrap();
+            sqlx::query_as(
+                "SELECT r.operator_id, r.status, u.username FROM public.operation_runs r \
+                 JOIN public.users u ON u.id = r.actor_user_id \
+                 WHERE r.asset_version_id = $1::uuid ORDER BY r.started_at, r.id",
+            )
+            .bind(version)
+            .fetch_all(&mut conn)
+            .await
+            .unwrap()
+        }
+
+        /// The producer and its version of `version`'s file size.
+        async fn file_size_producer(&self, version: &str) -> (String, String) {
+            let mut conn = PgConnection::connect_with(&self.db.options).await.unwrap();
+            sqlx::query_as(
+                "SELECT producer_id, producer_version FROM public.facet_values \
+                 WHERE asset_version_id = $1::uuid AND facet = 'image.file-size'",
+            )
+            .bind(version)
+            .fetch_one(&mut conn)
+            .await
+            .unwrap()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_frames_upload_records_its_file_size_through_the_astro_pack() {
+        let instance = Instance::new().await;
+        let (id, version) = instance.uploaded_ids("m42.fits", FRAME).await;
+        let asset = instance.read_asset(&id).await;
+        assert_eq!(asset["media_type"], "image/fits");
+        assert_eq!(
+            asset["facets"],
+            serde_json::json!([
+                {"name": "image.file-size", "label": "File size", "value": 5760, "unit": "bytes"}
+            ])
+        );
+        assert_eq!(asset["preview_url"], Value::Null);
+        assert_eq!(asset["processing"], "satisfied");
+        assert_eq!(
+            instance.file_size_producer(&version).await,
+            (
+                "astro.measure-file-size".to_owned(),
+                env!("CARGO_PKG_VERSION").to_owned()
+            )
+        );
+        assert_eq!(
+            instance.runs_over(&version).await,
+            [(
+                "astro.measure-file-size".to_owned(),
+                "succeeded".to_owned(),
+                "sam".to_owned()
+            )]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_pngs_upload_runs_no_astro_operator() {
+        let instance = Instance::new().await;
+        let (id, version) = instance.uploaded_ids("nebula.png", PNG).await;
+        let operators: Vec<String> = instance
+            .runs_over(&version)
+            .await
+            .into_iter()
+            .map(|run| run.0)
+            .collect();
+        assert_eq!(
+            operators,
+            [
+                "image.measure-file-size",
+                "image.read-header",
+                "image.make-preview"
+            ]
+        );
+        assert_eq!(
+            instance.file_size_producer(&version).await.0,
+            "image.measure-file-size"
+        );
+        assert_eq!(instance.read_asset(&id).await["processing"], "satisfied");
+    }
 }

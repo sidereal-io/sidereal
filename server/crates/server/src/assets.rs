@@ -38,6 +38,7 @@ use sidereal_core::{
     storage::objects::{ObjectStore, StageError, Staged, Staging, MAX_UPLOAD_BYTES},
 };
 use sidereal_pack_astro::AstroPack;
+use sidereal_pack_astro::FILE_SIZE as FRAME_FILE_SIZE;
 use sidereal_pack_image::{ImagePack, FILE_SIZE, MAKE_PREVIEW, READ_HEADER};
 use sidereal_plugin_abi::Registry;
 use std::{
@@ -57,7 +58,8 @@ use tower_http::limit::RequestBodyLimitLayer;
 pub const TRANSPORT_LIMIT: usize = 105_906_176;
 
 /// The processing goal each new original's version gets: its file size,
-/// its header and its preview.
+/// its header and its preview. Each pack's Operators run over the media
+/// types they accept; the others count as done.
 pub const PROCESSED: &str = "processed";
 
 /// Staged writes go to disk in chunks of about this size.
@@ -104,6 +106,7 @@ impl Library {
                 name: PROCESSED.to_owned(),
                 operators: vec![
                     FILE_SIZE.to_owned(),
+                    FRAME_FILE_SIZE.to_owned(),
                     READ_HEADER.to_owned(),
                     MAKE_PREVIEW.to_owned(),
                 ],
@@ -722,6 +725,7 @@ mod tests {
     fn the_processed_goal_runs_the_file_size_header_and_preview_operators() {
         let library = Library::new(None);
         assert!(library.registry.operator(FILE_SIZE).is_some());
+        assert!(library.registry.operator(FRAME_FILE_SIZE).is_some());
         assert!(library.registry.operator(READ_HEADER).is_some());
         assert!(library.registry.operator(MAKE_PREVIEW).is_some());
         assert!(library
@@ -731,7 +735,22 @@ mod tests {
         assert_eq!(library.plan().name, "processed");
         assert_eq!(
             library.plan().operators,
-            [FILE_SIZE, READ_HEADER, MAKE_PREVIEW]
+            [
+                "image.measure-file-size",
+                "astro.measure-file-size",
+                "image.read-header",
+                "image.make-preview"
+            ]
+        );
+    }
+
+    /// The astro pack writes the image pack's facet under a name of its
+    /// own, so a rename of one must reach the other.
+    #[test]
+    fn both_packs_name_the_same_file_size_facet() {
+        assert_eq!(
+            sidereal_pack_astro::FILE_SIZE_FACET,
+            sidereal_pack_image::FILE_SIZE_FACET
         );
     }
 
