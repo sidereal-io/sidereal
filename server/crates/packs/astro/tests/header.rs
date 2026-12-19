@@ -274,6 +274,29 @@ fn header_run_fails_when_a_read_in_the_second_block_fails() {
     );
 }
 
+#[test]
+fn header_run_cancelled_by_its_host_stops_reading() {
+    let cancelled = std::rc::Rc::new(std::cell::Cell::new(false));
+    let mut candidate = CancelsAfterOneRead {
+        bytes: two_block_frame(),
+        reads: 0,
+        cancelled: cancelled.clone(),
+    };
+    let outcome = registry().execute_operator(
+        READ_HEADER,
+        &mut candidate,
+        "image/fits",
+        &mut Discard,
+        &mut |_| {},
+        &|| cancelled.get(),
+    );
+    assert_eq!(
+        outcome.map(|run| run.proposals),
+        Err(ExecutionError::Cancelled)
+    );
+    assert_eq!(candidate.reads, 1);
+}
+
 /// A two-axis frame whose `NAXIS1` value is `width` and whose `NAXIS2` is 8.
 fn axes_with_width(width: &str) -> Vec<u8> {
     frame(&[("NAXIS", "2"), ("NAXIS1", width), ("NAXIS2", "8")])
@@ -395,6 +418,24 @@ impl Candidate for FailFrom {
             return Err(std::io::Error::other("the store failed"));
         }
         Ok(copy_at(&self.0, offset, buf))
+    }
+}
+
+/// A stored file held in memory that counts its reads, and whose host
+/// cancels the run as soon as the first read starts.
+struct CancelsAfterOneRead {
+    bytes: Vec<u8>,
+    reads: usize,
+    cancelled: std::rc::Rc<std::cell::Cell<bool>>,
+}
+impl Candidate for CancelsAfterOneRead {
+    fn size(&self) -> u64 {
+        self.bytes.len() as u64
+    }
+    fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.cancelled.set(true);
+        self.reads += 1;
+        Ok(copy_at(&self.bytes, offset, buf))
     }
 }
 
