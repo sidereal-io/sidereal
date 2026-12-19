@@ -319,7 +319,7 @@ async fn read(State(assets): State<Assets>, Path(id): Path<String>) -> Response 
             json!({
                 "name": facet.name,
                 "label": facet.label,
-                "value": facet.value,
+                "value": facet.json_value(),
                 "unit": facet.unit,
             })
         })
