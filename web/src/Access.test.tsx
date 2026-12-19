@@ -381,6 +381,7 @@ describe("Access", () => {
           {
             name: "image.file-size",
             label: "File size",
+            type: "count",
             value: 1234567,
             unit: "bytes",
           },

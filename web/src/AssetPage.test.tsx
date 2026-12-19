@@ -297,6 +297,7 @@ function deferred() {
 const fileSize = {
   name: "image.file-size",
   label: "File size",
+  type: "count",
   value: 1234567,
   unit: "bytes",
 };
@@ -388,8 +389,20 @@ describe("AssetPage", () => {
         preview_url: `/api/assets/${id}/preview`,
         facets: [
           fileSize,
-          { name: "image.height", label: "Height", value: 600, unit: "pixels" },
-          { name: "image.width", label: "Width", value: 800, unit: "pixels" },
+          {
+            name: "image.height",
+            label: "Height",
+            type: "count",
+            value: 600,
+            unit: "pixels",
+          },
+          {
+            name: "image.width",
+            label: "Width",
+            type: "count",
+            value: 800,
+            unit: "pixels",
+          },
         ],
       }),
     ]);
@@ -548,7 +561,13 @@ describe("AssetPage", () => {
       asset({
         facets: [
           fileSize,
-          { name: "test.width", label: "Width", value: 6000, unit: "px" },
+          {
+            name: "test.width",
+            label: "Width",
+            type: "count",
+            value: 6000,
+            unit: "px",
+          },
         ],
       }),
     ]);
@@ -572,10 +591,17 @@ describe("AssetPage", () => {
           {
             name: "image.height",
             label: "Height",
+            type: "count",
             value: 2160,
             unit: "pixels",
           },
-          { name: "image.width", label: "Width", value: 4096, unit: "pixels" },
+          {
+            name: "image.width",
+            label: "Width",
+            type: "count",
+            value: 4096,
+            unit: "pixels",
+          },
         ],
       }),
     ]);
@@ -724,8 +750,20 @@ describe("AssetPage", () => {
         media_type: "image/fits",
         facets: [
           { ...fileSize, value: 5760 },
-          { name: "image.height", label: "Height", value: 8, unit: "pixels" },
-          { name: "image.width", label: "Width", value: 8, unit: "pixels" },
+          {
+            name: "image.height",
+            label: "Height",
+            type: "count",
+            value: 8,
+            unit: "pixels",
+          },
+          {
+            name: "image.width",
+            label: "Width",
+            type: "count",
+            value: 8,
+            unit: "pixels",
+          },
         ],
       }),
     ]);
@@ -858,6 +896,34 @@ describe("AssetPage", () => {
       [200, asset({ facets: [{ ...fileSize, value: true }] })],
     ],
     ["a null value", [200, asset({ facets: [{ ...fileSize, value: null }] })]],
+    // asset-page "The asset page checks each facet's type".
+    [
+      "a facet type the page does not know",
+      [200, asset({ facets: [{ ...fileSize, type: "text" }] })],
+    ],
+    [
+      "a facet with no type",
+      [200, asset({ facets: [{ ...fileSize, type: undefined }] })],
+    ],
+    [
+      "a count of 0.5",
+      [200, asset({ facets: [{ ...fileSize, type: "count", value: 0.5 }] })],
+    ],
+    [
+      "a count of -1",
+      [200, asset({ facets: [{ ...fileSize, type: "count", value: -1 }] })],
+    ],
+    [
+      "a decimal given as text",
+      [
+        200,
+        asset({ facets: [{ ...fileSize, type: "decimal", value: "0.5" }] }),
+      ],
+    ],
+    [
+      "a facet type that names an object property",
+      [200, asset({ facets: [{ ...fileSize, type: "constructor" }] })],
+    ],
     ["no media type", [200, asset({ media_type: undefined })]],
     ["an empty media type", [200, asset({ media_type: "" })]],
     ["a media type that is not text", [200, asset({ media_type: 7 })]],
@@ -908,6 +974,27 @@ describe("AssetPage", () => {
       expect(fetch).toHaveBeenCalledTimes(2);
     },
   );
+
+  it("loads a negative decimal", async () => {
+    stubServer([
+      200,
+      asset({
+        facets: [
+          {
+            name: "test.temperature",
+            label: "Temperature",
+            type: "decimal",
+            value: -9.9,
+            unit: "",
+          },
+        ],
+      }),
+    ]);
+    showPage();
+    await loaded();
+    expect(terms()).toEqual(["Format", "Temperature", "Processing"]);
+    expect(definitions()).toEqual(["PNG", "-9.9", "Done"]);
+  });
 
   it("stores the largest count and shows it grouped", async () => {
     stubServer([
