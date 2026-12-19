@@ -3152,7 +3152,6 @@ mod upload_run {
 
 mod preview_upload {
     use super::*;
-    use sidereal_plugin_abi::{Source, SourceError};
     use tiff::{Image, Tiff};
 
     /// An 8-bit RGB TIFF of `width` by `height`.
@@ -3377,10 +3376,10 @@ mod preview_upload {
         assert_eq!(instance.derived_rows().await, 3);
     }
 
-    const REFUSAL: &str = "only PNG, JPEG and TIFF images are supported";
+    const REFUSAL: &str = "only PNG, JPEG, TIFF and FITS files are supported";
 
     #[tokio::test]
-    async fn refused_gif_svg_empty_and_text_answer_415_with_the_packs_reason() {
+    async fn refused_gif_svg_empty_and_text_answer_415_naming_every_format() {
         let instance = Instance::new().await;
         for (name, bytes) in [
             ("nebula.gif", &b"GIF89a\x01\x00\x01\x00\x00\x00\x00;"[..]),
@@ -3405,42 +3404,6 @@ mod preview_upload {
         }
         assert_eq!(instance.rows().await, 0);
         assert!(instance.store_files().is_empty());
-    }
-
-    /// A manual-upload Source that takes only FITS files, and so refuses
-    /// every test file.
-    struct FitsOnly;
-    impl Source for FitsOnly {
-        fn id(&self) -> &str {
-            sidereal_pack_image::MANUAL_UPLOAD
-        }
-        fn version(&self) -> &str {
-            "1"
-        }
-        fn run(&self, _: &mut AssetContext<'_>) -> Result<(), SourceError> {
-            Err(SourceError::Refused("only FITS files are supported".into()))
-        }
-    }
-
-    #[tokio::test]
-    async fn refused_by_another_source_answers_415_with_that_sources_reason() {
-        let instance = Instance::with_library(|library| {
-            let mut registry = Registry::new();
-            registry.register_source(Box::new(FitsOnly));
-            library
-                .with_registry(registry)
-                .with_goal_operators(Vec::new())
-        })
-        .await;
-        let response = instance.upload("nebula.png", PNG).await;
-        assert_eq!(response.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
-        assert_eq!(
-            json(response).await,
-            serde_json::json!({
-                "error": "unsupported format: only FITS files are supported",
-                "reason": "only FITS files are supported",
-            })
-        );
     }
 
     /// The lines of `path`, or none before it exists.
@@ -3501,5 +3464,221 @@ mod preview_upload {
         }
         assert_eq!(runner.copies_begun(), 2);
         assert_eq!(lines(&launches), 2);
+    }
+}
+
+/// Upload offers each file to every registered Source in turn, and a
+/// refusal names the formats of the Sources registered.
+mod source_order {
+    use super::*;
+    use sidereal_plugin_abi::{AssetProposal, Source, SourceError};
+    use std::sync::atomic::AtomicUsize;
+
+    #[derive(Clone, Copy)]
+    enum Does {
+        Accept,
+        Refuse,
+        CannotRunYet,
+        Fail,
+    }
+
+    /// A test Source that does the same with every file and counts its
+    /// runs.
+    struct Test {
+        id: &'static str,
+        formats: &'static [&'static str],
+        does: Does,
+        runs: Arc<AtomicUsize>,
+    }
+    impl Source for Test {
+        fn id(&self) -> &str {
+            self.id
+        }
+        fn version(&self) -> &str {
+            "1"
+        }
+        fn formats(&self) -> &[&str] {
+            self.formats
+        }
+        fn run(&self, context: &mut AssetContext<'_>) -> Result<(), SourceError> {
+            self.runs.fetch_add(1, Ordering::SeqCst);
+            match self.does {
+                Does::Accept => context
+                    .propose_asset(AssetProposal::new("image", "image/png"))
+                    .map_err(|_| SourceError::Failed("proposal".into())),
+                Does::Refuse => Err(SourceError::Refused("not today".into())),
+                Does::CannotRunYet => Err(SourceError::Unsupported),
+                Does::Fail => Err(SourceError::Failed("broke".into())),
+            }
+        }
+    }
+
+    /// A server whose Registry holds only `sources`, registered outside any
+    /// pack in this order, and each Source's run count.
+    async fn serving(
+        sources: &[(&'static str, &'static [&'static str], Does)],
+    ) -> (Instance, Vec<Arc<AtomicUsize>>) {
+        let mut registry = Registry::new();
+        let mut counts = Vec::new();
+        for &(id, formats, does) in sources {
+            let runs = Arc::new(AtomicUsize::new(0));
+            counts.push(runs.clone());
+            registry.register_source(Box::new(Test {
+                id,
+                formats,
+                does,
+                runs,
+            }));
+        }
+        let instance = Instance::with_library(|library| {
+            library
+                .with_registry(registry)
+                .with_goal_operators(Vec::new())
+        })
+        .await;
+        (instance, counts)
+    }
+
+    fn runs(counts: &[Arc<AtomicUsize>]) -> Vec<usize> {
+        counts.iter().map(|c| c.load(Ordering::SeqCst)).collect()
+    }
+
+    impl Instance {
+        /// The Source the one original's version names.
+        async fn provenance(&self) -> String {
+            let mut conn = PgConnection::connect_with(&self.db.options).await.unwrap();
+            sqlx::query_scalar(
+                "SELECT v.source_id FROM public.asset_versions v \
+                 JOIN public.assets a ON a.id = v.asset_id WHERE a.origin = 'source'",
+            )
+            .fetch_one(&mut conn)
+            .await
+            .unwrap()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refusal_passes_the_file_on() {
+        let (instance, counts) = serving(&[
+            ("test.refuses", &[], Does::Refuse),
+            ("test.accepts", &[], Does::Accept),
+        ])
+        .await;
+        let response = instance.upload("nebula.png", PNG).await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        assert_eq!(instance.provenance().await, "test.accepts");
+        assert_eq!(runs(&counts), [1, 1]);
+    }
+
+    #[tokio::test]
+    async fn the_first_source_that_accepts_decides() {
+        let (instance, counts) = serving(&[
+            ("test.first", &[], Does::Accept),
+            ("test.second", &[], Does::Accept),
+        ])
+        .await;
+        let response = instance.upload("nebula.png", PNG).await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        assert_eq!(instance.provenance().await, "test.first");
+        assert_eq!(runs(&counts), [1, 0]);
+    }
+
+    #[tokio::test]
+    async fn a_source_that_fails_stops_the_upload_with_503() {
+        let (instance, counts) = serving(&[
+            ("test.fails", &[], Does::Fail),
+            ("test.accepts", &[], Does::Accept),
+        ])
+        .await;
+        let response = instance.upload("nebula.png", PNG).await;
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            json(response).await,
+            serde_json::json!({ "error": "the upload could not be saved; try again later" })
+        );
+        assert_eq!(runs(&counts), [1, 0]);
+        assert_eq!(instance.rows().await, 0);
+        assert!(instance.store_files().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_source_that_cannot_run_yet_is_passed_over() {
+        let (instance, counts) = serving(&[
+            ("test.later", &[], Does::CannotRunYet),
+            ("test.accepts", &[], Does::Accept),
+        ])
+        .await;
+        let response = instance.upload("nebula.png", PNG).await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        assert_eq!(instance.provenance().await, "test.accepts");
+        assert_eq!(runs(&counts), [1, 1]);
+    }
+
+    /// Upload `nebula.png` to a server of `sources`, each of which refuses
+    /// it, and check the 415 answer gives `reason`.
+    async fn refused_with(sources: &[(&'static str, &'static [&'static str], Does)], reason: &str) {
+        let (instance, counts) = serving(sources).await;
+        let response = instance.upload("nebula.png", PNG).await;
+        assert_eq!(response.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        assert_eq!(
+            json(response).await,
+            serde_json::json!({
+                "error": format!("unsupported format: {reason}"),
+                "reason": reason,
+            })
+        );
+        assert!(runs(&counts).iter().all(|&n| n == 1));
+        assert_eq!(instance.rows().await, 0);
+    }
+
+    #[tokio::test]
+    async fn a_refusal_names_the_one_format_of_the_one_source() {
+        refused_with(
+            &[("test.fits", &["FITS"], Does::Refuse)],
+            "only FITS files are supported",
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_refusal_names_no_format_when_no_source_names_one() {
+        refused_with(
+            &[("test.silent", &[], Does::Refuse)],
+            "no file format is supported",
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_refusal_names_each_format_of_a_source_registered_on_its_own() {
+        refused_with(
+            &[("test.both", &["PNG", "FITS"], Does::Refuse)],
+            "only PNG and FITS files are supported",
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_refusal_names_a_format_two_sources_give_once() {
+        refused_with(
+            &[
+                ("test.images", &["PNG", "JPEG"], Does::Refuse),
+                ("test.jpeg", &["JPEG"], Does::Refuse),
+            ],
+            "only PNG and JPEG files are supported",
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_refusal_joins_three_names_with_commas_and_a_last_and() {
+        refused_with(
+            &[
+                ("test.png", &["PNG"], Does::Refuse),
+                ("test.more", &["JPEG", "FITS"], Does::CannotRunYet),
+            ],
+            "only PNG, JPEG and FITS files are supported",
+        )
+        .await;
     }
 }

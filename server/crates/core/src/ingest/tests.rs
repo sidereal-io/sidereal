@@ -19,11 +19,10 @@ const SECONDS: Duration = Duration::from_secs(3);
 /// The goal every test upload records.
 const GOAL: &str = "processed";
 
-/// An ingest through `source` of a file named `name`, which records the
-/// goal `GOAL` with no user who asked for it.
-fn request<'a>(source: &'a str, name: &'a str) -> IngestRequest<'a> {
+/// An ingest of a file named `name`, which records the goal `GOAL` with no
+/// user who asked for it.
+fn request(name: &str) -> IngestRequest<'_> {
     IngestRequest {
-        source,
         name,
         goal: GOAL,
         actor: None,
@@ -171,7 +170,7 @@ impl Fixture {
             &self.database,
             objects,
             self.registry.clone(),
-            request("test.recorder", name),
+            request(name),
             staged,
             Arc::new(AtomicBool::new(cancelled)),
         )
@@ -330,7 +329,7 @@ mod ingest_commit {
     }
 
     #[tokio::test]
-    async fn an_unknown_source_commits_nothing() {
+    async fn an_empty_registry_commits_nothing() {
         let fixture = Fixture::new().await;
         let objects = fixture.objects(None);
         let mut staging = objects.begin().unwrap();
@@ -338,17 +337,18 @@ mod ingest_commit {
         let outcome = ingest(
             &fixture.database,
             &objects,
-            fixture.registry.clone(),
-            request("test.missing", "nebula.png"),
+            Arc::new(Registry::new()),
+            request("nebula.png"),
             staging.finish().unwrap(),
             Arc::new(AtomicBool::new(false)),
         )
         .await;
         assert!(
-            matches!(outcome, Err(IngestError::Source(_))),
+            matches!(&outcome, Err(IngestError::Refused(reason)) if reason == "no file format is supported"),
             "{outcome:?}"
         );
         assert_eq!(fixture.rows().await, 0);
+        assert!(!fixture.temp.path.join("store").exists());
     }
 
     #[tokio::test]
@@ -869,7 +869,7 @@ mod ingest_commit {
             &fixture.database,
             &objects,
             fixture.registry.clone(),
-            request("test.recorder", "nebula.png"),
+            request("nebula.png"),
             staged,
             Arc::new(AtomicBool::new(false)),
         )
@@ -940,7 +940,7 @@ mod interrupted_ingest {
             &database,
             &objects,
             Arc::new(registry),
-            request("test.recorder", "nebula.png"),
+            request("nebula.png"),
             staged,
             Arc::new(AtomicBool::new(false)),
         )
@@ -1376,7 +1376,7 @@ mod goals {
                 self.registry.clone(),
                 IngestRequest {
                     actor: Some(actor),
-                    ..request("test.recorder", name)
+                    ..request(name)
                 },
                 staging.finish().unwrap(),
                 Arc::new(AtomicBool::new(false)),

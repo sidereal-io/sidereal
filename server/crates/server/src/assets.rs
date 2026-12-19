@@ -38,7 +38,7 @@ use sidereal_core::{
     storage::objects::{ObjectStore, StageError, Staged, Staging, MAX_UPLOAD_BYTES},
 };
 use sidereal_pack_astro::AstroPack;
-use sidereal_pack_image::{ImagePack, FILE_SIZE, MAKE_PREVIEW, MANUAL_UPLOAD, READ_HEADER};
+use sidereal_pack_image::{ImagePack, FILE_SIZE, MAKE_PREVIEW, READ_HEADER};
 use sidereal_plugin_abi::Registry;
 use std::{
     convert::Infallible,
@@ -233,11 +233,13 @@ pub(crate) fn routes(database: Database, library: Library, log: Log) -> Router<D
 }
 
 /// The Registry of every compiled-in pack, with the image pack's previews
-/// made by `previews`.
+/// made by `previews`. The image pack registers first, so upload offers a
+/// file to its Source first and the refusal names PNG, JPEG and TIFF
+/// before FITS.
 fn production_registry(previews: &Arc<WorkerRunner>) -> Registry {
     let images = ImagePack::new(previews.clone());
     let mut registry = Registry::new();
-    for pack in [&AstroPack as &dyn sidereal_plugin_abi::Pack, &images] {
+    for pack in [&images as &dyn sidereal_plugin_abi::Pack, &AstroPack] {
         if let Err(error) = registry.register_pack(pack) {
             panic!("a compiled-in pack was refused: {error}");
         }
@@ -430,13 +432,13 @@ fn unavailable() -> Response {
 }
 
 /// Every refusal an upload can get, each with a fixed message, apart from
-/// the Source's reason for a format it does not take.
+/// the reason for a file that no Source accepts.
 #[derive(Debug)]
 enum UploadError {
     Malformed,
     TooLarge,
-    /// The Source refused the file, with its own reason. The server names
-    /// no format.
+    /// No Source accepted the file. The reason, from the Registry, names
+    /// every format the Sources recognise; the server keeps no list.
     Unsupported(String),
     NoStorage,
     Failed,
@@ -665,7 +667,6 @@ async fn save(
         objects,
         assets.library.registry.clone(),
         IngestRequest {
-            source: MANUAL_UPLOAD,
             name: &name,
             goal: &assets.library.plan.name,
             actor: Some(actor),
@@ -723,7 +724,10 @@ mod tests {
         assert!(library.registry.operator(FILE_SIZE).is_some());
         assert!(library.registry.operator(READ_HEADER).is_some());
         assert!(library.registry.operator(MAKE_PREVIEW).is_some());
-        assert!(library.registry.source(MANUAL_UPLOAD).is_some());
+        assert!(library
+            .registry
+            .source(sidereal_pack_image::MANUAL_UPLOAD)
+            .is_some());
         assert_eq!(library.plan().name, "processed");
         assert_eq!(
             library.plan().operators,

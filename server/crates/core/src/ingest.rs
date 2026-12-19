@@ -1,9 +1,9 @@
-//! Ingest one staged candidate: run the selected Source over it, publish the
+//! Ingest one staged candidate: offer it to each registered Source, publish the
 //! object, then find the Asset that already holds those bytes or commit a
 //! new Asset, its first version and that version's processing goal (ADR-011
 //! order).
 //!
-//! Nothing is committed unless the Source accepted the candidate and the
+//! Nothing is committed unless a Source accepted the candidate and the
 //! object and its folder chain are durable. A failure after publication
 //! leaves the object in place: another version may already use it.
 use crate::{
@@ -40,9 +40,10 @@ pub enum Ingested {
 pub enum IngestError {
     /// The display name is empty.
     EmptyName,
-    /// The Source refused the candidate, with its reason.
+    /// No Source accepted the candidate. The reason names every format the
+    /// Sources recognise.
     Refused(String),
-    /// The Source could not run or failed.
+    /// A Source failed.
     Source(ExecutionError),
     /// The caller cancelled before publication.
     Cancelled,
@@ -65,12 +66,11 @@ impl fmt::Display for IngestError {
 
 impl std::error::Error for IngestError {}
 
-/// What one ingest asks for: the Source to run, the new Asset's display
-/// name, and the processing goal to record for a new version, with the user
-/// who asked for it.
+/// What one ingest asks for: the new Asset's display name, and the
+/// processing goal to record for a new version, with the user who asked for
+/// it.
 #[derive(Clone, Copy, Debug)]
 pub struct IngestRequest<'a> {
-    pub source: &'a str,
     pub name: &'a str,
     pub goal: &'a str,
     pub actor: Option<i64>,
@@ -88,7 +88,8 @@ impl Candidate for StagedBytes<'_> {
     }
 }
 
-/// Ingest `staged` through the Source registered as `request.source`. When a
+/// Ingest `staged` through the first registered Source that accepts it, as
+/// [`Registry::execute_sources`] decides. When a
 /// version of an existing Asset has the same bytes, the result is that
 /// Asset, found and unchanged, with its goal unchanged; otherwise it is a
 /// new Asset named `request.name`, whose version has a `pending` goal named
@@ -107,15 +108,15 @@ pub async fn ingest(
         return Err(IngestError::EmptyName);
     }
     let objects = objects.clone();
-    let source = request.source.to_owned();
     let (accepted, published) = tokio::task::spawn_blocking(move || {
         let mut staged = staged;
         let is_cancelled = || cancelled.load(Ordering::SeqCst);
+        // The Debug form escapes line breaks, so a Source cannot write a
+        // line that reads as a separate log entry.
         let accepted = registry
-            .execute_source(
-                &source,
+            .execute_sources(
                 &mut StagedBytes(&mut staged),
-                &mut |line| eprintln!("source {source}: {line:?}"),
+                &mut |source, line| eprintln!("source {source}: {line:?}"),
                 &is_cancelled,
             )
             .map_err(|error| match error {
