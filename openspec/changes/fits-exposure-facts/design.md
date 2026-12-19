@@ -65,7 +65,9 @@
   - The Registry tests in `server/crates/plugin-abi/src/lib.rs`, for the
     `ABI_VERSION` bump.
   - `web/src/AssetPage.test.tsx` (`stubServer`, `asset`), for the facet
-    check and the format.
+    check and the format. `web/src/Access.test.tsx` and
+    `web/src/SignedIn.test.tsx` also stub `GET /api/assets/{id}` with
+    facets, so their fixtures gain `type` too.
 
 ## Scrutiny Tier & Blast Radius
 
@@ -217,11 +219,20 @@ safe whole number of zero or more, or `type` is `"decimal"` and
 `Number.isFinite(value)`. `Details` formats a count with the existing
 `numbers` and a decimal with
 `new Intl.NumberFormat("en-US", { maximumSignificantDigits: 6 })`, which
-drops trailing zeros and groups thousands.
+drops trailing zeros and groups thousands. A decimal whose size is `1e21`
+or more, or below `1e-6` and not zero, uses the same options with
+`notation: "scientific"` (`1E300`). The page adds `0` to a decimal before
+it formats it, so `-0` shows as `0`.
 
 - Why: `Intl.NumberFormat` already gives the spec's output for every
   example (`-9.9`, `0.00005`, `1,234.5`, `123,457`), with no new code to
   round by hand.
+- Why scientific notation at the extremes: core and the page accept any
+  finite double, so a damaged header card such as `EXPTIME = 1E300` would
+  otherwise print 401 characters in the 300px details column. The bounds
+  are where JavaScript's own number-to-text switches to exponent form.
+- Why `+ 0` on the page too: the astro pack never proposes `-0`, but
+  another Operator may, and `Intl.NumberFormat` prints it as `-0`.
 
 **Design tokens added:** none. The decimal line uses the same elements
 and classes as a count line.
@@ -246,6 +257,9 @@ sample frame stays as it is, and its upload scenario still has no
   decimal fact, and shows `The image could not be loaded.`] → The page and
   the server ship in one build; a reload loads the new page. No other
   client reads `GET /api/assets/{id}`.
+- [After a rollback, a tab still running the new page rejects every Asset
+  with any facet, because the old server sends no `type`] → A reload
+  loads the old page. The Migration & Rollback section says so.
 - [Dropping `Eq` from `FacetValue`, `FacetProposal` and
   `OperatorProposals` breaks a third-party pack that relied on it] → No
   third-party pack exists, the contract is unfrozen until M2, and
@@ -270,3 +284,4 @@ sample frame stays as it is, and its upload scenario still has no
 - **Rollback:** before starting the previous build, remove the decimal
   values with the `DELETE` statement in Risks / Trade-offs. The schema
   rows can stay: the old build never reads a schema row on its own.
+  Open browser tabs must reload after the rollback, as after a deploy.

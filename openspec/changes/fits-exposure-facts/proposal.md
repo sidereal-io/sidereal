@@ -67,5 +67,6 @@ None.
   reader for header cards, and the wider `astro.read-header`.
 - `web/src/AssetPage.tsx`: the facet check and the value format.
 - Tests in `server/crates/plugin-abi`, `core`, `packs/astro/tests/`,
-  `server/tests/assets.rs` and `web/src/AssetPage.test.tsx`.
+  `server/tests/assets.rs`, `web/src/AssetPage.test.tsx`, and the facet
+  fixtures in `web/src/Access.test.tsx` and `web/src/SignedIn.test.tsx`.
 - No database migration, new dependency or design token.

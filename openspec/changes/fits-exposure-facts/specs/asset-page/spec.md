@@ -41,7 +41,8 @@ face. The page SHALL show no provenance.
 ### Requirement: The asset page formats each value by its type
 
 The asset page SHALL show a count with every digit, grouped in threes by
-commas. It SHALL show a decimal rounded to at most 6 significant digits,
+commas. Except where "The asset page keeps extreme decimals short" says
+otherwise, it SHALL show a decimal rounded to at most 6 significant digits,
 with no zeros at the end of the fraction, no decimal point when no
 fraction is left, and the digits before any decimal point grouped in
 threes by commas.
@@ -57,6 +58,16 @@ threes by commas.
 #### Scenario: A count keeps every digit
 - **WHEN** Nova opens the asset page of an image whose `image.file-size` is 9007199254740991
 - **THEN** its `File size` line shows `9,007,199,254,740,991 bytes`
+
+### Requirement: The asset page keeps extreme decimals short
+
+The asset page SHALL show a decimal whose size is 10^21 or more, or less
+than 10^-6 but not zero, in scientific notation, rounded to at most 6
+significant digits. It SHALL show negative zero as `0`.
+
+#### Scenario: Very large and very small decimals
+- **WHEN** Nova opens asset pages whose decimal facet values are, in turn, 1e300, 5e-324, 1.5e-7 and negative zero
+- **THEN** each value shows as, in turn, `1E300`, `5E-324`, `1.5E-7` and `0`
 
 ### Requirement: The asset page checks each facet's type
 

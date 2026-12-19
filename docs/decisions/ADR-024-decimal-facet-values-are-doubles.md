@@ -1,5 +1,5 @@
 ---
-id: adr-024
+id: adrs-adr024
 date: 2026-12-19
 status: accepted
 title: 'ADR-024: Decimal Facet Values Are Doubles Stored as JSON Numbers'

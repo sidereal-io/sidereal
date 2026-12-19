@@ -129,6 +129,10 @@ one card, the first card SHALL count.
 - **WHEN** core runs `astro.read-header` over a frame whose header has `EXPTIME` `'abc'` and `EXPOSURE` `60`
 - **THEN** the run succeeds, and the version has no `astro.fits.exposure-time` value
 
+#### Scenario: The first keyword's card has no value marker
+- **WHEN** core runs `astro.read-header` over a frame whose header has an `EXPTIME` card with `EXPTIME  120` and no `= ` in bytes 9 and 10, and an `EXPOSURE` card with `60`
+- **THEN** the run succeeds, and the version has no `astro.fits.exposure-time` value
+
 #### Scenario: A keyword on two cards
 - **WHEN** core runs `astro.read-header` over a frame whose header gives `GAIN` `100` and, on a later card, `GAIN` `200`
 - **THEN** the version's `astro.fits.gain` is 100
