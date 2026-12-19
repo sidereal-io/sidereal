@@ -348,9 +348,9 @@ async fn json(response: Response) -> Value {
 /// bytes, as the API returns them.
 fn upload_facets(size: usize) -> Value {
     serde_json::json!([
-        {"name": "image.file-size", "label": "File size", "value": size, "unit": "bytes"},
-        {"name": "image.height", "label": "Height", "value": 24, "unit": "pixels"},
-        {"name": "image.width", "label": "Width", "value": 32, "unit": "pixels"},
+        {"name": "image.file-size", "label": "File size", "type": "count", "value": size, "unit": "bytes"},
+        {"name": "image.height", "label": "Height", "type": "count", "value": 24, "unit": "pixels"},
+        {"name": "image.width", "label": "Width", "type": "count", "value": 32, "unit": "pixels"},
     ])
 }
 
@@ -2810,10 +2810,10 @@ mod get_asset {
         assert_eq!(
             json(response).await["asset"]["facets"],
             serde_json::json!([
-                {"name": "test.a", "label": "A", "value": 1, "unit": ""},
-                {"name": "test.b", "label": "B one", "value": 2, "unit": "px"},
-                {"name": "test.b", "label": "B two", "value": 3, "unit": "mm"},
-                {"name": "test.b", "label": "B one", "value": 5, "unit": "px"},
+                {"name": "test.a", "label": "A", "type": "count", "value": 1, "unit": ""},
+                {"name": "test.b", "label": "B one", "type": "count", "value": 2, "unit": "px"},
+                {"name": "test.b", "label": "B two", "type": "count", "value": 3, "unit": "mm"},
+                {"name": "test.b", "label": "B one", "type": "count", "value": 5, "unit": "px"},
             ])
         );
     }
@@ -3809,9 +3809,9 @@ mod fits_upload {
         assert_eq!(
             asset["facets"],
             serde_json::json!([
-                {"name": "image.file-size", "label": "File size", "value": 5760, "unit": "bytes"},
-                {"name": "image.height", "label": "Height", "value": 8, "unit": "pixels"},
-                {"name": "image.width", "label": "Width", "value": 8, "unit": "pixels"}
+                {"name": "image.file-size", "label": "File size", "type": "count", "value": 5760, "unit": "bytes"},
+                {"name": "image.height", "label": "Height", "type": "count", "value": 8, "unit": "pixels"},
+                {"name": "image.width", "label": "Width", "type": "count", "value": 8, "unit": "pixels"}
             ])
         );
         assert_eq!(asset["preview_url"], Value::Null);
@@ -3869,7 +3869,7 @@ mod fits_upload {
         assert_eq!(
             asset["facets"],
             serde_json::json!([
-                {"name": "image.file-size", "label": "File size", "value": 5760, "unit": "bytes"}
+                {"name": "image.file-size", "label": "File size", "type": "count", "value": 5760, "unit": "bytes"}
             ])
         );
     }
