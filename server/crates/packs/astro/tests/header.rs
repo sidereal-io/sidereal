@@ -142,6 +142,54 @@ fn header_of_a_stored_file_that_answers_one_byte_per_read() {
     assert_eq!(dimensions(&run), (8, 8));
 }
 
+#[test]
+fn header_with_one_axis_cannot_be_read() {
+    assert_unreadable(frame(&[("NAXIS", "1"), ("NAXIS1", "4096")]));
+}
+
+#[test]
+fn header_with_no_image_in_the_primary_header_cannot_be_read() {
+    assert_unreadable(frame(&[("NAXIS", "0")]));
+}
+
+#[test]
+fn header_missing_an_axis_length_cannot_be_read() {
+    assert_unreadable(frame(&[("NAXIS", "2"), ("NAXIS1", "8")]));
+}
+
+#[test]
+fn header_with_an_axis_length_of_zero_cannot_be_read() {
+    assert_unreadable(frame(&[("NAXIS", "2"), ("NAXIS1", "0"), ("NAXIS2", "8")]));
+}
+
+#[test]
+fn header_with_no_end_card_cannot_be_read() {
+    let mut version = sample_frame();
+    let end = 5 * 80;
+    assert_eq!(&version[end..end + 3], b"END");
+    version.truncate(end);
+    version.resize(2880, b' ');
+    assert_unreadable(version);
+}
+
+#[test]
+fn header_that_ends_early_cannot_be_read() {
+    let version = format!("SIMPLE  = {:19}T", "").into_bytes();
+    assert_eq!(version.len(), 30);
+    assert_unreadable(version);
+}
+
+/// The run over `version`, as a FITS version, fails as an unreadable
+/// header, so core gets no proposal.
+fn assert_unreadable(version: Vec<u8>) {
+    assert_eq!(
+        run(&mut Bytes(version), "image/fits").map(|run| run.proposals),
+        Err(ExecutionError::Failed(
+            "the FITS header could not be read".into()
+        ))
+    );
+}
+
 /// One header card in the standard fixed format: the keyword in bytes 1 to
 /// 8, `= ` in bytes 9 and 10, and the value right-aligned to byte 30.
 fn card(keyword: &str, value: &str) -> String {
