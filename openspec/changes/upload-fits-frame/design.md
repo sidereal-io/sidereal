@@ -97,8 +97,8 @@ registration order, each through a fresh `AssetContext` over the same
 | A Source's outcome | What `execute_sources` does |
 |---|---|
 | Proposes an Asset | Returns `Accepted`, provenance naming that Source. Stops. |
-| `SourceError::Refused(reason)` | Logs `<id>: refused: <reason>`; tries the next. |
-| `SourceError::Unsupported` | Logs `<id>: cannot run yet`; tries the next. |
+| `SourceError::Refused(reason)` | Logs `refused: <reason>` under the Source's id; tries the next. |
+| `SourceError::Unsupported` | Logs `cannot run yet` under the Source's id; tries the next. |
 | `Failed`, a broken context rule, or no proposal | Returns that error. Stops. |
 | Cancelled | Returns `Cancelled`. Stops. |
 
@@ -107,11 +107,13 @@ When every Source refused or passed, it returns
 `execute_source`'s per-run logic; `execute_source(id, …)` stays for pack
 tests and for any caller that wants one named Source.
 
-Each line a Source writes to its log reaches the caller's `log` as
-`<id>: <line>`, so the server log still names the Source that wrote it now
-that the caller no longer knows which Source ran. `core::ingest` prints each
-line as `source <line>`, which reads `source astro.fits: …`, as today's
-`source {id}: …` does.
+`execute_sources` takes `log: &mut dyn FnMut(&str, &str)` and calls it
+with the Source's id and the line, so the server log still names the Source
+that wrote it now that the caller no longer knows which Source ran.
+`core::ingest` keeps today's `eprintln!("source {id}: {line:?}")`. The
+Debug form escapes line breaks and control characters, so a Source cannot
+write a line that reads as a separate log entry, such as a forged ADR-007
+`security event:` line, through a log line or a refusal reason.
 
 `core::ingest` drops `IngestRequest.source` and calls `execute_sources`.
 Its error mapping stays as it is, so the server's `UploadError::Unsupported`
@@ -206,9 +208,12 @@ The astro pack names the facet in a constant of its own,
 pack's. A unit test in `server/src/assets.rs` asserts that the astro and
 image constants are equal, so a rename of the image pack's facet cannot
 leave the astro Operator writing a schema nobody declares. The astro pack's
-own tests register a stand-in pack with the id `image` that declares
-`image.file-size` with the same label, type, unit and version, so core can
-store the value without the image pack.
+own tests run the Operator through `Registry::execute_operator`, as
+`packs/image/tests/file_size.rs` does, and need no `image.file-size`
+schema: `plugin-abi` does not check written schemas, and the pack never
+takes a `sidereal-core` dependency, not even for tests. Core storing the
+value, with its provenance, is tested in the server's `assets` tests
+(task 3.3), where both packs are registered.
 
 The `processed` goal's list in `Library::new` becomes
 `image.measure-file-size`, `astro.measure-file-size`, `image.read-header`,
@@ -253,7 +258,9 @@ message with `preview_url: null` for the same version keeps the known
 preview, as it does for any image, so `No preview yet.` cannot come back
 over a preview. A Library test covers that late message for a frame.
 
-`AssetPage.tsx` passes `asset.imageUrl !== asset.originalUrl` likewise,
+`AssetPage.tsx`'s `Asset` gains `hasPreview: boolean`, set by `assetOf()`
+to `asset.preview_url !== null` (`Asset` keeps no original address). It passes
+`asset.hasPreview`,
 renders `<p className="asset-broken">No preview yet.</p>` when
 `noPreviewYet` holds, and renders no `Expand` control in that case (the
 control already shows only for a loaded image). Its `formats` map gains

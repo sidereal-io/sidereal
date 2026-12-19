@@ -291,8 +291,9 @@ ignores the messages it cannot apply" says.
 ### Requirement: The refusal lists each format once, in order
 
 The refusal's `<formats>` SHALL list the format names in the order the
-Sources registered and, within one Source, in that Source's order. A name
-that an earlier Source already gave SHALL appear only once. Two names SHALL
+Sources registered and, within one Source, in that Source's order. Each
+name SHALL appear only once, whether one Source gives it twice or several
+Sources give it. Two names SHALL
 be joined by ` and `; three or more SHALL be joined by `, ` with ` and `
 before the last.
 
