@@ -29,8 +29,12 @@ once first.
 
 ## 5. Integration [depends-on: 3, 4]
 
-- [ ] 5.1 [easy] The whole gate passes, and every requirement in the change's five spec files (`fits-frames`, `image-upload`, `asset-library`, `asset-page`, `processing-goals`) has at least one black-box or invariant test; list any requirement without one in the Deviations Ledger and add its test (verify: `mise run check`)
+- [x] 5.1 [easy] The whole gate passes, and every requirement in the change's five spec files (`fits-frames`, `image-upload`, `asset-library`, `asset-page`, `processing-goals`) has at least one black-box or invariant test; list any requirement without one in the Deviations Ledger and add its test (verify: `mise run check`) (✓ `mise run check` passed)
 
 ## Deviations Ledger
 
 <!-- Dated notes on small departures from the plan, written during apply. Stop and ask the user about a large one. -->
+
+- 2026-12-18, task 5.1: every requirement in the five spec files has a black-box or invariant test. One scenario was only covered indirectly: asset-library "List after upload" names the `media_type` `image/jpeg`, but `list_after_upload_shows_the_committed_entry` only compared the list entry with the 201 body. The test now also asserts `image/jpeg`.
+- 2026-12-18, task 2.2: the astro pack also keeps the media type `image/fits` in a private constant, `FITS_MEDIA_TYPE`, shared by its Source and both Operators. The design named only `FITS_SOURCE` as exported; nothing new is exported.
+- 2026-12-18, task 1.1: `Registry::formats()` is public, so pack tests can check a Source's recorded names through the Registry. The design already named it; task 1.1 added it before task 1.2's `refusal()` used it.

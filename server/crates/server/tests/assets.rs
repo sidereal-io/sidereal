@@ -1868,6 +1868,7 @@ mod list {
     async fn list_after_upload_shows_the_committed_entry() {
         let instance = Instance::new().await;
         let mut expected = json(instance.upload("nebula.jpg", JPEG).await).await["asset"].clone();
+        assert_eq!(expected["media_type"], "image/jpeg");
         // The list follows the goal, which the worker may take at any time
         // after the answer: list it once the goal is satisfied.
         instance.settle().await;
