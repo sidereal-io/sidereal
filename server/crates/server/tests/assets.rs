@@ -3770,18 +3770,34 @@ mod fits_upload {
             .unwrap()
         }
 
-        /// The producer and its version of `version`'s file size.
-        async fn file_size_producer(&self, version: &str) -> (String, String) {
+        /// The producer and its version of `version`'s value of `facet`.
+        async fn producer_of(&self, version: &str, facet: &str) -> (String, String) {
             let mut conn = PgConnection::connect_with(&self.db.options).await.unwrap();
             sqlx::query_as(
                 "SELECT producer_id, producer_version FROM public.facet_values \
-                 WHERE asset_version_id = $1::uuid AND facet = 'image.file-size'",
+                 WHERE asset_version_id = $1::uuid AND facet = $2",
             )
             .bind(version)
+            .bind(facet)
             .fetch_one(&mut conn)
             .await
             .unwrap()
         }
+    }
+
+    /// The sample frame with its `NAXIS` value changed from 2 to 1, so its
+    /// header cannot give a width and a height.
+    fn one_axis_frame() -> Vec<u8> {
+        let mut bytes = FRAME.to_vec();
+        let naxis_value = 2 * 80 + 29;
+        assert_eq!(&bytes[2 * 80..2 * 80 + 8], b"NAXIS   ");
+        assert_eq!(bytes[naxis_value], b'2');
+        bytes[naxis_value] = b'1';
+        bytes
+    }
+
+    fn astro(operator: &str) -> (String, String) {
+        (operator.to_owned(), env!("CARGO_PKG_VERSION").to_owned())
     }
 
     #[tokio::test]
@@ -3793,25 +3809,68 @@ mod fits_upload {
         assert_eq!(
             asset["facets"],
             serde_json::json!([
-                {"name": "image.file-size", "label": "File size", "value": 5760, "unit": "bytes"}
+                {"name": "image.file-size", "label": "File size", "value": 5760, "unit": "bytes"},
+                {"name": "image.height", "label": "Height", "value": 8, "unit": "pixels"},
+                {"name": "image.width", "label": "Width", "value": 8, "unit": "pixels"}
             ])
         );
         assert_eq!(asset["preview_url"], Value::Null);
         assert_eq!(asset["processing"], "satisfied");
         assert_eq!(
-            instance.file_size_producer(&version).await,
-            (
-                "astro.measure-file-size".to_owned(),
-                env!("CARGO_PKG_VERSION").to_owned()
-            )
+            instance.producer_of(&version, "image.file-size").await,
+            astro("astro.measure-file-size")
         );
         assert_eq!(
             instance.runs_over(&version).await,
-            [(
-                "astro.measure-file-size".to_owned(),
-                "succeeded".to_owned(),
-                "sam".to_owned()
-            )]
+            [
+                (
+                    "astro.measure-file-size".to_owned(),
+                    "succeeded".to_owned(),
+                    "sam".to_owned()
+                ),
+                (
+                    "astro.read-header".to_owned(),
+                    "succeeded".to_owned(),
+                    "sam".to_owned()
+                )
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_frames_upload_records_its_width_and_height_through_the_astro_pack() {
+        let instance = Instance::new().await;
+        let (_, version) = instance.uploaded_ids("m42.fits", FRAME).await;
+        for facet in ["image.width", "image.height"] {
+            assert_eq!(
+                instance.producer_of(&version, facet).await,
+                astro("astro.read-header"),
+                "{facet}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_frame_whose_header_cannot_be_read_needs_attention() {
+        let instance = Instance::new().await;
+        let response = instance.upload("bad.fits", &one_axis_frame()).await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let id = json(response).await["asset"]["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        instance.settle().await;
+        let asset = instance.read_asset(&id).await;
+        assert_eq!(asset["processing"], "needs_attention");
+        assert_eq!(
+            asset["processing_messages"],
+            serde_json::json!(["the FITS header could not be read"])
+        );
+        assert_eq!(
+            asset["facets"],
+            serde_json::json!([
+                {"name": "image.file-size", "label": "File size", "value": 5760, "unit": "bytes"}
+            ])
         );
     }
 
@@ -3834,8 +3893,12 @@ mod fits_upload {
             ]
         );
         assert_eq!(
-            instance.file_size_producer(&version).await.0,
+            instance.producer_of(&version, "image.file-size").await.0,
             "image.measure-file-size"
+        );
+        assert_eq!(
+            instance.producer_of(&version, "image.width").await.0,
+            "image.read-header"
         );
         assert_eq!(instance.read_asset(&id).await["processing"], "satisfied");
     }
