@@ -356,6 +356,152 @@ fn header_run_cancelled_by_its_host_stops_reading() {
     assert_eq!(candidate.reads, 1);
 }
 
+#[test]
+fn header_of_a_frame_with_all_four_exposure_facts() {
+    let run = run(&mut Bytes(light_frame(&[])), "image/fits").unwrap();
+    let proposals: Vec<_> = run
+        .proposals
+        .iter()
+        .map(|p| (p.name.as_str(), p.value))
+        .collect();
+    assert_eq!(
+        proposals,
+        [
+            ("image.width", FacetValue::Integer(8)),
+            ("image.height", FacetValue::Integer(8)),
+            ("astro.fits.exposure-time", FacetValue::Decimal(300.0)),
+            (
+                "astro.fits.sensor-temperature",
+                FacetValue::Decimal(-9.899999618530273)
+            ),
+            ("astro.fits.gain", FacetValue::Decimal(100.0)),
+            ("astro.fits.offset", FacetValue::Decimal(50.0)),
+        ]
+    );
+}
+
+#[test]
+fn header_of_the_sample_frame_gives_no_exposure_fact() {
+    let run = run(&mut Bytes(sample_frame()), "image/fits").unwrap();
+    assert_eq!(exposure_facts(&run), []);
+}
+
+#[test]
+fn header_exposure_time_from_the_second_keyword() {
+    let frame = axes_and(&[("EXPOSURE", "60")]);
+    assert_eq!(
+        exposure_facts_of(frame),
+        [("astro.fits.exposure-time", 60.0)]
+    );
+}
+
+#[test]
+fn header_exposure_time_from_the_first_keyword_on_a_later_card() {
+    let frame = axes_and(&[("EXPOSURE", "60"), ("EXPTIME", "120")]);
+    assert_eq!(
+        exposure_facts_of(frame),
+        [("astro.fits.exposure-time", 120.0)]
+    );
+}
+
+#[test]
+fn header_first_exposure_keyword_with_an_unusable_value_decides() {
+    let frame = axes_and(&[("EXPTIME", "'abc'"), ("EXPOSURE", "60")]);
+    assert_eq!(exposure_facts_of(frame), []);
+}
+
+#[test]
+fn header_first_exposure_keyword_without_its_value_marker_decides() {
+    let frame = frame_of_cards(vec![
+        card("SIMPLE", "T"),
+        card("BITPIX", "16"),
+        card("NAXIS", "2"),
+        card("NAXIS1", "8"),
+        card("NAXIS2", "8"),
+        line("EXPTIME  120"),
+        card("EXPOSURE", "60"),
+    ]);
+    assert_eq!(exposure_facts_of(frame), []);
+}
+
+#[test]
+fn header_cooler_target_is_not_the_sensor_temperature() {
+    let frame = axes_and(&[("SET-TEMP", "-10.0")]);
+    assert_eq!(exposure_facts_of(frame), []);
+}
+
+#[test]
+fn header_exposure_keyword_on_two_cards_takes_the_first() {
+    let frame = axes_and(&[("GAIN", "100"), ("GAIN", "200")]);
+    assert_eq!(exposure_facts_of(frame), [("astro.fits.gain", 100.0)]);
+}
+
+#[test]
+fn header_that_cannot_be_read_gives_no_exposure_fact() {
+    assert_unreadable(frame(&[
+        ("NAXIS", "1"),
+        ("NAXIS1", "4096"),
+        ("EXPTIME", "300.0"),
+    ]));
+}
+
+/// A light frame of 8 by 8 pixels whose header gives `EXPTIME` `300.0`,
+/// `CCD-TEMP` `-9.899999618530273`, `GAIN` `100` and `OFFSET` `50`, then
+/// `extra`.
+fn light_frame(extra: &[(&str, &str)]) -> Vec<u8> {
+    let mut cards = vec![
+        ("EXPTIME", "300.0"),
+        ("CCD-TEMP", "-9.899999618530273"),
+        ("GAIN", "100"),
+        ("OFFSET", "50"),
+    ];
+    cards.extend_from_slice(extra);
+    axes_and(&cards)
+}
+
+/// An 8 by 8 frame whose header gives these cards after its axes.
+fn axes_and(cards: &[(&str, &str)]) -> Vec<u8> {
+    let mut all = vec![("NAXIS", "2"), ("NAXIS1", "8"), ("NAXIS2", "8")];
+    all.extend_from_slice(cards);
+    frame(&all)
+}
+
+/// The exposure facts a run over `frame` proposed, in order, after checking
+/// that it also proposed a width and height of 8.
+fn exposure_facts_of(frame: Vec<u8>) -> Vec<(&'static str, f64)> {
+    let run = run(&mut Bytes(frame), "image/fits").unwrap();
+    exposure_facts(&run)
+}
+
+/// The exposure facts `run` proposed, in order, after checking that it
+/// also proposed a width and height of 8. Each must be a decimal.
+fn exposure_facts(run: &OperatorProposals) -> Vec<(&'static str, f64)> {
+    let (dimensions, facts) = run.proposals.split_at(2);
+    assert_eq!(
+        dimensions
+            .iter()
+            .map(|p| (p.name.as_str(), p.value))
+            .collect::<Vec<_>>(),
+        [
+            ("image.width", FacetValue::Integer(8)),
+            ("image.height", FacetValue::Integer(8)),
+        ]
+    );
+    facts
+        .iter()
+        .map(|p| {
+            let name = WRITES[2..]
+                .iter()
+                .find(|&&n| n == p.name)
+                .unwrap_or_else(|| panic!("{} is not an exposure fact", p.name));
+            let FacetValue::Decimal(value) = p.value else {
+                panic!("{name} is not a decimal: {:?}", p.value)
+            };
+            (*name, value)
+        })
+        .collect()
+}
+
 /// A two-axis frame whose `NAXIS1` value is `width` and whose `NAXIS2` is 8.
 fn axes_with_width(width: &str) -> Vec<u8> {
     frame(&[("NAXIS", "2"), ("NAXIS1", width), ("NAXIS2", "8")])

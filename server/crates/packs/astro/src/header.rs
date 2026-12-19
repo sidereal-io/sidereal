@@ -25,17 +25,20 @@ pub(crate) enum HeaderError {
     Storage,
 }
 
-/// Read the primary header to `END`, and return the first value of each
-/// keyword in `wanted`, in the same order, as the raw bytes between `= `
-/// and any `/`. The first card with a wanted keyword settles it: a keyword
-/// with no card, or whose first card has no `= ` in bytes 9 and 10, gives
-/// `None`. Reads no byte after the block that holds `END`.
+/// One keyword's first card, as [`read_values`] found it: `None` when no
+/// card has the keyword, `Some(None)` when its first card has no `= ` in
+/// bytes 9 and 10, and otherwise the raw bytes between `= ` and any `/`.
+pub(crate) type Value = Option<Option<Vec<u8>>>;
+
+/// Read the primary header to `END`, and return the first card's value of
+/// each keyword in `wanted`, in the same order. The first card with a
+/// wanted keyword settles it. Reads no byte after the block that holds
+/// `END`.
 pub(crate) fn read_values(
     context: &mut AssetContext<'_>,
     wanted: &[&str],
-) -> Result<Vec<Option<Vec<u8>>>, HeaderError> {
-    let mut values = vec![None; wanted.len()];
-    let mut settled = vec![false; wanted.len()];
+) -> Result<Vec<Value>, HeaderError> {
+    let mut values: Vec<Value> = vec![None; wanted.len()];
     let mut block = [0; BLOCK];
     let mut offset = 0;
     loop {
@@ -45,13 +48,12 @@ pub(crate) fn read_values(
             if keyword == b"END     " {
                 return Ok(values);
             }
-            for (i, name) in wanted.iter().enumerate() {
-                if !settled[i] && is_keyword(keyword, name) {
-                    settled[i] = true;
-                    values[i] = rest.strip_prefix(b"= ").map(|text| {
+            for (value, name) in values.iter_mut().zip(wanted) {
+                if value.is_none() && is_keyword(keyword, name) {
+                    *value = Some(rest.strip_prefix(b"= ").map(|text| {
                         let end = text.iter().position(|&b| b == b'/').unwrap_or(text.len());
                         text[..end].to_vec()
-                    });
+                    }));
                 }
             }
         }
@@ -79,6 +81,17 @@ pub(crate) fn whole_number(value: &[u8]) -> Option<i64> {
         .parse::<i64>()
         .ok()
         .filter(|&n| n <= MAX_COUNT)
+}
+
+/// The value bytes as a finite decimal number, with the spaces around it
+/// removed. Anything else gives `None`.
+pub(crate) fn decimal(value: &[u8]) -> Option<f64> {
+    std::str::from_utf8(value)
+        .ok()?
+        .trim_matches(' ')
+        .parse::<f64>()
+        .ok()
+        .filter(|x| x.is_finite())
 }
 
 /// Fill `block` from `offset`, with as many reads as it takes, since one

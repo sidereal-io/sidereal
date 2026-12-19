@@ -181,11 +181,27 @@ impl Operator for MeasureFileSize {
     }
 }
 
+/// The keywords [`ReadHeader`] reads: the three axis keywords, then the
+/// keywords of each exposure fact.
+const HEADER_KEYWORDS: [&str; 8] = [
+    "NAXIS", "NAXIS1", "NAXIS2", "EXPTIME", "EXPOSURE", "CCD-TEMP", "GAIN", "OFFSET",
+];
+
+/// Each exposure fact, with its keywords in the order they are tried.
+const EXPOSURE_KEYWORDS: [(&str, &[&str]); 4] = [
+    (EXPOSURE_TIME_FACET, &["EXPTIME", "EXPOSURE"]),
+    (SENSOR_TEMPERATURE_FACET, &["CCD-TEMP"]),
+    (GAIN_FACET, &["GAIN"]),
+    (OFFSET_FACET, &["OFFSET"]),
+];
+
 /// Records a frame's width and height from `NAXIS1` and `NAXIS2` in its
-/// primary header. It reads the header to its `END` card and no further,
-/// so it never reads pixel data. Any header it cannot get both values from
-/// fails the run with one reason; a failed read fails it as a storage
-/// problem.
+/// primary header, and its exposure facts from the same reading. It reads
+/// the header to its `END` card and no further, so it never reads pixel
+/// data. Any header it cannot get both axis lengths from fails the run with
+/// one reason, and a failed run proposes nothing; a failed read fails it as
+/// a storage problem. An exposure fact with no usable value gets no value,
+/// and the run still succeeds.
 struct ReadHeader;
 impl Operator for ReadHeader {
     fn id(&self) -> &str {
@@ -214,17 +230,15 @@ impl Operator for ReadHeader {
     fn run(&self, context: &mut AssetContext<'_>) -> Result<(), OperatorError> {
         let unreadable = || OperatorError::Failed("the FITS header could not be read".into());
         let values =
-            header::read_values(context, &["NAXIS", "NAXIS1", "NAXIS2"]).map_err(|error| {
-                match error {
-                    header::HeaderError::Storage => {
-                        OperatorError::Failed("the stored file could not be read".into())
-                    }
-                    header::HeaderError::Unreadable => unreadable(),
+            header::read_values(context, &HEADER_KEYWORDS).map_err(|error| match error {
+                header::HeaderError::Storage => {
+                    OperatorError::Failed("the stored file could not be read".into())
                 }
+                header::HeaderError::Unreadable => unreadable(),
             })?;
         let [axes, width, height] = [0, 1, 2].map(|i| {
-            values
-                .get(i)
+            values[i]
+                .as_ref()
                 .and_then(Option::as_deref)
                 .and_then(header::whole_number)
         });
@@ -234,9 +248,26 @@ impl Operator for ReadHeader {
         if axes < 2 || width < 1 || height < 1 {
             return Err(unreadable());
         }
-        for (name, value) in [(WIDTH_FACET, width), (HEIGHT_FACET, height)] {
+        let mut proposals = vec![
+            (WIDTH_FACET, FacetValue::Integer(width)),
+            (HEIGHT_FACET, FacetValue::Integer(height)),
+        ];
+        for (name, keywords) in EXPOSURE_KEYWORDS {
+            // The first keyword with a card decides, even when its value
+            // cannot be used.
+            let Some(card) = keywords.iter().find_map(|&keyword| {
+                let i = HEADER_KEYWORDS.iter().position(|&k| k == keyword)?;
+                values[i].as_ref()
+            }) else {
+                continue;
+            };
+            if let Some(value) = card.as_deref().and_then(header::decimal) {
+                proposals.push((name, FacetValue::Decimal(value)));
+            }
+        }
+        for (name, value) in proposals {
             context
-                .propose_facet(name, FacetValue::Integer(value))
+                .propose_facet(name, value)
                 .map_err(|_| OperatorError::Failed("the proposal was refused".into()))?;
         }
         Ok(())
