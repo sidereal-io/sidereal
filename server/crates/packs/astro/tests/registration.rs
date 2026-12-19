@@ -26,13 +26,10 @@ impl sidereal_plugin_abi::Candidate for Empty {
 }
 
 #[test]
-fn the_fits_source_says_it_cannot_run_yet() {
+fn the_fits_source_names_fits_as_its_only_format() {
     let mut registry = Registry::new();
     registry.register_pack(&AstroPack).unwrap();
-    assert_eq!(
-        registry.execute_source("astro.fits", &mut Empty, &mut |_| {}, &|| false),
-        Err(sidereal_plugin_abi::ExecutionError::Unsupported)
-    );
+    assert_eq!(registry.formats(), ["FITS"]);
 }
 
 #[test]

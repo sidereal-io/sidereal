@@ -45,7 +45,10 @@ fn header_value(frame: &[u8], keyword: &str) -> Option<String> {
 fn the_sample_frame_matches_its_recipe() {
     let committed = std::fs::read(Path::new(FIXTURES).join("mono-16-8x8.fits")).unwrap();
     assert_eq!(committed.len(), 5760);
-    assert!(committed == mono_16_8x8(), "the file differs from its recipe");
+    assert!(
+        committed == mono_16_8x8(),
+        "the file differs from its recipe"
+    );
     assert!(committed.starts_with(b"SIMPLE  = "));
     assert_eq!(committed[29], b'T');
     for (keyword, value) in [
