@@ -50,6 +50,29 @@ const sessionEnded = Symbol("session ended");
 // Grouped with commas in every locale, as DESIGN.md shows the values.
 const numbers = new Intl.NumberFormat("en-US");
 
+// A decimal keeps at most 6 significant digits and drops trailing zeros.
+const decimals = new Intl.NumberFormat("en-US", {
+  maximumSignificantDigits: 6,
+});
+
+// Past these bounds a decimal shows in scientific notation, as JavaScript's
+// own number-to-text does, so a damaged value stays short.
+const decimalsAtExtremes = new Intl.NumberFormat("en-US", {
+  maximumSignificantDigits: 6,
+  notation: "scientific",
+});
+
+// A count with every digit, a decimal to at most 6 significant digits.
+function formatValue(fact: Fact): string {
+  if (fact.type === "count") return numbers.format(fact.value);
+  // Adding zero turns -0, which another Operator may propose, into 0.
+  const value = fact.value + 0;
+  const size = Math.abs(value);
+  return size >= 1e21 || (size < 1e-6 && size !== 0)
+    ? decimalsAtExtremes.format(value)
+    : decimals.format(value);
+}
+
 function isObject(body: unknown): body is Record<string, unknown> {
   return typeof body === "object" && body !== null;
 }
@@ -269,7 +292,7 @@ function Details({ asset }: { asset: Asset }) {
           <div className="asset-fact" key={index}>
             <dt>{fact.label}</dt>
             <dd>
-              {numbers.format(fact.value)}
+              {formatValue(fact)}
               {fact.unit !== "" && ` ${fact.unit}`}
             </dd>
           </div>

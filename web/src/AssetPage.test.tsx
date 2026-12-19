@@ -302,6 +302,14 @@ const fileSize = {
   unit: "bytes",
 };
 
+const sensorTemperature = {
+  name: "astro.fits.sensor-temperature",
+  label: "Sensor temperature",
+  type: "decimal",
+  value: -9.899999618530273,
+  unit: "°C",
+};
+
 function asset(overrides: Record<string, unknown> = {}) {
   return {
     asset: {
@@ -994,6 +1002,127 @@ describe("AssetPage", () => {
     await loaded();
     expect(terms()).toEqual(["Format", "Temperature", "Processing"]);
     expect(definitions()).toEqual(["PNG", "-9.9", "Done"]);
+  });
+
+  // asset-page "The asset page formats each value by its type" and "The
+  // asset page keeps extreme decimals short".
+  it.each([
+    [0.5, "0.5"],
+    [0.00005, "0.00005"],
+    [1234.5, "1,234.5"],
+    [300.25, "300.25"],
+    [123456.7, "123,457"],
+    [1e300, "1E300"],
+    [5e-324, "5E-324"],
+    [1.5e-7, "1.5E-7"],
+    [-0, "0"],
+  ])("shows the decimal %s as %s", async (value, shown) => {
+    stubServer([
+      200,
+      asset({
+        facets: [
+          {
+            name: "test.decimal",
+            label: "Decimal",
+            type: "decimal",
+            value,
+            unit: "",
+          },
+        ],
+      }),
+    ]);
+    showPage();
+    await loaded();
+    expect(definitions()).toEqual(["PNG", shown, "Done"]);
+  });
+
+  it("shows a long sensor reading to 6 significant digits", async () => {
+    stubServer([
+      200,
+      asset({
+        name: "light.fits",
+        media_type: "image/fits",
+        facets: [sensorTemperature],
+      }),
+    ]);
+    showPage();
+    await screen.findByRole("heading", { name: "light.fits" });
+    expect(terms()).toEqual(["Format", "Sensor temperature", "Processing"]);
+    expect(definitions()).toEqual(["FITS", "-9.9 °C", "Done"]);
+  });
+
+  // asset-page "A frame's exposure facts".
+  it("shows a frame's exposure facts in the server's order", async () => {
+    stubServer([
+      200,
+      asset({
+        name: "light.fits",
+        media_type: "image/fits",
+        facets: [
+          {
+            name: "astro.fits.exposure-time",
+            label: "Exposure time",
+            type: "decimal",
+            value: 300,
+            unit: "seconds",
+          },
+          {
+            name: "astro.fits.gain",
+            label: "Gain",
+            type: "decimal",
+            value: 100,
+            unit: "",
+          },
+          {
+            name: "astro.fits.offset",
+            label: "Offset",
+            type: "decimal",
+            value: 50,
+            unit: "",
+          },
+          sensorTemperature,
+          { ...fileSize, value: 5760 },
+          {
+            name: "image.height",
+            label: "Height",
+            type: "count",
+            value: 8,
+            unit: "pixels",
+          },
+          {
+            name: "image.width",
+            label: "Width",
+            type: "count",
+            value: 8,
+            unit: "pixels",
+          },
+        ],
+      }),
+    ]);
+    showPage();
+    await screen.findByRole("heading", { name: "light.fits" });
+    expect(terms()).toEqual([
+      "Format",
+      "Exposure time",
+      "Gain",
+      "Offset",
+      "Sensor temperature",
+      "File size",
+      "Height",
+      "Width",
+      "Processing",
+    ]);
+    expect(definitions()).toEqual([
+      "FITS",
+      "300 seconds",
+      "100",
+      "50",
+      "-9.9 °C",
+      "5,760 bytes",
+      "8 pixels",
+      "8 pixels",
+      "Done",
+    ]);
   });
 
   it("stores the largest count and shows it grouped", async () => {
