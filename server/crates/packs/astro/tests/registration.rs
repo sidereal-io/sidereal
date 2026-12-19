@@ -11,6 +11,7 @@ fn astro_pack_registration_makes_it_discoverable() {
 
     assert_eq!(AstroPack.id(), "astro");
     assert!(registry.source_ids().contains(&"astro.fits"));
+    assert!(registry.operator_ids().contains(&"astro.measure-file-size"));
     assert!(registry.operator_ids().contains(&"astro.plate-solve"));
     assert!(registry.sink_ids().contains(&"astro.immich"));
 }
