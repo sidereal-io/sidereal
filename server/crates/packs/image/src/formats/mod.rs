@@ -73,11 +73,18 @@ pub(crate) fn media_types() -> &'static [&'static str] {
     &MEDIA_TYPES
 }
 
+static NAMES: LazyLock<Vec<&'static str>> =
+    LazyLock::new(|| FORMATS.iter().map(|f| f.name()).collect());
+
+/// Every format's name, in table order: the Source's `formats`.
+pub(crate) fn names() -> &'static [&'static str] {
+    &NAMES
+}
+
 /// The Source's refusal: `only PNG, JPEG and TIFF images are supported`, with
 /// every format's name.
 pub(crate) fn refusal() -> String {
-    let names: Vec<_> = FORMATS.iter().map(|f| f.name()).collect();
-    let list = match names.split_last() {
+    let list = match names().split_last() {
         Some((last, [])) => (*last).to_owned(),
         Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
         None => String::new(),

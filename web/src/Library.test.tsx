@@ -60,6 +60,7 @@ const entry = (id: string, name: string) => ({
   kind: "image",
   name,
   current_version_id: `${id}-v`,
+  media_type: "image/png",
   original_url: `/api/assets/${id}/original`,
   preview_url: null,
   processing: "pending",
@@ -380,6 +381,61 @@ describe("Library", () => {
     expect(screen.queryByRole("img", { name: "nebula.png" })).toBeNull();
     screen.getByRole("img", { name: "m31.jpg" });
   });
+
+  // image-upload "A frame with no preview".
+  it("shows No preview yet. for a frame with no preview, and loads nothing", async () => {
+    const fetch = stubServer({
+      "GET /api/assets": listAnswer({
+        ...entry("a4", "m42.fits"),
+        media_type: "image/fits",
+        processing: "satisfied",
+      }),
+    });
+    showLibrary();
+    await screen.findByText("No preview yet.");
+    expect(caption("m42.fits")).toEqual(["m42.fits", "Done"]);
+    expect(
+      screen.getByRole("link", { name: "m42.fits" }).getAttribute("href"),
+    ).toBe("/assets/a4");
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(document.querySelector("[src]")).toBeNull();
+    expect(fetch).not.toHaveBeenCalledWith(
+      "/api/assets/a4/original",
+      expect.anything(),
+    );
+  });
+
+  // image-upload "A TIFF with no preview still loads its original".
+  it("loads the original of a TIFF with no preview", async () => {
+    stubServer({
+      "GET /api/assets": listAnswer({
+        ...entry("a3", "m42.tif"),
+        media_type: "image/tiff",
+      }),
+    });
+    showLibrary();
+    const image = await screen.findByRole("img", { name: "m42.tif" });
+    expect(image.getAttribute("src")).toBe("/api/assets/a3/original");
+    expect(screen.queryByText("No preview yet.")).toBeNull();
+  });
+
+  // image-upload "A list entry with no media type".
+  it.each([
+    ["no", undefined],
+    ["an empty", ""],
+    ["a numeric", 7],
+  ])(
+    "shows its library error for an entry with %s media type",
+    async (_, mediaType) => {
+      stubServer({
+        "GET /api/assets": listAnswer({ ...nebula, media_type: mediaType }),
+      });
+      showLibrary();
+      await screen.findByText("The library could not be loaded.");
+      screen.getByRole("button", { name: "Retry" });
+      expect(screen.queryByText("nebula.png")).toBeNull();
+    },
+  );
 
   it("reports a lost session when the list answers 401", async () => {
     stubServer({ "GET /api/assets": [401, { error: "unauthenticated" }] });
@@ -1174,6 +1230,7 @@ describe("Library with the events socket", () => {
       kind: "image",
       name,
       current_version_id: version,
+      media_type: "image/png",
       original_url: `/api/assets/${id}/original`,
       preview_url: preview ? `/api/assets/${id}/preview` : null,
       processing,
@@ -1412,6 +1469,50 @@ describe("Library with the events socket", () => {
     screen.getByText(/could not be loaded/);
     screen.getByRole("button", { name: "Retry" });
     expect(names()).toEqual([]);
+  });
+
+  // image-upload "A message with an empty media type".
+  it("ignores a message whose media type is empty", async () => {
+    const server = heldLists();
+    const feed = createLibraryFeed();
+    showFed(feed);
+    await answer(server, 0, asset("a1", "nebula.png"));
+    deliver(
+      feed,
+      message({
+        ...asset("a1", "nebula.png", { processing: "satisfied" }),
+        media_type: "",
+      }),
+    );
+    expect(caption("nebula.png")).toEqual(["nebula.png", "Pending"]);
+    expect(screen.queryByText(/could not be loaded/)).toBeNull();
+  });
+
+  const frame = (options: { processing?: string; preview?: boolean } = {}) => ({
+    ...asset("a4", "m42.fits", options),
+    media_type: "image/fits",
+  });
+
+  // image-upload "A frame's preview arrives".
+  it("shows a frame's preview once a message gives it", async () => {
+    const server = heldLists();
+    const feed = createLibraryFeed();
+    showFed(feed);
+    await answer(server, 0, frame({ processing: "satisfied" }));
+    screen.getByText("No preview yet.");
+    deliver(feed, message(frame({ processing: "satisfied", preview: true })));
+    expect(imageOf("m42.fits")).toBe("/api/assets/a4/preview");
+    expect(screen.queryByText("No preview yet.")).toBeNull();
+  });
+
+  it("keeps a frame's preview when a later message names none", async () => {
+    const server = heldLists();
+    const feed = createLibraryFeed();
+    showFed(feed);
+    await answer(server, 0, frame({ processing: "satisfied", preview: true }));
+    deliver(feed, message(frame({ processing: "satisfied" })));
+    expect(imageOf("m42.fits")).toBe("/api/assets/a4/preview");
+    expect(screen.queryByText("No preview yet.")).toBeNull();
   });
 
   // image-upload "An older message does not hide a preview".

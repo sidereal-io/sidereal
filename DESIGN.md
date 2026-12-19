@@ -317,7 +317,9 @@ images carry the page, and nothing else competes with them.
   result), and a list that failed to load, which adds a quiet Retry button. An empty library shows one plain line
   in the grid's place. An image that cannot display keeps its name, and its
   3:2 frame shows the message in `color-text-secondary` inside a
-  `color-border-hairline` edge.
+  `color-border-hairline` edge. A frame (a FITS file) with no preview yet
+  shows `No preview yet.` in that same place, and the Library does not load
+  its original; its preview replaces the message once it arrives.
 
 ### Asset page
 
@@ -366,8 +368,8 @@ it holds the name and the facts.
   runs past the column.
 - **Format is always the first fact line,** with no unit. It comes from the
   current Asset version's media type: `image/png` shows as `PNG`,
-  `image/jpeg` as `JPEG`, `image/tiff` as `TIFF`, and any other media type as
-  it is. Every version
+  `image/jpeg` as `JPEG`, `image/tiff` as `TIFF`, `image/fits` as `FITS`,
+  and any other media type as it is. Every version
   has a media type, so the line shows even when no facets are recorded, and
   the facts are never empty.
 - **The `Processing` line sits `spacing-12` under the facts,** in the fact-line
@@ -380,7 +382,10 @@ it holds the name and the facts.
   the line and its messages hide while the image is expanded.
 - **An image that cannot display keeps its name and facts.** Its 3:2 frame
   shows `This image could not be displayed.` in `color-text-secondary` inside a
-  `color-border-hairline` edge, as in the Library.
+  `color-border-hairline` edge, as in the Library. A frame (a FITS file) with
+  no preview yet shows `No preview yet.` in that same place, with its name,
+  facts and `Processing` line. The page does not load its original and
+  offers no `Expand`.
 - **Every other state is one quiet line of `color-text-secondary` text** under
   the top bar, with the `spacing-32` page margin: loading, an image that is not
   in the library, which adds the `Library` link, and a page that failed to

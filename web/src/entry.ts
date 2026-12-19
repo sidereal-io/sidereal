@@ -7,6 +7,8 @@ export interface Entry {
   originalUrl: string;
   // The address the image shows from: its preview, or else its original.
   imageUrl: string;
+  // The current version's media type, as its Source recognised it.
+  mediaType: string;
   // Its processing state, as the server sends it.
   processing: ProcessingState;
   // The word for that state.
@@ -50,6 +52,17 @@ export function imageUrlOf(id: string, previewUrl: unknown): string | null {
   return null;
 }
 
+// Media types whose original no browser can show. An Asset of one of
+// these, with no preview, shows `No preview yet.` in its image's place.
+const UNDISPLAYABLE = new Set(["image/fits"]);
+
+// Whether an Asset of `mediaType` shows `No preview yet.` instead of its
+// image: only when it has no preview and the browser cannot show its
+// original.
+export function noPreviewYet(mediaType: string, hasPreview: boolean): boolean {
+  return !hasPreview && UNDISPLAYABLE.has(mediaType);
+}
+
 // One Asset entry, as the list and a repeat upload's answer hold it, or
 // null when it is not a valid entry. Nothing else from it is kept, and the
 // name is only ever shown as text.
@@ -59,6 +72,8 @@ export function toEntry(item: unknown): Entry | null {
     typeof item.id !== "string" ||
     typeof item.name !== "string" ||
     typeof item.current_version_id !== "string" ||
+    typeof item.media_type !== "string" ||
+    item.media_type === "" ||
     typeof item.original_url !== "string" ||
     !ORIGINAL_URL.test(item.original_url) ||
     item.original_url !== `/api/assets/${item.id}/original`
@@ -75,6 +90,7 @@ export function toEntry(item: unknown): Entry | null {
     currentVersionId: item.current_version_id,
     originalUrl: item.original_url,
     imageUrl,
+    mediaType: item.media_type,
     processing: item.processing as ProcessingState,
     state,
   };

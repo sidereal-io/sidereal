@@ -701,6 +701,69 @@ describe("AssetPage", () => {
     expect(container.querySelector("b, i")).toBeNull();
   });
 
+  // asset-page "A frame's format".
+  it("names image/fits as FITS", async () => {
+    stubServer([
+      200,
+      asset({
+        media_type: "image/fits",
+        preview_url: `/api/assets/${id}/preview`,
+      }),
+    ]);
+    showPage();
+    await loaded();
+    expect(definitions()[0]).toBe("FITS");
+  });
+
+  // asset-page "A frame's page".
+  it("shows No preview yet. for a frame with no preview, with its name and facts", async () => {
+    stubServer([
+      200,
+      asset({
+        name: "m42.fits",
+        media_type: "image/fits",
+        facets: [{ ...fileSize, value: 5760 }],
+      }),
+    ]);
+    showPage();
+    await screen.findByRole("heading", { name: "m42.fits" });
+    screen.getByText("No preview yet.");
+    expect(terms()).toEqual(["Format", "File size", "Processing"]);
+    expect(definitions()).toEqual(["FITS", "5,760 bytes", "Done"]);
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(document.querySelector("[src]")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Expand" })).toBeNull();
+  });
+
+  // asset-page "A frame that has a preview".
+  it("shows a frame's preview when it has one", async () => {
+    stubServer([
+      200,
+      asset({
+        name: "m42.fits",
+        media_type: "image/fits",
+        preview_url: `/api/assets/${id}/preview`,
+      }),
+    ]);
+    showPage();
+    await screen.findByRole("heading", { name: "m42.fits" });
+    expect(
+      screen.getByRole("img", { name: "m42.fits" }).getAttribute("src"),
+    ).toBe(`/api/assets/${id}/preview`);
+    expect(screen.queryByText("No preview yet.")).toBeNull();
+  });
+
+  // asset-page "A TIFF with no preview still loads its original".
+  it("loads the original of a TIFF with no preview", async () => {
+    stubServer([200, asset({ name: "m42.tif", media_type: "image/tiff" })]);
+    showPage();
+    await screen.findByRole("heading", { name: "m42.tif" });
+    expect(
+      screen.getByRole("img", { name: "m42.tif" }).getAttribute("src"),
+    ).toBe(`/api/assets/${id}/original`);
+    expect(screen.queryByText("No preview yet.")).toBeNull();
+  });
+
   it("keeps the name and facts when the image cannot display", async () => {
     stubServer([200, asset()]);
     showPage();
