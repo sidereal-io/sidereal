@@ -163,8 +163,8 @@ into view.
 
 The first fact line of every asset page SHALL be `Format`, from the Asset's
 media type, with no unit. The media type `image/png` SHALL show as `PNG`,
-`image/jpeg` as `JPEG`, `image/tiff` as `TIFF`, and any other media type as
-literal text, exactly as the server returns it.
+`image/jpeg` as `JPEG`, `image/tiff` as `TIFF`, `image/fits` as `FITS`, and
+any other media type as literal text, exactly as the server returns it.
 
 #### Scenario: A JPEG's page
 - **WHEN** Nova opens the asset page of an Asset whose media type is `image/jpeg`
@@ -173,6 +173,10 @@ literal text, exactly as the server returns it.
 #### Scenario: A TIFF's format
 - **WHEN** Nova opens the asset page of an Asset whose media type is `image/tiff`
 - **THEN** the page's first fact line is `Format` with `TIFF`
+
+#### Scenario: A frame's format
+- **WHEN** Nova opens the asset page of an Asset whose media type is `image/fits`
+- **THEN** the page's first fact line is `Format` with `FITS`
 
 #### Scenario: A media type the page does not know
 - **WHEN** Nova opens the asset page of an Asset whose media type is `image/x-test`
@@ -185,11 +189,12 @@ literal text, exactly as the server returns it.
 ### Requirement: The asset page shows the image through its preview
 
 The asset page SHALL show the image from the Asset's `preview_url`. When the
-`preview_url` is `null`, it SHALL show the image from the `original_url`.
-When the browser cannot show that image, "An image that cannot display
-keeps its name on the page" applies. An answer whose `preview_url` is
-neither `null` nor `/api/assets/<id>/preview` for the page's own Asset SHALL
-count as not a valid Asset.
+`preview_url` is `null`, it SHALL show the image from the `original_url`,
+apart from a frame, as "A frame with no preview says so on the page"
+says. When the browser cannot show that image, "An image that
+cannot display keeps its name on the page" applies. An answer whose
+`preview_url` is neither `null` nor `/api/assets/<id>/preview` for the
+page's own Asset SHALL count as not a valid Asset.
 
 #### Scenario: A TIFF's page
 - **WHEN** Nova opens the asset page of `m42.tif`, an 8-bit RGB TIFF of 800 by 600 pixels whose goal is `satisfied`
@@ -198,6 +203,10 @@ count as not a valid Asset.
 #### Scenario: An image saved before this change
 - **WHEN** Nova opens the asset page of `nebula.png`, saved before this change, whose goal is `pending` and whose `preview_url` is `null`
 - **THEN** the page shows the image from `/api/assets/<id>/original`
+
+#### Scenario: A TIFF with no preview still loads its original
+- **WHEN** Nova opens the asset page of `m42.tif`, whose media type is `image/tiff` and whose `preview_url` is `null`
+- **THEN** the page shows the image from `/api/assets/<id>/original`, not `No preview yet.`
 
 #### Scenario: A TIFF whose preview run failed
 - **WHEN** Nova opens the asset page of `cmyk.tif`, whose preview run failed, and the browser cannot show its original
@@ -252,3 +261,20 @@ SHALL name no Operator, run or time.
 #### Scenario: A blocked goal
 - **WHEN** Nova opens the asset page of an Asset whose goal is `blocked`
 - **THEN** the page shows the line `Processing` with `Blocked`, and no message
+
+### Requirement: A frame with no preview says so on the page
+
+When the Asset's `preview_url` is `null` and its media type is `image/fits`,
+the asset page SHALL show the text `No preview yet.` in the image's place,
+in the box that "An image that cannot display keeps its name on the page"
+uses. It SHALL NOT request the original, and SHALL offer no `Expand`
+control. The name and the facts SHALL show as for any other Asset.
+
+#### Scenario: A frame's page
+- **WHEN** Nova opens the asset page of `m42.fits`, the sample frame of 5,760 bytes, whose goal is `satisfied` and whose `preview_url` is `null`
+- **THEN** the page shows `No preview yet.` in the image's place, the name `m42.fits`, the lines `Format` with `FITS` and `File size` with `5,760 bytes`, in that order, and the line `Processing` with `Done`
+- **AND** the page makes no request to `/api/assets/<id>/original` and shows no `Expand` control
+
+#### Scenario: A frame that has a preview
+- **WHEN** Nova opens the asset page of an Asset whose media type is `image/fits` and whose `preview_url` is `/api/assets/<id>/preview`
+- **THEN** the page shows the image from `/api/assets/<id>/preview`, not `No preview yet.`
