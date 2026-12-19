@@ -111,12 +111,12 @@ pub async fn ingest(
     let (accepted, published) = tokio::task::spawn_blocking(move || {
         let mut staged = staged;
         let is_cancelled = || cancelled.load(Ordering::SeqCst);
-        // The Debug form escapes line breaks, so a Source cannot write a
-        // line that reads as a separate log entry.
+        // Escaping both the Source's id and its line keeps a Source from
+        // writing a line break that reads as a separate log entry.
         let accepted = registry
             .execute_sources(
                 &mut StagedBytes(&mut staged),
-                &mut |source, line| eprintln!("source {source}: {line:?}"),
+                &mut |source, line| eprintln!("source {}: {line:?}", source.escape_debug()),
                 &is_cancelled,
             )
             .map_err(|error| match error {
