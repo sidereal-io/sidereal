@@ -64,7 +64,7 @@ page's own Asset SHALL count as not a valid Asset.
 
 When the Asset's `preview_url` is `null` and its media type is `image/fits`,
 the asset page SHALL show the text `No preview yet.` in the image's place,
-in the frame that "An image that cannot display keeps its name on the page"
+in the box that "An image that cannot display keeps its name on the page"
 uses. It SHALL NOT request the original, and SHALL offer no `Expand`
 control. The name and the facts SHALL show as for any other Asset.
 

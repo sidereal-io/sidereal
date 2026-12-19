@@ -8,12 +8,12 @@ astro pack, and keep the sample frames that every FITS story tests against.
 ### Requirement: The astro pack's Source recognises a frame by its first header card
 
 The astro pack SHALL register a Source with the id `astro.fits`. It SHALL
-accept a candidate whose first header card, its first 80 bytes, starts with the 10 bytes
-`SIMPLE  = ` (`SIMPLE`, two spaces, `=` and a space), and whose value
-field, bytes 11 to 30 counted from 1, holds the letter `T` and otherwise
-only spaces. For such a candidate it SHALL propose an Asset of kind `image`
-with the media type `image/fits`. It SHALL refuse any other candidate
-with the reason `only FITS files are supported`.
+accept a candidate of at least 30 bytes whose first 10 bytes are
+`SIMPLE  = ` (`SIMPLE`, two spaces, `=`, a space), and whose bytes 11 to 30
+hold one `T` and otherwise only spaces (byte 0x20). For such a candidate it
+SHALL propose an Asset of kind `image` with the media type `image/fits`. It
+SHALL refuse any other candidate with the reason
+`only FITS files are supported`.
 
 #### Scenario: The sample frame
 - **WHEN** a host runs the `astro.fits` Source over the sample frame `mono-16-8x8.fits`
@@ -27,15 +27,23 @@ with the reason `only FITS files are supported`.
 - **WHEN** a host runs the `astro.fits` Source over a candidate whose first card is the sample frame's first card with `F` in place of `T`
 - **THEN** the Source refuses it with the reason `only FITS files are supported`
 
+#### Scenario: A file too short to hold the value
+- **WHEN** a host runs the `astro.fits` Source over the 11 bytes `SIMPLE  = T`, and over the 29 bytes `SIMPLE  = ` followed by 18 spaces and `T`
+- **THEN** the Source refuses each with the reason `only FITS files are supported`
+
+#### Scenario: A character other than a space beside the value
+- **WHEN** a host runs the `astro.fits` Source over a candidate of 80 bytes whose first 10 bytes are `SIMPLE  = `, whose byte 11 is a tab, whose byte 30 is `T` and whose other bytes are spaces, and over the same candidate with a line break in place of the tab
+- **THEN** the Source refuses each with the reason `only FITS files are supported`
+
 #### Scenario: Other bytes
 - **WHEN** a host runs the `astro.fits` Source over a PNG, empty bytes, the 20 bytes `SIMPLE  =           ` with nothing after them, and the text `SIMPLE = T`
 - **THEN** the Source refuses each with the reason `only FITS files are supported`
 
 ### Requirement: Only the first header card decides
 
-The `astro.fits` Source SHALL decide from the bytes of the first header
-card alone. It SHALL NOT read any other header card or any pixel data, and
-SHALL NOT look at the file's name or the client's media type.
+The `astro.fits` Source SHALL decide from the candidate's first 30 bytes
+alone. It SHALL NOT read any other part of the header or any pixel data,
+and SHALL NOT look at the file's name or the client's media type.
 
 #### Scenario: Only the first card decides
 - **WHEN** a host runs the `astro.fits` Source over a candidate of 5,760 bytes whose first card is the sample frame's first card and whose other bytes are all zero
@@ -56,21 +64,20 @@ formats it recognises.
 
 ### Requirement: The astro pack records a frame's file size
 
-The astro pack SHALL declare the facet schema `astro.file-size`, with the
-label `File size`, a whole number of zero or more as its value type, the
-unit `bytes`, schema version 1, and the Asset version as what it describes.
-It SHALL register an Operator that accepts exactly `image/fits`, lists
-`astro.file-size` as the facet it writes, and proposes, as its value, the
-number of bytes in the version it reads.
+The astro pack SHALL register an Operator that accepts exactly
+`image/fits`, lists the image pack's facet `image.file-size` as the only
+facet it writes, and proposes, as its value, the number of bytes in the
+version it reads. The astro pack SHALL declare no facet schema of its own
+for a file's size.
 
 #### Scenario: The sample frame's size
-- **WHEN** core runs the astro pack's file-size Operator over a stored `image/fits` version of 5,760 bytes
-- **THEN** the version's `astro.file-size` value is 5760
+- **WHEN** core runs the astro pack's file-size Operator over a stored `image/fits` version of 5,760 bytes, with the `image.file-size` schema registered
+- **THEN** the version's `image.file-size` value is 5760
 - **AND** its provenance names the astro pack's file-size Operator and the astro pack's version
 
-#### Scenario: What the Operator accepts
+#### Scenario: What the Operator accepts and writes
 - **WHEN** the astro pack registers
-- **THEN** its file-size Operator accepts exactly `image/fits`
+- **THEN** its file-size Operator accepts exactly `image/fits` and writes exactly `image.file-size`, and the pack declares no facet schema
 
 ### Requirement: Upload records a frame's file size
 
@@ -84,13 +91,13 @@ pack's file-size Operator SHALL count as done without a run.
 
 #### Scenario: A frame's upload
 - **WHEN** Nova uploads the sample frame as `m42.fits`, 5,760 bytes, the server answers 201, and its goal is carried out
-- **THEN** reading that Asset returns the `media_type` `image/fits`, the `facets` `[{"name":"astro.file-size","label":"File size","value":5760,"unit":"bytes"}]`, the `preview_url` `null` and the `processing` `satisfied`
+- **THEN** reading that Asset returns the `media_type` `image/fits`, the `facets` `[{"name":"image.file-size","label":"File size","value":5760,"unit":"bytes"}]`, the `preview_url` `null` and the `processing` `satisfied`
 - **AND** one operation run of the astro pack's file-size Operator exists for its version, with outcome `succeeded`, started by Nova
 - **AND** no run of the image pack's file-size, header or preview Operator exists for its version
 
 #### Scenario: A PNG's upload
 - **WHEN** Nova uploads `nebula.png`, and its goal is carried out
-- **THEN** no run of the astro pack's file-size Operator exists for its version, and its goal is `satisfied`
+- **THEN** no run of the astro pack's file-size Operator exists for its version, its `image.file-size` provenance names the image pack's file-size Operator, and its goal is `satisfied`
 
 ### Requirement: Each sample frame is described beside it
 

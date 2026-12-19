@@ -63,7 +63,7 @@
   and `GET /api/assets[/{id}]` against PostgreSQL with either the
   production Registry or a test Registry (`Library::with_registry`). It
   proves routing across Sources, the 415 sentence, `media_type` in every
-  answer, and a frame's `astro.file-size` facet and `satisfied` goal.
+  answer, and a frame's `image.file-size` facet and `satisfied` goal.
 - **Existing seams reused:**
   - `server/crates/server/tests/events.rs` for the Asset message's field
     set.
@@ -97,8 +97,8 @@ registration order, each through a fresh `AssetContext` over the same
 | A Source's outcome | What `execute_sources` does |
 |---|---|
 | Proposes an Asset | Returns `Accepted`, provenance naming that Source. Stops. |
-| `SourceError::Refused(reason)` | Logs `<id> refused: <reason>`; tries the next. |
-| `SourceError::Unsupported` | Logs `<id> cannot run yet`; tries the next. |
+| `SourceError::Refused(reason)` | Logs `<id>: refused: <reason>`; tries the next. |
+| `SourceError::Unsupported` | Logs `<id>: cannot run yet`; tries the next. |
 | `Failed`, a broken context rule, or no proposal | Returns that error. Stops. |
 | Cancelled | Returns `Cancelled`. Stops. |
 
@@ -106,6 +106,12 @@ When every Source refused or passed, it returns
 `ExecutionError::Refused(self.refusal())`. Its body reuses
 `execute_source`'s per-run logic; `execute_source(id, …)` stays for pack
 tests and for any caller that wants one named Source.
+
+Each line a Source writes to its log reaches the caller's `log` as
+`<id>: <line>`, so the server log still names the Source that wrote it now
+that the caller no longer knows which Source ran. `core::ingest` prints each
+line as `source <line>`, which reads `source astro.fits: …`, as today's
+`source {id}: …` does.
 
 `core::ingest` drops `IngestRequest.source` and calls `execute_sources`.
 Its error mapping stays as it is, so the server's `UploadError::Unsupported`
@@ -129,11 +135,16 @@ records it.
 ### 2. A Source names its formats; the Registry words the refusal
 
 Add `fn formats(&self) -> &[&str] { &[] }` to the `Source` trait, a
-provided method that names none. `register_pack` copies each Source's
-names once at registration, as it does for an Operator's `accepts`, and
-refuses the pack with a new
-`RegistryError::InvalidSource { source, reason }` when a name is empty or
-holds a control character. `Registry::formats()` returns every name in
+provided method that names none. `register_source` copies the Source's
+names once, beside the Source, as `register_operator` does for an
+Operator's `accepts`. So a Source registered directly, as the server's
+tests do, names its formats too. `register_pack` then checks the copied
+names of each staged Source and refuses the pack with a new
+`RegistryError::InvalidSource { source, reason }` when a name is empty,
+starts or ends with a space (so a name made only of spaces is refused), or
+holds a control character. `register_source` itself checks nothing, as
+`register_operator` checks nothing; the checks guard the path a pack
+takes. `Registry::formats()` returns every name in
 registration order, each once. `Registry::refusal()` builds
 `only <formats> files are supported`, joining two names with ` and ` and
 three or more with `, ` and a last ` and `, or `no file format is
@@ -165,8 +176,10 @@ test in `assets.rs` pins the order and the sentence.
 
 `astro.fits` reads the candidate's first 30 bytes through
 `AssetContext::read_candidate`, looping until it has 30 or the candidate
-ends. It accepts when bytes 1–10 are `SIMPLE  = ` and bytes 11–30, with
-spaces removed, are exactly `T`. It proposes
+ends. It refuses a candidate that ends before byte 30. It accepts when
+bytes 1–10 are `SIMPLE  = ` and bytes 11–30 hold exactly one `T` and 19
+space bytes (0x20). It compares bytes, never trims text, so a tab, a line
+break or any other byte beside the `T` refuses the file. It proposes
 `AssetProposal::new("image", "image/fits")` and otherwise refuses with
 `only FITS files are supported`. A read error is `SourceError::Failed`.
 The pack exports `pub const FITS_SOURCE: &str = "astro.fits"`.
@@ -175,17 +188,38 @@ The kind is `image`, like every other Asset today; a frame is an image
 file. A new kind would change nothing Nova sees now and can be added when a
 later epic needs to tell frames apart by kind.
 
-### 5. The astro pack's file-size Operator
+### 5. The astro pack's file-size Operator writes `image.file-size`
 
-The astro pack declares `astro.file-size` (label `File size`,
-`FacetType::Count`, unit `bytes`, version 1, `FacetScope::AssetVersion`)
-and registers `astro.measure-file-size`, which accepts `["image/fits"]`,
-writes `["astro.file-size"]` and proposes `candidate_size()`, as the image
-pack's `MeasureFileSize` does. The pack exports `FILE_SIZE` and
-`FILE_SIZE_FACET` constants. The `processed` goal's list in
-`Library::new` becomes `image.measure-file-size`,
-`astro.measure-file-size`, `image.read-header`, `image.make-preview` (D14).
-The plate-solve stub stays out of the goal.
+The astro pack registers `astro.measure-file-size`, which accepts
+`["image/fits"]`, writes `["image.file-size"]` and proposes
+`candidate_size()`, as the image pack's `MeasureFileSize` does. It declares
+no facet. ADR-008 asks for one schema per fact that any granted producer
+may write, and the Operator's `writes` list is its grant: `register_pack`
+checks the namespace of a declared schema, not of a written one, and core's
+`check_facets` accepts a proposal for any registered schema the Operator
+was granted. ADR-019 asks the pack that adds a format to add its own
+Operators, so the image pack's file-size Operator stays unaware of FITS
+(D14).
+
+The astro pack names the facet in a constant of its own,
+`FILE_SIZE_FACET = "image.file-size"`, because it cannot import the image
+pack's. A unit test in `server/src/assets.rs` asserts that the astro and
+image constants are equal, so a rename of the image pack's facet cannot
+leave the astro Operator writing a schema nobody declares. The astro pack's
+own tests register a stand-in pack with the id `image` that declares
+`image.file-size` with the same label, type, unit and version, so core can
+store the value without the image pack.
+
+The `processed` goal's list in `Library::new` becomes
+`image.measure-file-size`, `astro.measure-file-size`, `image.read-header`,
+`image.make-preview`. The plate-solve stub stays out of the goal.
+
+- **Alternative: a facet `astro.file-size` of the astro pack's own.**
+  Rejected by ADR-008: every query and Selector on file size would have to
+  know both names (its Alternative 1).
+- **Alternative: the image pack's file-size Operator also accepts
+  `image/fits`.** Rejected by ADR-019: the image pack would then know a
+  format another pack adds.
 
 ### 6. `media_type` joins `entry()`
 
@@ -202,18 +236,24 @@ change (D13). `processing_messages` and `facets` stay on `read()` only.
   `media_type` is not non-empty text. The list, the Asset messages and the
   409 notice all go through `toEntry()`, so all three follow the stricter
   rule.
-- `noPreviewYet(mediaType: string, previewUrl: unknown): boolean`, true only
-  when `previewUrl === null` and `mediaType === "image/fits"`. A set of one
+- `noPreviewYet(mediaType: string, hasPreview: boolean): boolean`, true only
+  when `hasPreview` is false and `mediaType === "image/fits"`. A set of one
   media type keeps the rule in one line for a later story to widen (D12).
+  Each caller says whether the Asset has a preview from what it already
+  keeps, so `Entry` gets no `previewUrl` field.
 
-`Library.tsx`'s `Picture` renders `<p className="library-frame
+`Library.tsx`'s `Picture` passes `entry.imageUrl !== entry.originalUrl` as
+`hasPreview`, and renders `<p className="library-frame
 library-broken">No preview yet.</p>` in place of the `<img>` when
 `noPreviewYet` holds, so no request for the original starts.
-`applyEntry()` is unchanged: `imageUrl` still equals `originalUrl` for a
-frame with no preview, so a later message with a preview still replaces it,
-and the card's key changes with `imageUrl`, so the card renders anew.
+`applyEntry()` is unchanged. For a frame with no preview, `imageUrl` still
+equals `originalUrl`, so a later message with a preview replaces it, and
+the card's key changes with `imageUrl`, so the card renders anew. A late
+message with `preview_url: null` for the same version keeps the known
+preview, as it does for any image, so `No preview yet.` cannot come back
+over a preview. A Library test covers that late message for a frame.
 
-`AssetPage.tsx` keeps `preview_url` beside `imageUrl` on its `Asset`,
+`AssetPage.tsx` passes `asset.imageUrl !== asset.originalUrl` likewise,
 renders `<p className="asset-broken">No preview yet.</p>` when
 `noPreviewYet` holds, and renders no `Expand` control in that case (the
 control already shows only for a loaded image). Its `formats` map gains
@@ -228,21 +268,22 @@ control already shows only for a loaded image). Its `formats` map gains
 
 The Library section's last bullet and the Asset page section's
 "cannot display" bullet each add that a frame with no preview yet shows
-`No preview yet.` in the same 3:2 frame, `color-text-secondary` inside a
+`No preview yet.` in the same 3:2 image box, `color-text-secondary` inside a
 `color-border-hairline` edge. The Asset page's Format bullet adds
 `image/fits` as `FITS`. Both placeholders reuse the existing broken-image
 classes.
 
-**Tokens added: none.** The placeholder uses the broken-image frame's
+**Tokens added: none.** The placeholder uses the broken-image box's
 existing tokens.
 
 ### 9. The fixture and its recipe test
 
 `server/crates/packs/astro/tests/fixtures/mono-16-8x8.fits` is 5,760
-bytes: one 2,880-byte header block holding the cards `SIMPLE = T`,
-`BITPIX = 16`, `NAXIS = 2`, `NAXIS1 = 8`, `NAXIS2 = 8` and `END`, in the
-standard fixed format (keyword in bytes 1–8, `= ` in bytes 9–10, value
-right-aligned to byte 30), padded with spaces; then one 2,880-byte data
+bytes: one 2,880-byte header block holding the cards `SIMPLE` with value
+`T`, `BITPIX` with 16, `NAXIS` with 2, `NAXIS1` with 8, `NAXIS2` with 8, and
+`END`, in the standard fixed format (keyword left-aligned in bytes 1–8,
+`= ` in bytes 9–10, value right-aligned to byte 30, so the first card
+starts `SIMPLE  = ` and has `T` at byte 30), padded with spaces; then one 2,880-byte data
 block holding 64 big-endian signed 16-bit samples, row by row, where the
 sample at column `x` and row `y` (from 0) is `256 × (8y + x)`, padded with
 zero bytes. The README gives this recipe and a table of files, as the image
@@ -265,10 +306,17 @@ The server's integration tests read the file with `include_bytes!`.
 - [A `Source` trait method is a public contract change] → `plugin-abi` is
   unfrozen until M2; the method has a default, and `ABI_VERSION` 4 records
   it.
-- [The same fact has two facet names, `image.file-size` and
-  `astro.file-size`] → The asset page shows facets by label, so Nova sees
-  `File size` for both. A later cross-pack query on file size needs to read
-  both names; D14 accepted that.
+- [The astro Operator writes a schema that the image pack declares; a
+  Registry without the image pack has no `image.file-size`, so the run
+  fails with `facet image.file-size has no registered schema`] → The
+  production Registry always registers both packs, and the unit test in
+  Decision 5 pins the shared name. A deployment that drops the image pack
+  is out of scope until packs can be turned off.
+- [A long joined refusal passes the web's 200-character limit for a 415
+  reason, and the web then shows `its format is not supported.`] → Today's
+  sentence is 49 characters. It nears 200 only with about 25 format names,
+  which needs third-party packs. That story can shorten the sentence or
+  raise the limit.
 - [A frame shows `Done` with no picture] → D9 accepted it; `No preview yet.`
   says more is coming, and #604 adds the preview to the same goal.
 - [#607 needs a Source to refuse a file it recognises with its own reason,
@@ -279,11 +327,11 @@ The server's integration tests read the file with `include_bytes!`.
 
 No data migration. Existing goals that are `satisfied` are not run again;
 goals not yet satisfied pick up the astro Operator, which does not accept
-their PNG, JPEG or TIFF versions and so counts as done. The
-`astro.file-size` schema row is written with the first frame's value.
+their PNG, JPEG or TIFF versions and so counts as done. No facet schema is
+added.
 
 Rollback: deploy the previous build. Frames already uploaded stay in the
-library with media type `image/fits` and an `astro.file-size` value. The
+library with media type `image/fits` and an `image.file-size` value. The
 old build lists them; its asset page shows the format as `image/fits` and
 loads the original, which the browser cannot show, so the card says
 `This image could not be displayed.`. Their goals stay `satisfied`.

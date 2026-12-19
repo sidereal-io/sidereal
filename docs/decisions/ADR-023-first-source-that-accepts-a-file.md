@@ -1,5 +1,5 @@
 ---
-id: adr-023
+id: adrs-adr023
 date: 2026-12-18
 status: accepted
 title: 'ADR-023: A File Goes to the First Source That Accepts It'

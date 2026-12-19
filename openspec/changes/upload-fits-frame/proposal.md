@@ -20,14 +20,18 @@ frame in the library first, so this walking skeleton comes first.
   unfrozen until M2: the `Source` trait gains a method and `ABI_VERSION`
   moves to `4`.
 - **The `astro.fits` Source recognises a frame.** The stub becomes a Source
-  that recognises a FITS file by its first header card, `SIMPLE  =` with the
-  value `T`, and proposes an Asset with media type `image/fits` (D2, D3). It
-  reads no other header value (D5).
-- **The astro pack records a frame's file size.** A new Operator that
-  accepts `image/fits` writes the facet `astro.file-size`, labelled
-  `File size`, in `bytes`. The `processed` goal runs it after the image
-  pack's file-size Operator (D14). A frame's goal reaches `satisfied`,
-  because Operators that do not accept `image/fits` count as done (D9).
+  that recognises a FITS file by its first 30 bytes, which open the first
+  header card: `SIMPLE  = ` and then the value `T` among spaces. It proposes
+  an Asset with media type `image/fits` (D2, D3). It reads no other header
+  value (D5).
+- **The astro pack records a frame's file size.** A new astro pack
+  Operator that accepts `image/fits` writes the image pack's existing facet
+  `image.file-size`, so a frame's size has the same name as every other
+  file's (ADR-008). The `processed` goal runs it after the image pack's
+  file-size Operator (D14). A frame's goal reaches `satisfied`, because
+  Operators that do not accept `image/fits` count as done (D9). The image
+  pack's file-size, header and preview Operators, and the requirements that
+  describe them, now apply to PNG, JPEG and TIFF only.
 - **The list entry carries `media_type`.** `GET /api/assets`, the upload's
   201 and 409 answers and every Asset message on the events socket add the
   current version's `media_type` (D13). **BREAKING** for the asset-library
@@ -51,8 +55,8 @@ frame in the library first, so this walking skeleton comes first.
 
 - `fits-frames`: how the astro pack brings a FITS frame into the library:
   recognition by the first header card, the `image/fits` media type, the
-  `astro.file-size` facet and its Operator, and the sample frames that every
-  FITS story tests against. Later stories of #357 add header facts and
+  Operator that records a frame's `image.file-size`, and the sample frames
+  that every FITS story tests against. Later stories of #357 add header facts and
   previews here.
 
 ### Modified Capabilities
@@ -60,25 +64,31 @@ frame in the library first, so this walking skeleton comes first.
 - `image-upload`: upload offers the file to each registered Source in
   order, rather than to one; a Source names its formats; the refusal for a
   file no Source takes names every format, `only PNG, JPEG, TIFF and FITS
-  files are supported`; the Library shows `No preview yet.` for a frame with
-  no preview, and reads `media_type` from each list entry and Asset message.
+  files are supported`; the 409 answer's entry holds `media_type`; the image
+  pack's file-size, header and preview runs apply to PNG, JPEG and TIFF; the
+  Library shows `No preview yet.` for a frame with no preview, and reads
+  `media_type` from each list entry and Asset message.
 - `asset-library`: a list entry, the upload answer and an Asset message hold
   `media_type`; the rule that they must not is removed.
 - `asset-page`: `image/fits` shows as `FITS`; a frame with no preview shows
   `No preview yet.` in the image's place and does not load its original.
+- `processing-goals`: the `processed` goal names the file-size Operators of
+  both packs, then the header and preview Operators, and runs only those
+  that accept the version.
 
 ## Impact
 
 - **`plugin-abi`** (`server/crates/plugin-abi/src/lib.rs`): the `Source`
-  trait gains a way to name its formats; the Registry gains a call that runs
-  each Source in turn; `ABI_VERSION` becomes `4`. Every `Source` in the
+  trait gains a way to name its formats; the Registry records them when a
+  Source registers, checks them when a pack registers, and gains a call that
+  runs each Source in turn; `ABI_VERSION` becomes `4`. Every `Source` in the
   workspace, test Sources included, follows the change.
 - **`core`** (`server/crates/core/src/ingest.rs`): ingest no longer takes
   one Source id; it runs the Registry's Sources in turn and maps an
   all-refused result to the combined reason.
 - **`packs/astro`** (`server/crates/packs/astro/`): the FITS Source, the
-  file-size Operator and facet, the fixture and its README, and tests. It
-  still depends on `plugin-abi` only.
+  file-size Operator, the fixture and its README, and tests. It declares no
+  facet, and still depends on `plugin-abi` only.
 - **`packs/image`**: `ManualUpload` names its formats. Its own refusal
   reason stays, but the upload no longer shows it on its own.
 - **`server`** (`server/crates/server/src/assets.rs`): registration order,
@@ -88,5 +98,4 @@ frame in the library first, so this walking skeleton comes first.
   `AssetPage.tsx` (the `FITS` name and the placeholder), their tests and
   stylesheets. No new token is expected.
 - **`DESIGN.md`**: the format names and the placeholder rule.
-- **Database**: no migration. Core stores the `astro.file-size` facet
-  schema with the first value written under it, as it does every schema.
+- **Database**: no migration and no new facet schema.

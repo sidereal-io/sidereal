@@ -19,7 +19,6 @@ Asset when every Source refuses the candidate or a Source fails.
 - **WHEN** every registered Source returns a refusal
 - **THEN** no Asset or Asset version is committed
 
-
 ### Requirement: Image recognition uses the bytes
 
 The manual-upload Source SHALL accept recognized PNG, JPEG or TIFF bytes
@@ -93,6 +92,97 @@ cannot display keeps its name" applies.
 - **WHEN** the list gives an Asset a `preview_url` other than `/api/assets/<id>/preview` for that Asset's own id, or a value that is neither text nor `null`
 - **THEN** the Library treats the list as not valid, and shows its library error and Retry control
 
+### Requirement: Upload records the image's file size
+
+The processing goal of each new PNG, JPEG or TIFF version SHALL include a
+run of the image pack's file-size Operator over that version, started by
+the uploading administrator. The upload does not wait for the run. When the run succeeded,
+reading the Asset SHALL return its file size; when it did not, "A failed
+Operator run does not fail the upload" applies. Images saved before goals
+existed SHALL get their file size when their goal is carried out, if they
+lack it.
+
+#### Scenario: A new upload has its file size
+- **WHEN** Nova uploads a PNG of 1,234,567 bytes, the server answers 201, and its goal is carried out
+- **THEN** reading that Asset returns the facet `image.file-size` with the value 1234567 and the unit `bytes`
+- **AND** one operation run of the file-size Operator exists for its version, with outcome `succeeded`, started by Nova
+
+### Requirement: A repeat upload answers 409 with the existing Asset
+
+When ingest finds the existing Asset for an upload, as the asset-library
+capability defines, `POST /api/assets` SHALL answer 409 Conflict with a JSON
+body holding an `asset` object for the found Asset. The object SHALL use the
+same entry fields as the library list and the 201 answer: `id`, `kind`,
+`name`, `current_version_id`, `media_type`, `original_url`, `preview_url`
+and `processing`. A first upload SHALL still answer 201. A failed publication
+SHALL still answer 503, not 409.
+
+#### Scenario: The same PNG again
+- **WHEN** Nova uploads `nebula.png`, its goal is carried out, and Nova then uploads the same bytes as `m31-final.png`
+- **THEN** the first answer is 201 and the second is 409
+- **AND** the 409 body's `asset` has the first answer's `id`, `current_version_id` and `original_url`, the `media_type` `image/png`, the `preview_url` `/api/assets/<id>/preview`, `processing` `satisfied`, and `name` `nebula.png`
+
+#### Scenario: A repeat of an image with no preview
+- **WHEN** Nova uploads a CMYK TIFF whose preview run fails, and then uploads the same bytes again
+- **THEN** the second answer is 409, its `asset.preview_url` is `null` and its `asset.processing` is `needs_attention`
+
+#### Scenario: A refused upload is not a repeat
+- **WHEN** Nova uploads plain text named `nebula.png`
+- **THEN** the answer is 415, and not 409
+
+#### Scenario: The stored object of the existing Asset is damaged
+- **WHEN** Nova uploads `nebula.png`, its stored object's bytes then change, and Nova uploads the same bytes again
+- **THEN** the second answer is 503, and not 409
+- **AND** the library still holds one original and its one version, and the original's stored object is unchanged
+
+### Requirement: Upload records the image's dimensions
+
+After the file-size run ends, the processing goal of each new PNG, JPEG or
+TIFF version SHALL run the image pack's header Operator over that version, started by the
+uploading administrator. When the header run succeeded, reading the Asset
+SHALL return the width and height from the file's header, read by the format
+that the file's bytes show, not its name. Images saved before goals existed
+SHALL get their width and height when their goal is carried out.
+
+#### Scenario: A new upload has its dimensions
+- **WHEN** Nova uploads a PNG of 4,096 by 2,160 pixels, and its goal is carried out with a successful header run
+- **THEN** reading that Asset returns `image.width` with the value 4096 and `image.height` with the value 2160, each with the unit `pixels`
+- **AND** one operation run of the header Operator exists for its version, with outcome `succeeded`, started by Nova
+
+#### Scenario: The bytes decide the format, not the name
+- **WHEN** Nova uploads a file named `m31.jpg` that holds the PNG bytes of a 32 by 24 pixel image, and its goal is carried out
+- **THEN** reading that Asset returns the `media_type` `image/png`, `image.width` with the value 32 and `image.height` with the value 24
+
+#### Scenario: An image saved before this change
+- **WHEN** the server starts with this change over a database that holds an Asset whose only facet is its file size, and its goal is carried out
+- **THEN** its `facets` hold `image.file-size`, `image.height` and `image.width`, and one header run exists for its version
+
+### Requirement: Upload makes a preview of each new image
+
+After the header run ends, the processing goal of each new PNG, JPEG or
+TIFF version SHALL run the image pack's preview Operator over that version, started by the
+uploading administrator. Once the preview run has succeeded, reading the
+Asset and listing the library SHALL give its `preview_url`. A repeat upload,
+answered 409, SHALL run no Operator. Images saved before goals existed SHALL
+get a preview when their goal is carried out.
+
+#### Scenario: A TIFF upload gets its preview
+- **WHEN** Nova uploads `m42.tif`, an 8-bit RGB TIFF of 800 by 600 pixels, and its goal's preview run succeeds
+- **THEN** reading the Asset returns the `preview_url` `/api/assets/<id>/preview`
+- **AND** one operation run of the preview Operator exists for its version, with outcome `succeeded`, started by Nova
+
+#### Scenario: A PNG upload gets its preview too
+- **WHEN** Nova uploads `nebula.png`, and its goal is carried out
+- **THEN** reading the Asset returns the `preview_url` `/api/assets/<id>/preview`, and the preview's bytes are a JPEG
+
+#### Scenario: The runs go in order
+- **WHEN** Nova uploads `nebula.png`, and its goal is carried out
+- **THEN** the file-size run ends before the header run starts, and the header run ends before the preview run starts
+
+#### Scenario: An image saved before this change
+- **WHEN** the server starts with this change over a database that holds `nebula.png`, which has no preview, and its goal is carried out
+- **THEN** reading the Asset returns the `preview_url` `/api/assets/<id>/preview`, and one preview run exists for its version
+
 ## ADDED Requirements
 
 ### Requirement: Upload offers the file to each Source in turn
@@ -129,19 +219,31 @@ pack's Sources before the astro pack's.
 
 Each Source SHALL name, through the public contract, the formats it
 recognises, as short names such as `PNG`, in the order it prefers, or name
-none. The Registry SHALL refuse a pack with a Source that
-names a format that is empty or holds a control character, with an error
-that names the Source, and SHALL add nothing from that pack. The image
-pack's manual-upload Source SHALL name exactly `PNG`, `JPEG` and `TIFF`, in
-that order.
+none. The Registry SHALL record a Source's format names once, when the
+Source registers. The image pack's manual-upload Source SHALL name exactly
+`PNG`, `JPEG` and `TIFF`, in that order.
 
 #### Scenario: The image pack registers
 - **WHEN** the image pack registers
 - **THEN** its manual-upload Source names exactly `PNG`, `JPEG` and `TIFF`, in that order
 
+#### Scenario: A Source registered on its own
+- **WHEN** a host registers, outside any pack, a test Source that names the formats `PNG` and `FITS`, and every upload is refused
+- **THEN** a refused upload's `reason` is `only PNG and FITS files are supported`
+
+### Requirement: The Registry refuses a pack with a malformed format name
+
+The Registry SHALL refuse a pack with a Source that names a format that is
+empty, starts or ends with a space, or holds a control character. The error
+SHALL name the Source, and the Registry SHALL add nothing from that pack.
+
 #### Scenario: An empty format name
 - **WHEN** a test pack registers a Source that names the formats `PNG` and an empty name
 - **THEN** the Registry refuses the pack with an error that names the Source, and adds nothing from it
+
+#### Scenario: A format name made of spaces or with a space at either end
+- **WHEN** a test pack registers a Source that names the format `   `, a second test pack registers a Source that names ` PNG`, and a third registers a Source that names `PNG `
+- **THEN** the Registry refuses each pack with an error that names its Source, and adds nothing from it
 
 #### Scenario: A format name with a control character
 - **WHEN** a test pack registers a Source that names the format `PNG` followed by a line break
