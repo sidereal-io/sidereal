@@ -39,6 +39,7 @@ use sidereal_core::{
 };
 use sidereal_pack_astro::AstroPack;
 use sidereal_pack_astro::FILE_SIZE as FRAME_FILE_SIZE;
+use sidereal_pack_astro::READ_HEADER as FRAME_READ_HEADER;
 use sidereal_pack_image::{ImagePack, FILE_SIZE, MAKE_PREVIEW, READ_HEADER};
 use sidereal_plugin_abi::Registry;
 use std::{
@@ -108,6 +109,7 @@ impl Library {
                     FILE_SIZE.to_owned(),
                     FRAME_FILE_SIZE.to_owned(),
                     READ_HEADER.to_owned(),
+                    FRAME_READ_HEADER.to_owned(),
                     MAKE_PREVIEW.to_owned(),
                 ],
             }),
@@ -728,6 +730,7 @@ mod tests {
         assert!(library.registry.operator(FILE_SIZE).is_some());
         assert!(library.registry.operator(FRAME_FILE_SIZE).is_some());
         assert!(library.registry.operator(READ_HEADER).is_some());
+        assert!(library.registry.operator(FRAME_READ_HEADER).is_some());
         assert!(library.registry.operator(MAKE_PREVIEW).is_some());
         assert!(library
             .registry
@@ -740,6 +743,7 @@ mod tests {
                 "image.measure-file-size",
                 "astro.measure-file-size",
                 "image.read-header",
+                "astro.read-header",
                 "image.make-preview"
             ]
         );
@@ -752,6 +756,20 @@ mod tests {
         assert_eq!(
             sidereal_pack_astro::FILE_SIZE_FACET,
             sidereal_pack_image::FILE_SIZE_FACET
+        );
+    }
+
+    /// The astro pack writes the image pack's dimension facets under names
+    /// of its own, so a rename of one must reach the other.
+    #[test]
+    fn both_packs_name_the_same_dimension_facets() {
+        assert_eq!(
+            sidereal_pack_astro::WIDTH_FACET,
+            sidereal_pack_image::WIDTH_FACET
+        );
+        assert_eq!(
+            sidereal_pack_astro::HEIGHT_FACET,
+            sidereal_pack_image::HEIGHT_FACET
         );
     }
 
