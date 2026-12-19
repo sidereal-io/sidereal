@@ -160,6 +160,7 @@ fn header_missing_an_axis_length_cannot_be_read() {
 #[test]
 fn header_with_an_axis_length_of_zero_cannot_be_read() {
     assert_unreadable(frame(&[("NAXIS", "2"), ("NAXIS1", "0"), ("NAXIS2", "8")]));
+    assert_unreadable(frame(&[("NAXIS", "2"), ("NAXIS1", "8"), ("NAXIS2", "0")]));
 }
 
 #[test]
