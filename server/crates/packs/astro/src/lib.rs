@@ -11,7 +11,8 @@
 //! image pack's facet `image.file-size`: one facet per fact (ADR-008), and
 //! the pack that adds a format adds its Operators (ADR-019). Its header
 //! Operator reads a frame's primary header and records its width and
-//! height under the image pack's `image.width` and `image.height`.
+//! height under the image pack's `image.width` and `image.height`, and its
+//! exposure facts under the four decimal facets this pack declares.
 //!
 //! The plate-solve Operator and the Immich Sink are id-bearing stubs with no
 //! behaviour yet; the Operator says so when run.
@@ -19,8 +20,8 @@
 mod header;
 
 use sidereal_plugin_abi::{
-    AssetContext, AssetProposal, FacetValue, Operator, OperatorError, Pack, Registry, Sink, Source,
-    SourceError,
+    AssetContext, AssetProposal, FacetSchema, FacetScope, FacetType, FacetValue, Operator,
+    OperatorError, Pack, Registry, Sink, Source, SourceError,
 };
 
 /// The id of the FITS Source.
@@ -48,6 +49,27 @@ pub const WIDTH_FACET: &str = "image.width";
 /// declares it; the server checks that the two names agree.
 pub const HEIGHT_FACET: &str = "image.height";
 
+/// The facet that holds a frame's exposure time, in seconds.
+pub const EXPOSURE_TIME_FACET: &str = "astro.fits.exposure-time";
+
+/// The facet that holds the sensor temperature a frame's header reports, in
+/// degrees Celsius.
+pub const SENSOR_TEMPERATURE_FACET: &str = "astro.fits.sensor-temperature";
+
+/// The facet that holds a frame's gain, as its header writes it.
+pub const GAIN_FACET: &str = "astro.fits.gain";
+
+/// The facet that holds a frame's offset, as its header writes it.
+pub const OFFSET_FACET: &str = "astro.fits.offset";
+
+/// The exposure facets this pack declares, as name, label and unit.
+const EXPOSURE_FACETS: [(&str, &str, &str); 4] = [
+    (EXPOSURE_TIME_FACET, "Exposure time", "seconds"),
+    (SENSOR_TEMPERATURE_FACET, "Sensor temperature", "°C"),
+    (GAIN_FACET, "Gain", ""),
+    (OFFSET_FACET, "Offset", ""),
+];
+
 /// The refusal the FITS Source gives for anything that is not a frame.
 const NOT_FITS: &str = "only FITS files are supported";
 
@@ -66,6 +88,16 @@ impl Pack for AstroPack {
     fn register(&self, registry: &mut Registry) {
         registry.register_source(Box::new(FitsSource));
         registry.register_operator(Box::new(MeasureFileSize));
+        for (name, label, unit) in EXPOSURE_FACETS {
+            registry.declare_facet(FacetSchema {
+                name: name.into(),
+                label: label.into(),
+                value_type: FacetType::Decimal,
+                unit: unit.into(),
+                version: 1,
+                scope: FacetScope::AssetVersion,
+            });
+        }
         registry.register_operator(Box::new(ReadHeader));
         registry.register_operator(Box::new(PlateSolveOperator));
         registry.register_sink(Box::new(ImmichSink));
@@ -165,7 +197,14 @@ impl Operator for ReadHeader {
     }
 
     fn writes(&self) -> &[&str] {
-        &[WIDTH_FACET, HEIGHT_FACET]
+        &[
+            WIDTH_FACET,
+            HEIGHT_FACET,
+            EXPOSURE_TIME_FACET,
+            SENSOR_TEMPERATURE_FACET,
+            GAIN_FACET,
+            OFFSET_FACET,
+        ]
     }
 
     fn accepts(&self) -> &[&str] {

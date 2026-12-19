@@ -1,5 +1,5 @@
-//! The file-size Operator, through the public contract only. No facet
-//! schema is registered here: plugin-abi does not check what an Operator
+//! The file-size Operator, through the public contract only. The image
+//! pack is not registered here: plugin-abi does not check what an Operator
 //! writes, and the server's tests show core storing the value.
 
 use sidereal_pack_astro::{AstroPack, FILE_SIZE, FILE_SIZE_FACET};
@@ -47,7 +47,7 @@ fn file_size_operator_accepts_frames_and_writes_the_image_file_size() {
 }
 
 #[test]
-fn file_size_the_astro_pack_declares_no_facet_schema() {
+fn file_size_the_astro_pack_declares_no_file_size_schema() {
     let registry = registry();
     assert!(registry.facet_schema("image.file-size").is_none());
     assert!(registry.facet_schema("astro.file-size").is_none());

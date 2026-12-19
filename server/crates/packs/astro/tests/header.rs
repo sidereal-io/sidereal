@@ -1,11 +1,25 @@
-//! The header Operator, through the public contract only. No facet schema
-//! is registered here: plugin-abi does not check what an Operator writes,
+//! The header Operator, through the public contract only. The image pack is
+//! not registered here: plugin-abi does not check what an Operator writes,
 //! and the server's tests show core storing the values.
 
-use sidereal_pack_astro::{AstroPack, HEIGHT_FACET, READ_HEADER, WIDTH_FACET};
-use sidereal_plugin_abi::{
-    Candidate, ExecutionError, FacetValue, OperatorProposals, Output, Registry,
+use sidereal_pack_astro::{
+    AstroPack, EXPOSURE_TIME_FACET, GAIN_FACET, HEIGHT_FACET, OFFSET_FACET, READ_HEADER,
+    SENSOR_TEMPERATURE_FACET, WIDTH_FACET,
 };
+use sidereal_plugin_abi::{
+    Candidate, ExecutionError, FacetScope, FacetType, FacetValue, OperatorProposals, Output,
+    Registry,
+};
+
+/// What `astro.read-header` writes, in order.
+const WRITES: [&str; 6] = [
+    "image.width",
+    "image.height",
+    "astro.fits.exposure-time",
+    "astro.fits.sensor-temperature",
+    "astro.fits.gain",
+    "astro.fits.offset",
+];
 
 const SAMPLE_FRAME: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -38,15 +52,40 @@ fn run(
 }
 
 #[test]
-fn header_operator_accepts_frames_and_writes_the_image_dimensions() {
+fn header_operator_accepts_frames_and_writes_the_dimensions_and_exposure_facts() {
     assert_eq!(READ_HEADER, "astro.read-header");
     assert_eq!(WIDTH_FACET, "image.width");
     assert_eq!(HEIGHT_FACET, "image.height");
+    assert_eq!(EXPOSURE_TIME_FACET, "astro.fits.exposure-time");
+    assert_eq!(SENSOR_TEMPERATURE_FACET, "astro.fits.sensor-temperature");
+    assert_eq!(GAIN_FACET, "astro.fits.gain");
+    assert_eq!(OFFSET_FACET, "astro.fits.offset");
     let registry = registry();
     let entry = registry.operator(READ_HEADER).unwrap();
     assert_eq!(entry.accepts(), ["image/fits"]);
-    assert_eq!(entry.writes(), ["image.width", "image.height"]);
+    assert_eq!(entry.writes(), WRITES);
     assert_eq!(entry.version(), env!("CARGO_PKG_VERSION"));
+}
+
+#[test]
+fn header_the_astro_pack_declares_the_exposure_schemas() {
+    let registry = registry();
+    for (name, label, unit) in [
+        ("astro.fits.exposure-time", "Exposure time", "seconds"),
+        ("astro.fits.sensor-temperature", "Sensor temperature", "°C"),
+        ("astro.fits.gain", "Gain", ""),
+        ("astro.fits.offset", "Offset", ""),
+    ] {
+        let declared = registry.facet_schema(name).expect(name);
+        assert_eq!(declared.owner, "astro", "{name}");
+        let schema = &declared.schema;
+        assert_eq!(schema.name, name);
+        assert_eq!(schema.label, label, "{name}");
+        assert_eq!(schema.value_type, FacetType::Decimal, "{name}");
+        assert_eq!(schema.unit, unit, "{name}");
+        assert_eq!(schema.version, 1, "{name}");
+        assert_eq!(schema.scope, FacetScope::AssetVersion, "{name}");
+    }
 }
 
 #[test]
@@ -82,7 +121,7 @@ fn header_of_the_sample_frame_gives_8_by_8() {
     assert_eq!(dimensions(&run), (8, 8));
     assert_eq!(run.producer_id, "astro.read-header");
     assert_eq!(run.producer_version, env!("CARGO_PKG_VERSION"));
-    assert_eq!(run.grants, ["image.width", "image.height"]);
+    assert_eq!(run.grants, WRITES);
 }
 
 #[test]
