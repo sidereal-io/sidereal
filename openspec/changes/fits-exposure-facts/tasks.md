@@ -18,6 +18,15 @@
 ## 4. A frame's upload records the facts [depends-on: 2, 3]
 
 - [x] 4.1 [medium] An uploaded frame records its exposure facts through the real goal and returns them with their types: in the `fits_upload` module of `server/crates/server/tests/assets.rs`, a `light.fits` built in the test from the sample frame's header plus `EXPTIME` `300.0`, `CCD-TEMP` `-9.899999618530273`, `GAIN` `100` and `OFFSET` `50` ends `satisfied`, and reading it returns `astro.fits.exposure-time`, `astro.fits.gain`, `astro.fits.offset`, `astro.fits.sensor-temperature`, `image.file-size`, `image.height` and `image.width` in that order, each of the four exposure entries with `type` `decimal`, its label and unit, and the sensor temperature exactly `{"name":"astro.fits.sensor-temperature","label":"Sensor temperature","type":"decimal","value":-9.899999618530273,"unit":"°C"}`, and the exposure time's `value` reading as the number 300; a frame with `GAIN` `'high'` and `OFFSET` `50` ends `satisfied` with no message, an `astro.fits.offset` of 50 and no `astro.fits.gain`; the sample frame's facets are unchanged apart from `"type":"count"` (fits-frames "Upload records a frame's exposure facts", "Upload records a frame's file size"; asset-library "A facet entry names its value type") (verify: `cd server && cargo test -p sidereal-server --test assets`) (✓ `cargo test -p sidereal-server --test assets` 134 passed)
-- [ ] 4.2 [easy] The whole gate passes, and every requirement in the change's four spec files (`asset-facets`, `asset-library`, `fits-frames`, `asset-page`) has at least one black-box or invariant test; list any requirement without one in the Deviations Ledger and add its test (verify: `mise run check`)
+- [x] 4.2 [easy] The whole gate passes, and every requirement in the change's four spec files (`asset-facets`, `asset-library`, `fits-frames`, `asset-page`) has at least one black-box or invariant test; list any requirement without one in the Deviations Ledger and add its test (verify: `mise run check`) (✓ `mise run check` exited 0; every requirement has a test, one note in the Deviations Ledger)
 
 ## Deviations Ledger
+
+- **4.2, fits-frames "The astro pack records a frame's file size":** the
+  scenario says the only facet schemas the astro pack declares are the four
+  exposure schemas. `plugin-abi`'s `Registry` can look up a schema by name
+  but cannot list them, so the tests check the four by name
+  (`header_the_astro_pack_declares_the_exposure_schemas`) and check that
+  `image.file-size`, `astro.file-size`, `image.width`, `image.height`,
+  `astro.width` and `astro.height` are absent. A listing method would
+  change the public plugin contract for a test, so none was added.
