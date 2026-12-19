@@ -3,7 +3,18 @@
 //! and the server's tests show core storing the values.
 
 use sidereal_pack_astro::{AstroPack, HEIGHT_FACET, READ_HEADER, WIDTH_FACET};
-use sidereal_plugin_abi::{Candidate, ExecutionError, OperatorProposals, Output, Registry};
+use sidereal_plugin_abi::{
+    Candidate, ExecutionError, FacetValue, OperatorProposals, Output, Registry,
+};
+
+const SAMPLE_FRAME: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/mono-16-8x8.fits"
+);
+
+fn sample_frame() -> Vec<u8> {
+    std::fs::read(SAMPLE_FRAME).unwrap()
+}
 
 fn registry() -> Registry {
     let mut registry = Registry::new();
@@ -65,6 +76,134 @@ fn header_operator_does_not_run_over_an_image() {
     }
 }
 
+#[test]
+fn header_of_the_sample_frame_gives_8_by_8() {
+    let run = run(&mut Bytes(sample_frame()), "image/fits").unwrap();
+    assert_eq!(dimensions(&run), (8, 8));
+    assert_eq!(run.producer_id, "astro.read-header");
+    assert_eq!(run.producer_version, env!("CARGO_PKG_VERSION"));
+    assert_eq!(run.grants, ["image.width", "image.height"]);
+}
+
+#[test]
+fn header_of_a_frame_wider_than_it_is_tall() {
+    let frame = frame(&[("NAXIS", "2"), ("NAXIS1", "6000"), ("NAXIS2", "4000")]);
+    assert_eq!(dimensions_of(frame), (6000, 4000));
+}
+
+#[test]
+fn header_of_a_colour_cube_gives_its_first_two_axes() {
+    let frame = frame(&[
+        ("NAXIS", "3"),
+        ("NAXIS1", "4144"),
+        ("NAXIS2", "2822"),
+        ("NAXIS3", "3"),
+    ]);
+    assert_eq!(dimensions_of(frame), (4144, 2822));
+}
+
+#[test]
+fn header_value_in_free_format_with_a_comment() {
+    let frame = frame_of_cards(vec![
+        card("SIMPLE", "T"),
+        card("BITPIX", "16"),
+        card("NAXIS", "2"),
+        line("NAXIS1  = 6000 / length of data axis 1"),
+        card("NAXIS2", "4000"),
+    ]);
+    assert_eq!(dimensions_of(frame), (6000, 4000));
+}
+
+#[test]
+fn header_skips_other_cards_between_the_axis_cards() {
+    let frame = frame_of_cards(vec![
+        card("SIMPLE", "T"),
+        card("BITPIX", "16"),
+        card("NAXIS", "2"),
+        card("NAXIS1", "6000"),
+        line("DATE-OBS= '2026-12-19T22:00:00'"),
+        line("COMMENT   NAXIS2  =                    1"),
+        card("NAXIS2", "4000"),
+    ]);
+    assert_eq!(dimensions_of(frame), (6000, 4000));
+}
+
+#[test]
+fn header_of_two_blocks_is_read_to_its_end_card() {
+    let frame = two_block_frame();
+    assert_eq!(frame.len(), 3 * 2880);
+    let run = run(&mut FailFrom(frame, 5760), "image/fits").unwrap();
+    assert_eq!(dimensions(&run), (6000, 4000));
+}
+
+#[test]
+fn header_of_a_stored_file_that_answers_one_byte_per_read() {
+    let run = run(&mut OneByte(sample_frame()), "image/fits").unwrap();
+    assert_eq!(dimensions(&run), (8, 8));
+}
+
+/// One header card in the standard fixed format: the keyword in bytes 1 to
+/// 8, `= ` in bytes 9 and 10, and the value right-aligned to byte 30.
+fn card(keyword: &str, value: &str) -> String {
+    format!("{keyword:<8}= {value:>20}{:50}", "")
+}
+
+/// One card of exactly `text`, padded with spaces to 80 bytes.
+fn line(text: &str) -> String {
+    format!("{text:<80}")
+}
+
+/// A frame whose header holds `SIMPLE`, `BITPIX` and then one fixed-format
+/// card for each pair, followed by `END`.
+fn frame(cards: &[(&str, &str)]) -> Vec<u8> {
+    let mut all = vec![card("SIMPLE", "T"), card("BITPIX", "16")];
+    all.extend(cards.iter().map(|(keyword, value)| card(keyword, value)));
+    frame_of_cards(all)
+}
+
+/// A frame of these cards and an `END` card, padded with spaces to whole
+/// 2,880-byte blocks, then one block of zero pixel data.
+fn frame_of_cards(cards: Vec<String>) -> Vec<u8> {
+    assert!(cards.iter().all(|card| card.len() == 80), "{cards:?}");
+    let mut header = cards.concat().into_bytes();
+    header.extend(line("END").into_bytes());
+    header.resize(header.len().div_ceil(2880) * 2880, b' ');
+    header.resize(header.len() + 2880, 0);
+    header
+}
+
+/// A 6000 by 4000 frame whose header holds 40 cards, so its `END` card is
+/// in its second block.
+fn two_block_frame() -> Vec<u8> {
+    let mut cards = vec![
+        card("SIMPLE", "T"),
+        card("BITPIX", "16"),
+        card("NAXIS", "2"),
+        card("NAXIS1", "6000"),
+        card("NAXIS2", "4000"),
+    ];
+    cards.extend((0..34).map(|i| line(&format!("HISTORY step {i}"))));
+    assert_eq!(cards.len() + 1, 40);
+    frame_of_cards(cards)
+}
+
+/// Run the header Operator over `frame` as a FITS version, and return the
+/// width and height it proposed.
+fn dimensions_of(frame: Vec<u8>) -> (i64, i64) {
+    dimensions(&run(&mut Bytes(frame), "image/fits").unwrap())
+}
+
+/// The width and height a run proposed, when it proposed exactly those two.
+fn dimensions(run: &OperatorProposals) -> (i64, i64) {
+    assert_eq!(run.proposals.len(), 2, "{:?}", run.proposals);
+    let value = |name: &str| {
+        let proposal = run.proposals.iter().find(|p| p.name == name).unwrap();
+        let FacetValue::Integer(value) = proposal.value;
+        value
+    };
+    (value("image.width"), value("image.height"))
+}
+
 /// A stored file held in memory.
 struct Bytes(Vec<u8>);
 impl Candidate for Bytes {
@@ -72,10 +211,42 @@ impl Candidate for Bytes {
         self.0.len() as u64
     }
     fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> std::io::Result<usize> {
-        let rest = self.0.get(offset as usize..).unwrap_or_default();
-        let n = rest.len().min(buf.len());
-        buf[..n].copy_from_slice(&rest[..n]);
-        Ok(n)
+        Ok(copy_at(&self.0, offset, buf))
+    }
+}
+
+/// Copy the bytes from `offset` into `buf`, and return how many it copied.
+fn copy_at(bytes: &[u8], offset: u64, buf: &mut [u8]) -> usize {
+    let rest = bytes.get(offset as usize..).unwrap_or_default();
+    let n = rest.len().min(buf.len());
+    buf[..n].copy_from_slice(&rest[..n]);
+    n
+}
+
+/// A stored file held in memory that returns one byte per read.
+struct OneByte(Vec<u8>);
+impl Candidate for OneByte {
+    fn size(&self) -> u64 {
+        self.0.len() as u64
+    }
+    fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> std::io::Result<usize> {
+        let one = buf.len().min(1);
+        Ok(copy_at(&self.0, offset, &mut buf[..one]))
+    }
+}
+
+/// A stored file held in memory whose reads fail when they reach any byte
+/// at or after the given offset.
+struct FailFrom(Vec<u8>, u64);
+impl Candidate for FailFrom {
+    fn size(&self) -> u64 {
+        self.0.len() as u64
+    }
+    fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> std::io::Result<usize> {
+        if offset + buf.len() as u64 > self.1 {
+            return Err(std::io::Error::other("the store failed"));
+        }
+        Ok(copy_at(&self.0, offset, buf))
     }
 }
 
