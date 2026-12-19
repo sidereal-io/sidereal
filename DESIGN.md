@@ -318,7 +318,7 @@ images carry the page, and nothing else competes with them.
   in the grid's place. An image that cannot display keeps its name, and its
   3:2 frame shows the message in `color-text-secondary` inside a
   `color-border-hairline` edge. A frame (a FITS file) with no preview yet
-  shows `No preview yet.` in that same frame, and the Library does not load
+  shows `No preview yet.` in that same place, and the Library does not load
   its original; its preview replaces the message once it arrives.
 
 ### Asset page
@@ -383,7 +383,7 @@ it holds the name and the facts.
 - **An image that cannot display keeps its name and facts.** Its 3:2 frame
   shows `This image could not be displayed.` in `color-text-secondary` inside a
   `color-border-hairline` edge, as in the Library. A frame (a FITS file) with
-  no preview yet shows `No preview yet.` in that same frame, with its name,
+  no preview yet shows `No preview yet.` in that same place, with its name,
   facts and `Processing` line. The page does not load its original and
   offers no `Expand`.
 - **Every other state is one quiet line of `color-text-secondary` text** under
