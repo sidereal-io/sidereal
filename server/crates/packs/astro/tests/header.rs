@@ -445,6 +445,94 @@ fn header_that_cannot_be_read_gives_no_exposure_fact() {
     ]));
 }
 
+#[test]
+fn header_exposure_values_in_the_forms_frames_use() {
+    for (value, expected) in [
+        ("300", 300.0),
+        ("300.", 300.0),
+        (".5", 0.5),
+        ("+0.5", 0.5),
+        ("1.5E+01", 15.0),
+        ("1.5D+01", 15.0),
+        ("1.5e1", 15.0),
+        ("1.5d1", 15.0),
+        ("0", 0.0),
+    ] {
+        assert_eq!(
+            exposure_facts_of(axes_and(&[("EXPTIME", value)])),
+            [("astro.fits.exposure-time", expected)],
+            "{value}"
+        );
+    }
+}
+
+#[test]
+fn header_exposure_value_with_a_comment() {
+    let frame = frame_of_cards(vec![
+        card("SIMPLE", "T"),
+        card("BITPIX", "16"),
+        card("NAXIS", "2"),
+        card("NAXIS1", "8"),
+        card("NAXIS2", "8"),
+        line("CCD-TEMP= -10.0 / sensor temperature in C"),
+    ]);
+    assert_eq!(
+        exposure_facts_of(frame),
+        [("astro.fits.sensor-temperature", -10.0)]
+    );
+}
+
+#[test]
+fn header_exposure_values_that_are_not_numbers_give_no_value() {
+    for value in [
+        "'100'", "abc", "T", "1.2.3", "1E", "- 5", "1 0", "1E999", "inf", "NaN", "infinity", "",
+        ".", "+", "E5", "1.5E+", "\t5",
+    ] {
+        assert_eq!(
+            exposure_facts_of(axes_and(&[("GAIN", value)])),
+            [],
+            "{value}"
+        );
+    }
+}
+
+#[test]
+fn header_exposure_card_without_its_value_marker_gives_no_value() {
+    let frame = frame_of_cards(vec![
+        card("SIMPLE", "T"),
+        card("BITPIX", "16"),
+        card("NAXIS", "2"),
+        card("NAXIS1", "8"),
+        card("NAXIS2", "8"),
+        line("OFFSET  50"),
+    ]);
+    assert_eq!(exposure_facts_of(frame), []);
+}
+
+#[test]
+fn header_negative_exposure_time_gives_no_value() {
+    let frame = axes_and(&[("EXPTIME", "-1.0"), ("CCD-TEMP", "-1.0")]);
+    assert_eq!(
+        exposure_facts_of(frame),
+        [("astro.fits.sensor-temperature", -1.0)]
+    );
+}
+
+#[test]
+fn header_negative_zero_is_proposed_as_zero() {
+    let facts = exposure_facts_of(axes_and(&[("EXPTIME", "-0.0"), ("CCD-TEMP", "-0")]));
+    assert_eq!(
+        facts
+            .iter()
+            .map(|&(name, value)| (name, value.to_bits()))
+            .collect::<Vec<_>>(),
+        [
+            ("astro.fits.exposure-time", 0.0_f64.to_bits()),
+            ("astro.fits.sensor-temperature", 0.0_f64.to_bits()),
+        ]
+    );
+}
+
 /// A light frame of 8 by 8 pixels whose header gives `EXPTIME` `300.0`,
 /// `CCD-TEMP` `-9.899999618530273`, `GAIN` `100` and `OFFSET` `50`, then
 /// `extra`.

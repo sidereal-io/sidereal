@@ -261,7 +261,9 @@ impl Operator for ReadHeader {
             }) else {
                 continue;
             };
-            if let Some(value) = card.as_deref().and_then(header::decimal) {
+            let value = card.as_deref().and_then(header::decimal);
+            let usable = |&x: &f64| name != EXPOSURE_TIME_FACET || x >= 0.0;
+            if let Some(value) = value.filter(usable) {
                 proposals.push((name, FacetValue::Decimal(value)));
             }
         }
