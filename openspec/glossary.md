@@ -68,6 +68,7 @@ Shared vocabulary for Sidereal. A spec folder under `openspec/specs/` may hold i
   full resolution. The library and asset page show it in place of the original.
 - **Original** — an asset a Source brought into the library, as opposed to a derived asset.
   The library lists originals only.
+- **Frame** — one FITS image file as the camera or a stacking program wrote it.
 
 ## Configuration
 
