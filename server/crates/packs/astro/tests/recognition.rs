@@ -167,3 +167,22 @@ fn a_value_without_exactly_one_t_is_refused() {
         assert_eq!(recognise(&bytes), Err(refused()), "{start:?}");
     }
 }
+
+/// A candidate whose every read fails.
+struct Unreadable;
+impl Candidate for Unreadable {
+    fn size(&self) -> u64 {
+        80
+    }
+    fn read_at(&mut self, _offset: u64, _buf: &mut [u8]) -> std::io::Result<usize> {
+        Err(std::io::Error::other("disk error"))
+    }
+}
+
+#[test]
+fn a_candidate_that_cannot_be_read_fails_rather_than_being_refused() {
+    assert!(matches!(
+        run(&mut Unreadable),
+        Err(ExecutionError::Failed(_))
+    ));
+}
