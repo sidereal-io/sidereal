@@ -123,8 +123,8 @@ registers only that Source.
   file and then refuse it, which needs the distinction #607 will design.
 
 This is a decision about the public contract that later Sources build on.
-The ADR step records it as **ADR-023: Upload offers each file to every
-Source in registration order**.
+[ADR-023: A File Goes to the First Source That Accepts It](../../../docs/decisions/ADR-023-first-source-that-accepts-a-file.md)
+records it.
 
 ### 2. A Source names its formats; the Registry words the refusal
 
