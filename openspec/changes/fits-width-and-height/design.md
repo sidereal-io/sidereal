@@ -72,14 +72,14 @@ Add `server/crates/packs/astro/src/header.rs` with a crate-private reader:
 pub(crate) enum HeaderError { Unreadable, Storage }
 
 /// Read the primary header to `END`, and return the first value of each
-/// keyword in `wanted`, as the raw text between `= ` and any `/`.
+/// keyword in `wanted`, as the raw bytes between `= ` and any `/`.
 pub(crate) fn read_values(
     context: &mut AssetContext<'_>,
     wanted: &[&str],
-) -> Result<Vec<Option<String>>, HeaderError>;
+) -> Result<Vec<Option<Vec<u8>>>, HeaderError>;
 
-/// The value text as a whole number, by the spec's rule.
-pub(crate) fn whole_number(text: &str) -> Option<i64>;
+/// The value bytes as a whole number, by the spec's rule.
+pub(crate) fn whole_number(value: &[u8]) -> Option<i64>;
 ```
 
 `lib.rs` adds `ReadHeader`, which calls `read_values` for `NAXIS`,
@@ -96,11 +96,13 @@ pub(crate) fn whole_number(text: &str) -> Option<i64>;
 ### 2. Read block by block, stop at `END`, never past its block
 
 The reader reads one 2,880-byte block at a time, filling it with repeated
-`read_candidate` calls, and checks `is_cancelled()` before each call. It
-then walks the block's 36 cards. It stops after the block that holds the
-`END` card. If the candidate ends before an `END` card, even partway
-through a block, the header is `Unreadable`. A read error or a cancelled
-run is `Storage`.
+`read_candidate` calls, since a call may return fewer bytes than asked, and
+checks `is_cancelled()` before each call. It then walks the block's 36
+cards and stops at the `END` card: no card after `END` is read, even in the
+same block, and no later block is read. If the candidate ends partway
+through a block, the reader walks the whole cards it got and stops there;
+the header is `Unreadable` only when none of them is `END`. A read error or
+a cancelled run is `Storage`.
 
 - Why: whole blocks match how FITS lays out a header and how the spec
   bounds the read ("no byte after the block that holds `END`"). A block
@@ -111,15 +113,22 @@ run is `Storage`.
 
 ### 3. Match keywords and values strictly
 
-A card's keyword is bytes 1 to 8, compared with the wanted name padded
-with spaces to 8 bytes. A card holds a value only when bytes 9 and 10 are
+The reader works on bytes and never decodes a card as text, so a
+non-ASCII byte in a comment changes nothing. A card's keyword is bytes 1 to
+8, compared with the wanted name padded with spaces to 8 bytes. A card holds a value only when bytes 9 and 10 are
 `= `. The value text is bytes 11 to 80, cut at the first `/`. The first
-card with a wanted keyword wins; later ones are ignored. The `END` card is
+card with a wanted keyword fills its slot, whatever its value bytes hold;
+later ones are ignored. The `END` card is
 `END` and five spaces in bytes 1 to 8.
 
-`whole_number` trims spaces, takes an optional single leading `+`, then
-requires one or more ASCII digits and nothing else, and parses them as
-`i64`. A sign of `-`, a decimal point, a quote or an overflow gives `None`.
+`whole_number` trims only the space byte (0x20), not tabs or line breaks,
+takes an optional single leading `+`, then requires one or more ASCII
+digits and nothing else, and parses them as `i64`. A sign of `-`, a decimal
+point, a quote, a non-ASCII byte, or a value above
+`sidereal_plugin_abi::MAX_COUNT` (9,007,199,254,740,991, the largest count
+a facet holds) gives `None`. Without that bound, core would refuse the
+proposal and record its own facet error instead of
+`the FITS header could not be read`.
 
 - Why: these are the spec's rules, and they need no FITS library. A
   `/` inside a quoted string would cut the text early, but the reader only
@@ -181,7 +190,9 @@ D4 settled who writes the facets without a contract change.
 - [A header with thousands of blocks and no `END` makes the Operator read
   the whole file] → It reads at most the 100 MiB upload limit, in 2,880-byte
   steps, and checks cancellation before each read. That is the same order
-  of cost as the file-size check core already makes.
+  of cost as the BLAKE3 check core makes over the whole stored file after
+  every run. Before the upload limit is raised, add a header-size cap, as
+  the image pack has for a JPEG header.
 - [The astro pack's facet names drift from the image pack's] → The
   server's unit test compares them, as it does for `image.file-size`.
 - [A frame whose writer repeats `NAXIS1` gets the first value] → The spec

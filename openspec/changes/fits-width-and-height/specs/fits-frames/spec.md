@@ -36,6 +36,14 @@ in one run, and SHALL ignore any further axis, such as `NAXIS3`.
 - **WHEN** core runs `astro.read-header` over a frame whose `NAXIS1` card is `NAXIS1  = 6000 / length of data axis 1`, with the value starting at byte 11
 - **THEN** the version's `image.width` is 6000
 
+#### Scenario: A header of two blocks
+- **WHEN** core runs `astro.read-header` over a frame whose header holds 40 cards, so its `END` card is in its second 2,880-byte block, with `NAXIS1` 6000 and `NAXIS2` 4000, and any read at or after byte 5,760 fails
+- **THEN** the version's `image.width` is 6000 and its `image.height` is 4000
+
+#### Scenario: A stored file that answers a few bytes per read
+- **WHEN** core runs `astro.read-header` over the sample frame, and each read of its stored file returns one byte
+- **THEN** the version's `image.width` is 8 and its `image.height` is 8
+
 #### Scenario: Other cards between the axis cards
 - **WHEN** core runs `astro.read-header` over a frame whose header holds a `DATE-OBS` card and a `COMMENT` card between its `NAXIS1` and `NAXIS2` cards
 - **THEN** the version's `image.width` and `image.height` are the values of `NAXIS1` and `NAXIS2`
@@ -90,11 +98,12 @@ is not a whole number as "A FITS axis value is a whole number" says, when
 only from a card whose bytes 9 and 10 are `= `. The value is the text from
 byte 11 up to the first `/`, or to the card's end. It SHALL count as a whole
 number only when it holds one run of digits, with only spaces around it and
-at most one `+` just before it, and fits in a signed 64-bit integer. When a keyword is
-on more than one card, the first card SHALL count.
+at most one `+` just before it, and is at most 9,007,199,254,740,991, the
+largest count a facet can hold. When a keyword is on more than one card, the
+first card SHALL count.
 
 #### Scenario: Values that are not whole numbers
-- **WHEN** core runs `astro.read-header` over frames whose `NAXIS1` value is, in turn, `8.0`, `'8'`, `-8`, `8 8` and `99999999999999999999`
+- **WHEN** core runs `astro.read-header` over frames whose `NAXIS1` value is, in turn, `8.0`, `'8'`, `-8`, `8 8`, `9007199254740992` and `99999999999999999999`
 - **THEN** each run is `failed` with the reason `the FITS header could not be read`
 
 #### Scenario: A value with a plus sign
@@ -117,6 +126,10 @@ reason `the stored file could not be read`.
 - **WHEN** core runs `astro.read-header` over a stored version of the sample frame and the first read of its stored file fails
 - **THEN** its run is `failed` with the reason `the stored file could not be read`
 - **AND** core stores no `image.width` or `image.height` value for that version
+
+#### Scenario: A read in the header's second block fails
+- **WHEN** core runs `astro.read-header` over a frame whose header holds 40 cards, so its `END` card is in its second block, and any read at or after byte 2,880 fails
+- **THEN** its run is `failed` with the reason `the stored file could not be read`
 
 ### Requirement: Upload records a frame's width and height
 
