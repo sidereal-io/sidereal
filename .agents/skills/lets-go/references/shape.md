@@ -10,24 +10,29 @@ This lookup finds it, so the run resumes that discovery instead of
 searching issue titles or stopping on the discovery maps' edits. The
 input is an idea, or an issue `#<i>`.
 
-1. List the open parent issues with `lets-shape`'s own query:
-
-   ```bash
-   gh issue list --state open --limit 500 --search '"Input:" in:body' --json number,title,body
-   ```
-
-2. Keep each parent whose `Input:` line names this input: the idea word
-   for word, or `#<i>` or the issue's URL. When the input is an issue
-   `#<i>` that is itself in that list, keep it too, whatever its
-   `Input:` line names. An epic that discovery shaped in place names
-   itself, and an epic that an idea's discovery filed names the idea.
+1. List the open discovery parents with `lets backlog parents`, the
+   command `lets-shape` runs. A discovery parent is an open issue that
+   carries the discovery-parent mark. When the command returns an `error`
+   field, stop, as [Backlog errors](../SKILL.md#backlog-errors) says, and
+   run no title search and no shape step. Read the `body` field of the
+   `parents` field's entries. An issue that `parents` does not list is
+   never this input's discovery, whatever its body holds. Ask nothing
+   about older parents that lack the mark: the `lets-setup-backlog`
+   skill's check offers to mark them.
+2. Keep each entry of the `parents` field whose `Input:` line, read from
+   its `body` field, names this input: the idea word for word, or `#<i>`
+   or the issue's URL. When the input is an issue `#<i>` that is itself
+   an entry of the `parents` field, keep it too, whatever its `Input:`
+   line names. An epic that discovery shaped in place names itself, and
+   an epic that an idea's discovery filed names the idea.
 3. A kept parent is this input's discovery in any of three states:
    - **It says `Discovery status: in-progress`.** The discovery stopped
      between rounds, or before [Claim](../SKILL.md#claim).
    - **It has no status line, and an earlier shape round of this input
      left answers.** That is, this input's answers file,
      `.workspace/lets-go/<shape-name>-shape-answers.yaml`, holds at
-     least one pair. It is the `answers` that `lets go shape-name`
+     least one pair. It is the
+     `answers` that `lets go shape-name`
      printed for this input:
      [Read the request](../SKILL.md#read-the-request) ran it for an
      idea, and [Check the issue](../SKILL.md#check-the-issue) for an
@@ -62,7 +67,7 @@ input is an idea, or an issue `#<i>`.
      names a file that holds at least one pair. When the command exits
      non-zero, this state finds nothing. Beside that command, which
      reads no file, read no other file and run no other query for this
-     state: the parent list already holds the `Input:` line. The answers file
+     state: the parents' `body` field already holds the `Input:` line. The answers file
      exists only on the machine where that round ran, so on another
      machine this state finds nothing.
 
@@ -240,8 +245,9 @@ Return to the part that ran it.
 ### Commit the map in an epic run
 
 In an epic run, the story's branch is checked out in its own worktree,
-`<path>`. [Claim](../SKILL.md#claim) created it from the committed
-default branch, so the edits stay behind in the epic run's own
+`<path>`. [Claim](../SKILL.md#claim) created it from a commit:
+`<default>`, or `<start>` in a checkout at the default branch on a
+branch of its own. So the edits stay behind in the epic run's own
 checkout. Carry them into the first story the epic run claims, then
 return the checkout to clean. Run this after
 [The story's worktree](../SKILL.md#the-storys-worktree) has prepared
