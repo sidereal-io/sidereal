@@ -466,3 +466,45 @@ async fn a_text_with_a_control_character_is_refused() {
     assert_eq!(runs.len(), cases.len());
     assert!(runs.iter().all(|run| run.status == "failed"));
 }
+
+#[tokio::test]
+async fn a_text_out_of_bound_after_valid_text_and_timestamp_stores_none() {
+    let fixture = Fixture::new(|r| {
+        r.declare_facet(text("test.object"));
+        r.declare_facet(text("test.filter"));
+        r.declare_facet(timestamp("test.capture-time"));
+        r.register_operator(op(
+            &["test.object", "test.filter", "test.capture-time"],
+            |c| {
+                propose_text(c, "test.object", "M 31")?;
+                c.propose_facet(
+                    "test.capture-time",
+                    FacetValue::Timestamp(
+                        Timestamp::from_utc(2026, 12, 19, 21, 4, 33, 120).unwrap(),
+                    ),
+                )
+                .map_err(|_| OperatorError::Failed("proposal".into()))?;
+                propose_text(c, "test.filter", "")
+            },
+        ));
+    })
+    .await;
+    let reason = refused(&fixture).await;
+    assert_eq!(
+        reason,
+        "facet test.filter is a text of 1 to 256 characters with no control characters"
+    );
+}
+
+#[tokio::test]
+async fn a_wrong_kind_names_the_facet_its_type_and_the_kind() {
+    let fixture = Fixture::new(|r| {
+        r.declare_facet(timestamp("test.capture-time"));
+        r.register_operator(op(&["test.capture-time"], |c| {
+            propose_text(c, "test.capture-time", "2026-12-19T21:04:33Z")
+        }));
+    })
+    .await;
+    let reason = refused(&fixture).await;
+    assert_eq!(reason, "facet test.capture-time is a timestamp, not a text");
+}
