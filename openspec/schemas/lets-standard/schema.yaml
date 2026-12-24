@@ -7,10 +7,7 @@ artifacts:
     description: Decision ledger from grilling the story with the user, before any plan is written
     template: brainstorm.md
     instruction: |
-      Read [Plain language](.agents/skills/lets-shape/references/plain-language.md)
-      from the code repository root. Apply it to this step's questions,
-      instructions and output for people and agents. Preserve the exact
-      headings, markers and formats this schema requires.
+      Preserve the exact headings, markers and formats this schema requires.
 
       Read [Domain language](.agents/skills/lets-shape/references/domain-language.md)
       from the code repository root (not the planning store or change directory).
@@ -46,8 +43,19 @@ artifacts:
          Only then change the last line to `Confirmed by user: yes`. Until
          then it stays `no`.
 
-      Commit brainstorm.md on its own as `docs:`. Then push the branch and
-      open a draft pull request. Put the item's work item reference on its
+      Record the issue's Kind in the commit that adds brainstorm.md. Add
+      the line `issue_kind: <kind>` to the change's `.openspec.yaml`, with
+      the `kind` field that `lets-plan` kept from `lets backlog item <i>`,
+      unchanged, such as `issue_kind: Bug`. When this session kept none,
+      run `lets backlog item <i>` first and take its `kind` field; when it
+      prints an `error` field, show the user its `message` field and stop.
+      Add no line when the `kind` field is `null` or empty. When
+      `.openspec.yaml` already holds an `issue_kind` line, leave it as it
+      is. `lets go records` and `lets-test` read this line to give a bug a
+      test step that reproduces it.
+
+      Commit brainstorm.md, with that line, on its own as `docs:`. Then
+      push the branch and open a draft pull request. Put the item's work item reference on its
       own line in the description: the `reference` field that `lets-plan`
       kept from `lets backlog item <i>`, unchanged. When this session kept
       none, run `lets backlog item <i>` first and take its `reference`
@@ -61,10 +69,7 @@ artifacts:
     description: Initial proposal document outlining the change
     template: proposal.md
     instruction: |
-      Read [Plain language](.agents/skills/lets-shape/references/plain-language.md)
-      from the code repository root. Apply it to this step's questions,
-      instructions and output for people and agents. Preserve the exact
-      headings, markers and formats this schema requires.
+      Preserve the exact headings, markers and formats this schema requires.
 
       Read brainstorm.md. If its last line is not `Confirmed by user: yes`,
       stop: the brainstorm is unfinished, so return to it.
@@ -105,10 +110,7 @@ artifacts:
     description: Detailed specifications for the change
     template: spec.md
     instruction: |
-      Read [Plain language](.agents/skills/lets-shape/references/plain-language.md)
-      from the code repository root. Apply it to this step's questions,
-      instructions and output for people and agents. Preserve the exact
-      headings, markers and formats this schema requires.
+      Preserve the exact headings, markers and formats this schema requires.
 
       Read [Domain language](.agents/skills/lets-shape/references/domain-language.md)
       from the code repository root (not the planning store or change directory).
@@ -170,10 +172,7 @@ artifacts:
     description: Technical design document with implementation details
     template: design.md
     instruction: |
-      Read [Plain language](.agents/skills/lets-shape/references/plain-language.md)
-      from the code repository root. Apply it to this step's questions,
-      instructions and output for people and agents. Preserve the exact
-      headings, markers and formats this schema requires.
+      Preserve the exact headings, markers and formats this schema requires.
 
       Write design.md from the template: how to build what the proposal and
       the specs describe. The proposal holds the why; do not restate it.
@@ -208,10 +207,7 @@ artifacts:
     description: Per-change ADR review manifest and durable decision handoff
     template: adr.md
     instruction: |
-      Read [Plain language](.agents/skills/lets-shape/references/plain-language.md)
-      from the code repository root. Apply it to this step's questions,
-      instructions and output for people and agents. Preserve the exact
-      headings, markers and formats this schema requires.
+      Preserve the exact headings, markers and formats this schema requires.
 
       Decide which of design.md's decisions need an architecture decision
       record (ADR), write them, and write adr.md as this change's manifest.
@@ -240,10 +236,7 @@ artifacts:
     description: Implementation checklist with trackable tasks
     template: tasks.md
     instruction: |
-      Read [Plain language](.agents/skills/lets-shape/references/plain-language.md)
-      from the code repository root. Apply it to this step's questions,
-      instructions and output for people and agents. Preserve the exact
-      headings, markers and formats this schema requires.
+      Preserve the exact headings, markers and formats this schema requires.
 
       Break the plan into tasks. The `lets-write-tasks` skill says how to
       size, order, tag and verify them. Before you start, read design.md's
@@ -269,10 +262,7 @@ apply:
   requires: [ tasks ]
   tracks: tasks.md
   instruction: |
-    Read [Plain language](.agents/skills/lets-shape/references/plain-language.md)
-    from the code repository root. Apply it to this step's questions,
-    instructions and output for people and agents. Preserve the exact
-    headings, markers and formats this schema requires.
+    Preserve the exact headings, markers and formats this schema requires.
 
     Read [Domain language](.agents/skills/lets-shape/references/domain-language.md)
     from the code repository root (not the planning store or change directory).
@@ -288,33 +278,74 @@ apply:
     The `lets-build` skill runs this step. Before it, `lets-go` has the plan
     reviewed with the `lets-review-plan` skill.
 
-    Read brainstorm.md, design.md, the specs and tasks.md. Then work through
-    the pending tasks in order. You may run `[parallel]` tasks in concurrent
-    subagents once the sections they depend on are done.
+    Read brainstorm.md, design.md, the specs and tasks.md. Then build the
+    pending tasks with the `lets-verify-contracts` skill, one phase at a time
+    across the whole change:
 
-    Work on each task with the `lets-verify-contracts` skill, in its three
-    phases: write the contracts, then the code, then black-box and invariant
-    tests at public boundaries.
+    1. Phase 1, Constrain: write the contracts of every pending task, in task
+       order. Where the static check or a test needs a body to compile or
+       import, give each new entry point a stub that only fails, such as one
+       that throws "not implemented". A stub holds no logic. Run the static
+       checks the project has, such as its type checker or linter. When it has
+       none, Phase 1 ends once the contracts are written down: signatures,
+       usage text or spec scenarios, and the skill's first exit criterion is
+       met. Phase 2's failing black-box test then shows what the code must do.
+    2. Phase 2, Verify: write the black-box and invariant tests of every
+       pending task, at public boundaries, before any of its code. Run them.
+       Each must fail because the behavior it checks is missing. A test that
+       fails on a Phase 1 stub fails for that reason; a test that does not
+       compile or import has not run yet.
+    3. Phase 3, Synthesize: write the code task by task, in order, until each
+       task's tests pass. You may run `[parallel]` tasks in concurrent
+       subagents once the sections they depend on are done. Work Phases 1 and
+       2 yourself.
 
-    In Phase 1, run the static checks the project has, such as its type checker
-    or linter. When it has none, Phase 1 ends once the contracts are written
-    down: signatures, usage text or spec scenarios, and the skill's first exit
-    criterion is met. Phase 3's failing black-box test then shows what the code
-    must do.
+    When you resume a build, keep what the branch already holds: a pending
+    task whose contracts are already committed goes on to Phase 2, and one
+    whose contracts and failing tests are already committed goes straight to
+    Phase 3.
 
     Take each expected value in a test from the spec or a worked example, never
     from the code's own logic. Code takes its external clients, such as an HTTP
     client or the clock, as inputs, so a test can pass in a substitute.
 
+    A Phase 2 test that passes before its code exists is wrong. Rewrite it
+    until it fails because the behavior is missing. If the behavior turns out
+    to exist already, stop and ask the user, because the plan assumed it was
+    missing.
+
+    In Phase 3, change a test from Phase 2 only to fix a mistake in the test
+    itself, and record the fix under `## Deviations Ledger` in tasks.md. Never
+    change an expected value to match what the code produces, and never delete
+    or weaken a test to make it pass.
+
     The skill's exit criteria check spec coverage only for the requirements the
     task builds. The integration task, which runs last, checks that every
     requirement in the change's specs has at least one black-box or invariant
-    test.
+    test. In Phase 3, the last exit criterion, that the full test suite
+    passes, allows the failing Phase 2 tests of tasks not yet built. The
+    integration task runs the full suite, and every test must pass.
 
     Tick a task `- [x]` only with its evidence on the same line, such as
-    `(✓ <command> passed)`. Never tick ahead. Commit each task on its own with
-    its real type, `feat:`, `fix:`, `refactor:` or `test:`, and include the
-    ticked checkbox in the same commit.
+    `(✓ <command> passed)`. Never tick ahead. Tick a behavior task in Phase 3,
+    when its test passes after its code exists. Tick a shared-contracts task in
+    Phase 1, when the static check passes.
+
+    Commit in this pattern:
+
+    - one commit for all Phase 1 contracts, with its real type, such as
+      `feat:`, and the ticks of the shared-contracts tasks;
+    - one `test:` commit for all Phase 2 tests, while they fail;
+    - one commit per task in Phase 3, with its real type, `feat:`, `fix:`,
+      `refactor:` or `test:`, holding the task's code and its ticked checkbox.
+
+    A phase that changes no file makes no commit. Hold a `## Deviations
+    Ledger` note from Phase 1 or Phase 2 until the first Phase 3 commit: before
+    a task is ticked, `lets-go` reads an edit to tasks.md as a change to the
+    plan. If you stop before then, put the note in what you tell the user.
+    If a commit hook refuses the Phase 2 commit, for example because it
+    runs the tests, stop and tell the user. Never bypass the hook, for example
+    with `--no-verify`.
 
     Record a small departure from the plan under `## Deviations Ledger` in
     tasks.md. Stop and ask the user about a large one: a changed guarantee, a

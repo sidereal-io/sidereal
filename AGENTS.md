@@ -128,11 +128,12 @@ you write it down. Keep that meaning in code names and reviews.
 
 ### Writing
 
-- **Write for people and agents** using plain language (ISO 24495-1).
-  Readers must be able to find what they need, understand it and use it.
-  This applies to skill instructions, questions, delegated prompts, reports
-  and project documents. Read
-  [Plain language](.agents/skills/lets-shape/references/plain-language.md)
+- **Write for people and agents** with ASD-STE100, Simplified Technical
+  English, followed for about 80% of its rules. Readers must be able to
+  find what they need, understand it and use it. This applies to skill
+  instructions, questions, delegated prompts, reports and project
+  documents. Read the
+  [Writing standard](.agents/skills/lets-shape/references/writing-standard.md)
   before writing or reviewing them. Check wording, structure and design
   against the reader's task. Preserve exact code, commands and formats.
 - **Put scratch files in `.workspace/`** at the repo root, not in `/tmp`
@@ -168,8 +169,8 @@ These rules add to the Let's Spec block above.
 - **`main` does not release yet.** v0.10.x releases are tagged from `v0.x`. A later
   change defines how `main` releases. Never `gh release create` manually.
 
-## Writing document artifacts — plain language
+## Writing document artifacts — technical documents
 
-The Let's Spec block asks for plain language (ISO 24495). In this repo, apply the core
-standard (`iso-24495-1`) to all prose, and the science/technical sector standard
-(`iso-24495-3`) to architecture specs, design docs, and software documentation.
+The Let's Spec block sets ASD-STE100 as the writing standard for all prose. In this
+repo, also apply the science/technical plain-language standard (`iso-24495-3`) to
+architecture specs, design docs, and software documentation.

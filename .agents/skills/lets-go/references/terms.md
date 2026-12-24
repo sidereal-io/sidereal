@@ -31,14 +31,24 @@ and not a step.
 ## Step
 
 One unit of work that `lets-go` runs in its own session: shape, plan,
-review plan, build or review build. `lets delegate step --for` names them
-as `shape`, `plan`, `review-plan`, `build` and `review-build`. For a
+review plan, build, test or review build. `lets delegate step --for`
+names them as `shape`, `plan`, `review-plan`, `build`, `test` and
+`review-build`. For a
 review step, `--for review-plan` and `--for review-build` start the step's
 reviewer, while the step's own session starts with `--for plan` or
 `--for build`. `--for` also takes `story`, which runs a story run, not a
 step. A step runs in its own session and ends with a step report. A step
 may write several OpenSpec artifacts. It is not an artifact and not a
-task.
+task. The build step can run in two build rounds, each in a session of
+its own.
+
+## Build round
+
+One of the two sessions in which `lets-go` runs the build step, for a
+change whose delta specs add, change or remove a requirement. The
+contracts round commits the shared contracts only and ticks no task. The
+code round then builds the tasks, as the build step does when it runs
+once. A build round is not a step.
 
 ## Step report
 
@@ -49,12 +59,30 @@ step's questions, each with a recommendation when the step has one; or
 line, and so does `lets delegate step read`, from the final message of a
 step that ran in a subagent.
 
+## Test writer
+
+The session that runs the test step, or a dispute round for one of
+its tests. Its model is picked by the test step's guidance,
+`delegate.test.guidance`. Where the guidance leaves a choice, a model
+from a family other than the builder's comes first. It writes tests
+only, never the code they test. The builder never changes its tests on
+its own judgment, only as the user's answer to the
+builder's question says.
+
+## Dispute round
+
+The one round in which `lets-go` sends a test the builder disputes back
+to the test writer, before the user is asked. The test writer changes
+the test, or keeps it with a reason taken from the specs. A second
+dispute of the same test, or a gap in the specs, goes to the user.
+
 ## Question mode
 
 How `lets-go` handles a step's questions. `ask` puts every question to
 the user, with the step's recommendation as the suggested answer. `auto`
 answers each question that has a recommendation, tells the user what it
-chose, and asks the user the rest.
+chose, and asks the user the rest. At either mode, a question in which
+the builder disputes a test goes to its dispute round first.
 
 ## Checkout at the default branch
 

@@ -9,10 +9,8 @@ Plan one change, on its branch. This is the plan step. `lets-go` claims
 the issue and routes it first. Run every command below from the repo
 root.
 
-Read [Plain language](../lets-shape/references/plain-language.md) before
-writing.
-Use it for planning status: say which change is ready or what decision or
-artifact is still needed.
+In planning status, say which change is ready or what decision or artifact
+is still needed.
 
 ## Find where you are
 
@@ -40,10 +38,14 @@ artifact is still needed.
    stop. For `error: no-backlog`, say to run the `lets-setup-backlog`
    skill.
 4. Read the item's work item reference, the line the draft pull request
-   names it by. Run `lets backlog item <i>` and keep its `reference`
-   field for the draft pull request: the brainstorm puts it, unchanged,
-   in the pull request's description. When it prints an `error` field,
-   show the user its `message` field and stop here, before `## Plan`, so
+   names it by, and the issue's Kind. Run `lets backlog item <i>` and
+   keep its `reference` field for the draft pull request: the brainstorm
+   puts it, unchanged, in the pull request's description. Keep the
+   `kind` field too, the issue's Kind, such as `Bug`: the brainstorm
+   records it in the change's `.openspec.yaml`, where later steps read
+   whether the change is a bug. Without the `kind` field, a bug gets no
+   reproduction before its fix. When it prints an `error` field, show
+   the user its `message` field and stop here, before `## Plan`, so
    nothing is written yet and a rerun starts clean.
 
 ## Plan

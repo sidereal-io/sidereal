@@ -8,9 +8,8 @@ description: Use when writing or changing an OpenSpec spec. Says what belongs in
 A spec states the behavior that users and other systems can rely on. It
 says what happens as seen from outside. The design explains how to build it.
 
-Read [Plain language](../lets-shape/references/plain-language.md) before writing.
-Use it for requirements and scenarios. Keep the required headings and SHALL
-or MUST; make the actor, condition and outcome clear.
+In requirements and scenarios, keep the required headings and SHALL or
+MUST, and make the actor, condition and outcome clear.
 
 ## Read and maintain domain language
 

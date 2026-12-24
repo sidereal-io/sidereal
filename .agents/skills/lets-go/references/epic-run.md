@@ -592,24 +592,37 @@ answers, report and meta files, stay in this checkout.
    rm -f .workspace/lets-go/<name>-story-answers.yaml \
      <path>/.workspace/lets-go/<name>-plan-rounds.txt \
      <path>/.workspace/lets-go/<name>-review-plan-rounds.txt \
+     <path>/.workspace/lets-go/<name>-build-contracts-rounds.txt \
+     <path>/.workspace/lets-go/<name>-test-rounds.txt \
      <path>/.workspace/lets-go/<name>-build-rounds.txt \
      <path>/.workspace/lets-go/<name>-review-build-rounds.txt
    ```
 
-3. **Ask what can run.** From the repo root, run:
-
-   ```bash
-   lets delegate step instructions --for story
-   ```
-
-   It prints one JSON line, as for a step. Its `guidance` comes from
-   `delegate.story.guidance` in the `lets` config. If it exits
-   non-zero, show the user its stderr, and stop, as
-   [A stop in an epic run](#a-stop-in-an-epic-run) says: the story's
-   reason is its stderr. Rank its `options` as
-   [Run a step](../SKILL.md#run-a-step) ranks a step's: the guidance
-   first, then the order the options came in. When `options` is empty,
-   pass your own family as the one model.
+3. **Get the story run's models** from the `lets-choose-model` skill
+   ([its file](../../lets-choose-model/SKILL.md)), for `--for story`,
+   naming no author family, as [Run a step](../SKILL.md#run-a-step)
+   gets a step's. The guidance it reads comes from
+   `delegate.story.guidance` in the `lets` config. Give it the model the
+   user allowed for this story's run, when the user allowed one in this
+   session. Act on its result:
+   - **`ranked`:** start the child with its models, as the next action
+     says.
+   - **`none-listed`:** pass your own family as the one model.
+   - **`failed`:** show the user the stderr it carries, and stop, as
+     [A stop in an epic run](#a-stop-in-an-epic-run) says: the story's
+     reason is that stderr.
+   - **`none-allowed`:** put the skill's question to the user, with
+     `#<i>: ` before it, as for the questions you relay, at either
+     question mode: it carries no recommendation. Wait for the answer,
+     and start no child before it. Then get the models from the skill
+     again, giving it the model the user allowed. When it returns
+     `none-allowed` again, the answer named no listed model: put its
+     new question, which names the rejected answer, to the user the
+     same way, and wait again. The answer holds for this story's run in
+     this session, so [Relay a story run's
+     questions](#relay-a-story-runs-questions) gives the skill the same
+     model, and does not ask again. Write it to no file and change no
+     config.
 4. **Start the child,** with one `--model` per ranked option, best
    first:
 
@@ -685,8 +698,10 @@ wait.
    child keeps the earlier answers in each step's own answers file.
    Write the child's questions as the child gave them, without the
    `#<i>: ` before them.
-3. Start the child again. First ask what can run and rank the options
-   again, as [Start the story run](#start-the-story-run) does. Then
+3. Start the child again. First get the models again, as action 3 of
+   [Start the story run](#start-the-story-run) says, giving the
+   `lets-choose-model` skill the model the user allowed for this story's
+   run, if any, so the user is not asked again. Then
    start it with the same prompt file and
    `--answers-file .workspace/lets-go/<name>-story-answers.yaml` added:
 

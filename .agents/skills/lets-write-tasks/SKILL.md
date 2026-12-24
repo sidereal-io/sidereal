@@ -1,17 +1,16 @@
 ---
 name: lets-write-tasks
-description: Use when turning a plan into an OpenSpec task list. Says how to size, order, tag and verify tasks so that an agent can build them one at a time, contract first. The schema says the checkbox format the apply step parses.
+description: Use when turning a plan into an OpenSpec task list. Says how to size, order, tag and verify tasks so that an agent can build them contract first, then test, then code. The schema says the checkbox format the apply step parses.
 ---
 
 # Writing tasks
 
 A task list is the contract between planning and building. An agent with
-none of the planning conversation picks up one task at a time. So each
+none of the planning conversation reads each task on its own. So each
 task stands alone: what to build, and how to know it is done.
 
-Read [Plain language](../lets-shape/references/plain-language.md) before writing.
-Use it for each task: give the next agent and human reviewer enough context
-to locate the work and verify completion.
+In each task, give the next agent and human reviewer enough context to
+locate the work and verify completion.
 
 ## Size
 
@@ -19,11 +18,14 @@ to locate the work and verify completion.
   the story is too big. Do not write or commit `tasks.md`. Report the count
   and the slice to move to a new story, then wait. The user decides the split
   in the brainstorm, and task planning runs again on the smaller story.
-- **One task is one behavior, taken through contract, code and black-box
-  test:** its contract first, then the code, then the black-box or
-  invariant test that proves it at a public boundary. Do not split a
-  behavior's phases into separate tasks: a task of code alone has nothing
-  to verify it. A task that needs "and" to describe is two tasks.
+- **One task is one behavior, taken through contract, black-box test and
+  code:** its contract, then the black-box or invariant test that proves it
+  at a public boundary, which fails, then the code that makes it pass. The
+  build runs each phase for every task before the next phase starts, so a
+  task's phases do not run back to back; the task is done when its test
+  passes after its code exists. Do not split a behavior's phases into
+  separate tasks: a task of code alone has nothing to verify it. A task
+  that needs "and" to describe is two tasks.
 - **Minutes, not hours.** Split a task you cannot verify with one command.
 
 ## Order

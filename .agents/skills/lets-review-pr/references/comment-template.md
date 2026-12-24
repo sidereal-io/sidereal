@@ -1,7 +1,7 @@
 # PR review comment
 
-Fill this template in plain language. Start with the AI disclosure and the useful
-result. Explain the concern before the review process. Omit unused placeholders.
+Fill this template. Start with the AI disclosure and the useful result.
+Explain the concern before the review process. Omit unused placeholders.
 Put supporting review records in the details section. Keep each material
 limit beside the concern it qualifies so readers can judge the finding
 without opening the details. Do not publish a transcript or an approval
@@ -16,7 +16,7 @@ current head could not be checked.>
 
 <For each concern, ordered by potential impact:>
 
-1. **<plain-language concern>** — Potential impact: <level and consequence>.
+1. **<concern>** — Potential impact: <level and consequence>.
    Confidence: <level and what supports it>.
 
    <What the code or docs do, with links at the reviewed commit.>
