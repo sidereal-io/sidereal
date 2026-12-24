@@ -3875,14 +3875,16 @@ mod fits_upload {
     }
 
     /// The sample frame with these fixed-format cards added after its axis
-    /// cards, before its `END` card. It keeps one header block, so it is
-    /// still 5,760 bytes.
+    /// cards, before its `END` card. Each card is 80 bytes, and the header
+    /// keeps one block, so the frame is still 5,760 bytes.
     fn frame_with(cards: &[(&str, &str)]) -> Vec<u8> {
         let end = 5 * 80;
         assert_eq!(&FRAME[end..end + 8], b"END     ");
         let mut header = FRAME[..end].to_vec();
         for (keyword, value) in cards {
-            header.extend(format!("{keyword:<8}= {value:>20}{:50}", "").into_bytes());
+            let line = format!("{:<80}", format!("{keyword:<8}= {value:>20}"));
+            assert_eq!(line.len(), 80, "{line}");
+            header.extend(line.into_bytes());
         }
         header.extend(format!("{:<80}", "END").into_bytes());
         assert!(header.len() <= 2880);
