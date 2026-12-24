@@ -167,7 +167,8 @@ fn type_text(value_type: FacetType) -> &'static str {
     match value_type {
         FacetType::Count => "count",
         FacetType::Decimal => "decimal",
-        FacetType::Text | FacetType::Timestamp => unimplemented!("text and timestamp types"),
+        FacetType::Text => "text",
+        FacetType::Timestamp => "timestamp",
     }
 }
 
@@ -182,6 +183,16 @@ fn json(value: &FacetValue) -> serde_json::Value {
         FacetValue::Text(_) | FacetValue::Timestamp(_) => {
             unimplemented!("text and timestamp values as JSON")
         }
+    }
+}
+
+/// The kind of a value, as a refusal names it.
+fn kind_text(value: &FacetValue) -> &'static str {
+    match value {
+        FacetValue::Integer(_) => "whole number",
+        FacetValue::Decimal(_) => "decimal",
+        FacetValue::Text(_) => "text",
+        FacetValue::Timestamp(_) => "timestamp",
     }
 }
 
@@ -560,9 +571,14 @@ fn check_facets(registry: &Registry, proposals: &OperatorProposals) -> Result<()
             (FacetType::Decimal, FacetValue::Integer(_)) => {
                 return Err(format!("facet {name} is a decimal, not a whole number"))
             }
-            (FacetType::Text | FacetType::Timestamp, _)
-            | (_, FacetValue::Text(_) | FacetValue::Timestamp(_)) => {
-                unimplemented!("checking text and timestamp facets")
+            (FacetType::Text, FacetValue::Text(_)) => {}
+            (FacetType::Timestamp, FacetValue::Timestamp(_)) => {}
+            (expected, value) => {
+                return Err(format!(
+                    "facet {name} is a {}, not a {}",
+                    type_text(expected),
+                    kind_text(value)
+                ))
             }
         }
     }

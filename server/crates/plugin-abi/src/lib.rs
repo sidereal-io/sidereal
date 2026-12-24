@@ -31,7 +31,9 @@ use std::fmt;
 ///   candidate to every registered Source in turn through
 ///   [`Registry::execute_sources`].
 /// - `5`: a facet can be a decimal, and a decimal value is an `f64`.
-pub const ABI_VERSION: u32 = 5;
+/// - `6`: a facet can be a text or a timestamp, and `FacetValue` is no
+///   longer `Copy`.
+pub const ABI_VERSION: u32 = 6;
 
 /// Brings files into the library as Assets (e.g. manual upload).
 ///
@@ -2026,8 +2028,8 @@ mod operator_registration {
     }
 
     #[test]
-    fn decimal_facets_are_abi_version_5() {
-        assert_eq!(ABI_VERSION, 5);
+    fn text_and_timestamp_facets_are_abi_version_6() {
+        assert_eq!(ABI_VERSION, 6);
     }
 }
 
