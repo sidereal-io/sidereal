@@ -6,7 +6,7 @@ title: 'ADR-NNN: [Title]'
 description: Architecture decision record (ADR) for [Title]
 ---
 
-<!-- Plain language: Help a future maintainer find the decision, understand its constraints and apply its consequences. Explain necessary technical terms. Keep the required fields and headings. -->
+<!-- Help a future maintainer find the decision, understand its constraints and apply its consequences. Explain necessary technical terms. Keep the required fields and headings. -->
 
 <!--
 Rules for every ADR made from this template. The lets-write-adrs skill explains them.
@@ -14,7 +14,7 @@ Rules for every ADR made from this template. The lets-write-adrs skill explains 
 - Stand alone. Give the context the reader needs here.
 - Link at most one other ADR: the one this decision supersedes or builds on.
 - Never reference issues, milestones, pull requests or the roadmap.
-- Write in plain language. Delete this comment from the new ADR.
+- Delete this comment from the new ADR.
 -->
 
 # ADR-NNN: [Title]

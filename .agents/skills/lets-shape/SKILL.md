@@ -54,9 +54,8 @@ conversation a shape. They are not a script. Revisit an earlier phase when
 new information arrives, and confirm with the user before you move to the
 next.
 
-Read [Plain language](references/plain-language.md) before writing.
-Use it for questions, the discovery map and issue packets. Each must give
-its next reader enough context to decide or act.
+Each question, the discovery map and each issue packet must give its next
+reader enough context to decide or act.
 
 ## The backlog
 

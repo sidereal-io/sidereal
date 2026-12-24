@@ -97,50 +97,44 @@ url_api = "https://api.github.com/repos/Fission-AI/OpenSpec/releases/assets/7695
 provenance = "github-attestations"
 
 [[tools."github:sidereal-io/lets-spec"]]
-version = "0.11.0"
+version = "0.12.0"
 backend = "github:sidereal-io/lets-spec"
-specifiers = ["0.11.0"]
+specifiers = ["0.12.0"]
 
 [tools."github:sidereal-io/lets-spec"."platforms.linux-arm64"]
-checksum = "sha256:86b64c2c37c2b3cd75623291194e308aa6830762d911df6ae72a2277941ae3fd"
-checksum_source = "mise-versions"
-url = "https://github.com/sidereal-io/lets-spec/releases/download/v0.11.0/lets-spec-0.11.0.tar.gz"
-url_api = "https://api.github.com/repos/sidereal-io/lets-spec/releases/assets/851774305"
+checksum = "sha256:41f114ac19ddb11ef98ff9d4e8e8106e4c096e5da1b4229d26048127acd99bd0"
+url = "https://github.com/sidereal-io/lets-spec/releases/download/v0.12.0/lets-spec-0.12.0.tar.gz"
+url_api = "https://api.github.com/repos/sidereal-io/lets-spec/releases/assets/931748695"
 
 [tools."github:sidereal-io/lets-spec"."platforms.linux-arm64-musl"]
-checksum = "sha256:86b64c2c37c2b3cd75623291194e308aa6830762d911df6ae72a2277941ae3fd"
-checksum_source = "mise-versions"
-url = "https://github.com/sidereal-io/lets-spec/releases/download/v0.11.0/lets-spec-0.11.0.tar.gz"
-url_api = "https://api.github.com/repos/sidereal-io/lets-spec/releases/assets/851774305"
+checksum = "sha256:41f114ac19ddb11ef98ff9d4e8e8106e4c096e5da1b4229d26048127acd99bd0"
+url = "https://github.com/sidereal-io/lets-spec/releases/download/v0.12.0/lets-spec-0.12.0.tar.gz"
+url_api = "https://api.github.com/repos/sidereal-io/lets-spec/releases/assets/931748695"
 
 [tools."github:sidereal-io/lets-spec"."platforms.linux-x64"]
-checksum = "sha256:86b64c2c37c2b3cd75623291194e308aa6830762d911df6ae72a2277941ae3fd"
-url = "https://github.com/sidereal-io/lets-spec/releases/download/v0.11.0/lets-spec-0.11.0.tar.gz"
-url_api = "https://api.github.com/repos/sidereal-io/lets-spec/releases/assets/851774305"
+checksum = "sha256:41f114ac19ddb11ef98ff9d4e8e8106e4c096e5da1b4229d26048127acd99bd0"
+url = "https://github.com/sidereal-io/lets-spec/releases/download/v0.12.0/lets-spec-0.12.0.tar.gz"
+url_api = "https://api.github.com/repos/sidereal-io/lets-spec/releases/assets/931748695"
 
 [tools."github:sidereal-io/lets-spec"."platforms.linux-x64-musl"]
-checksum = "sha256:86b64c2c37c2b3cd75623291194e308aa6830762d911df6ae72a2277941ae3fd"
-checksum_source = "mise-versions"
-url = "https://github.com/sidereal-io/lets-spec/releases/download/v0.11.0/lets-spec-0.11.0.tar.gz"
-url_api = "https://api.github.com/repos/sidereal-io/lets-spec/releases/assets/851774305"
+checksum = "sha256:41f114ac19ddb11ef98ff9d4e8e8106e4c096e5da1b4229d26048127acd99bd0"
+url = "https://github.com/sidereal-io/lets-spec/releases/download/v0.12.0/lets-spec-0.12.0.tar.gz"
+url_api = "https://api.github.com/repos/sidereal-io/lets-spec/releases/assets/931748695"
 
 [tools."github:sidereal-io/lets-spec"."platforms.macos-arm64"]
-checksum = "sha256:86b64c2c37c2b3cd75623291194e308aa6830762d911df6ae72a2277941ae3fd"
-checksum_source = "mise-versions"
-url = "https://github.com/sidereal-io/lets-spec/releases/download/v0.11.0/lets-spec-0.11.0.tar.gz"
-url_api = "https://api.github.com/repos/sidereal-io/lets-spec/releases/assets/851774305"
+checksum = "sha256:41f114ac19ddb11ef98ff9d4e8e8106e4c096e5da1b4229d26048127acd99bd0"
+url = "https://github.com/sidereal-io/lets-spec/releases/download/v0.12.0/lets-spec-0.12.0.tar.gz"
+url_api = "https://api.github.com/repos/sidereal-io/lets-spec/releases/assets/931748695"
 
 [tools."github:sidereal-io/lets-spec"."platforms.macos-x64"]
-checksum = "sha256:86b64c2c37c2b3cd75623291194e308aa6830762d911df6ae72a2277941ae3fd"
-checksum_source = "mise-versions"
-url = "https://github.com/sidereal-io/lets-spec/releases/download/v0.11.0/lets-spec-0.11.0.tar.gz"
-url_api = "https://api.github.com/repos/sidereal-io/lets-spec/releases/assets/851774305"
+checksum = "sha256:41f114ac19ddb11ef98ff9d4e8e8106e4c096e5da1b4229d26048127acd99bd0"
+url = "https://github.com/sidereal-io/lets-spec/releases/download/v0.12.0/lets-spec-0.12.0.tar.gz"
+url_api = "https://api.github.com/repos/sidereal-io/lets-spec/releases/assets/931748695"
 
 [tools."github:sidereal-io/lets-spec"."platforms.windows-x64"]
-checksum = "sha256:86b64c2c37c2b3cd75623291194e308aa6830762d911df6ae72a2277941ae3fd"
-checksum_source = "mise-versions"
-url = "https://github.com/sidereal-io/lets-spec/releases/download/v0.11.0/lets-spec-0.11.0.tar.gz"
-url_api = "https://api.github.com/repos/sidereal-io/lets-spec/releases/assets/851774305"
+checksum = "sha256:41f114ac19ddb11ef98ff9d4e8e8106e4c096e5da1b4229d26048127acd99bd0"
+url = "https://github.com/sidereal-io/lets-spec/releases/download/v0.12.0/lets-spec-0.12.0.tar.gz"
+url_api = "https://api.github.com/repos/sidereal-io/lets-spec/releases/assets/931748695"
 
 [[tools.node]]
 version = "26.15.1"

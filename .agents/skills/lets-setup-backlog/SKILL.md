@@ -13,9 +13,7 @@ every command below from the repo root.
 `gh project` commands need the `project` scope. If one fails and asks for
 it, run `gh auth refresh -s project` and try again.
 
-Read [Plain language](../lets-shape/references/plain-language.md) before
-writing.
-Use it when reporting setup gaps: name the field, the expected value and the
+When reporting setup gaps, name the field, the expected value and the
 action the user needs to take.
 
 ## Choose the setup path
