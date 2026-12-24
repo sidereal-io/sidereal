@@ -90,6 +90,15 @@ const EXPOSURE_FACETS: [(&str, &str, &str); 4] = [
     (OFFSET_FACET, "Offset", ""),
 ];
 
+/// The text capture facets this pack declares, as name, label and the
+/// keyword it reads.
+const CAPTURE_TEXT_FACETS: [(&str, &str, &str); 4] = [
+    (FILTER_FACET, "Filter", "FILTER"),
+    (OBJECT_FACET, "Object", "OBJECT"),
+    (FRAME_TYPE_FACET, "Frame type", "IMAGETYP"),
+    (CAMERA_FACET, "Camera", "INSTRUME"),
+];
+
 /// The refusal the FITS Source gives for anything that is not a frame.
 const NOT_FITS: &str = "only FITS files are supported";
 
@@ -108,11 +117,17 @@ impl Pack for AstroPack {
     fn register(&self, registry: &mut Registry) {
         registry.register_source(Box::new(FitsSource));
         registry.register_operator(Box::new(MeasureFileSize));
-        for (name, label, unit) in EXPOSURE_FACETS {
+        let exposure =
+            EXPOSURE_FACETS.map(|(name, label, unit)| (name, label, FacetType::Decimal, unit));
+        let capture = CAPTURE_TEXT_FACETS
+            .map(|(name, label, _)| (name, label, FacetType::Text, ""))
+            .into_iter()
+            .chain([(CAPTURE_TIME_FACET, "Capture time", FacetType::Timestamp, "")]);
+        for (name, label, value_type, unit) in exposure.into_iter().chain(capture) {
             registry.declare_facet(FacetSchema {
                 name: name.into(),
                 label: label.into(),
-                value_type: FacetType::Decimal,
+                value_type,
                 unit: unit.into(),
                 version: 1,
                 scope: FacetScope::AssetVersion,
@@ -216,12 +231,13 @@ const EXPOSURE_KEYWORDS: [(&str, &[&str]); 4] = [
 ];
 
 /// Records a frame's width and height from `NAXIS1` and `NAXIS2` in its
-/// primary header, and its exposure facts from the same reading. It reads
+/// primary header, and its exposure and capture facts from the same
+/// reading. It reads
 /// the header to its `END` card and no further, so it never reads pixel
 /// data. Any header it cannot get both axis lengths from fails the run with
 /// one reason, and a failed run proposes nothing; a failed read fails it as
-/// a storage problem. An exposure fact with no usable value gets no value,
-/// and the run still succeeds.
+/// a storage problem. An exposure or capture fact with no usable value gets
+/// no value, and the run still succeeds.
 struct ReadHeader;
 impl Operator for ReadHeader {
     fn id(&self) -> &str {
@@ -240,6 +256,11 @@ impl Operator for ReadHeader {
             SENSOR_TEMPERATURE_FACET,
             GAIN_FACET,
             OFFSET_FACET,
+            FILTER_FACET,
+            OBJECT_FACET,
+            FRAME_TYPE_FACET,
+            CAMERA_FACET,
+            CAPTURE_TIME_FACET,
         ]
     }
 
