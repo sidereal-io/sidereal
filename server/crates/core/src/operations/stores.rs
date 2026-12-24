@@ -519,3 +519,87 @@ async fn the_first_and_last_timestamp_instants_are_stored() {
         assert_eq!(facets[0].json_value(), serde_json::json!(expected_json));
     }
 }
+
+/// Store `test.object`, a text, as `M 31` over a new version, and answer
+/// the fixture and the version.
+async fn stored_object() -> (Fixture, crate::assets::AssetRecord) {
+    let fixture = Fixture::new(|r| {
+        r.declare_facet(text("test.object"));
+        r.register_operator(op(&["test.object"], |context| {
+            context
+                .propose_facet("test.object", FacetValue::Text("M 31".into()))
+                .map_err(|_| OperatorError::Failed("p".into()))
+        }));
+    })
+    .await;
+    let version = fixture.version(b"abc").await;
+    assert_eq!(fixture.run(&version).await.unwrap(), RunOutcome::Succeeded);
+    (fixture, version)
+}
+
+/// Store `test.capture-time`, a timestamp, as 2026-12-19 21:04:33.120 UTC
+/// over a new version, and answer the fixture and the version.
+async fn stored_capture_time() -> (Fixture, crate::assets::AssetRecord) {
+    let fixture = Fixture::new(|r| {
+        r.declare_facet(timestamp("test.capture-time"));
+        r.register_operator(op(&["test.capture-time"], |context| {
+            let value = Timestamp::from_utc(2026, 12, 19, 21, 4, 33, 120).unwrap();
+            context
+                .propose_facet("test.capture-time", FacetValue::Timestamp(value))
+                .map_err(|_| OperatorError::Failed("p".into()))
+        }));
+    })
+    .await;
+    let version = fixture.version(b"abc").await;
+    assert_eq!(fixture.run(&version).await.unwrap(), RunOutcome::Succeeded);
+    (fixture, version)
+}
+
+/// Replace every stored value with `stored`, then read the facets back.
+async fn read_after_storing(
+    fixture: &Fixture,
+    version: &crate::assets::AssetRecord,
+    stored: serde_json::Value,
+) -> Result<Vec<FacetEntry>, DatabaseError> {
+    sqlx::query("UPDATE public.facet_values SET value = $1")
+        .bind(stored)
+        .execute(&mut fixture.conn().await)
+        .await
+        .unwrap();
+    fixture
+        .database
+        .facets(version.id, version.version.id)
+        .await
+}
+
+#[tokio::test]
+async fn a_stored_text_that_is_not_a_bounded_string_is_a_damaged_database() {
+    let (fixture, version) = stored_object().await;
+    for stored in [
+        serde_json::json!(42),
+        serde_json::json!(""),
+        serde_json::json!("M\u{7}31"),
+        serde_json::json!("M".repeat(257)),
+    ] {
+        let read = read_after_storing(&fixture, &version, stored.clone()).await;
+        assert!(
+            matches!(read, Err(DatabaseError::Schema)),
+            "{stored}: {read:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_stored_timestamp_that_is_not_an_instant_is_a_damaged_database() {
+    let (fixture, version) = stored_capture_time().await;
+    for stored in [
+        serde_json::json!(42),
+        serde_json::json!("2026-02-30T21:04:33.000Z"),
+    ] {
+        let read = read_after_storing(&fixture, &version, stored.clone()).await;
+        assert!(
+            matches!(read, Err(DatabaseError::Schema)),
+            "{stored}: {read:?}"
+        );
+    }
+}
