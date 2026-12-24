@@ -12,7 +12,7 @@ use crate::{
 };
 use sidereal_plugin_abi::{
     AssetProposal, Candidate, ExecutionError, FacetScope, FacetType, FacetValue, OperatorProposals,
-    Output, Registry, MAX_COUNT,
+    Output, Registry, Timestamp, MAX_COUNT,
 };
 use std::{
     fs::File,
@@ -173,16 +173,15 @@ fn type_text(value_type: FacetType) -> &'static str {
 }
 
 fn json(value: &FacetValue) -> serde_json::Value {
-    match *value {
-        FacetValue::Integer(n) => n.into(),
+    match value {
+        &FacetValue::Integer(n) => n.into(),
         // check_facets refuses a decimal that is not finite, so `None`
         // cannot reach storage.
-        FacetValue::Decimal(x) => {
+        &FacetValue::Decimal(x) => {
             serde_json::Number::from_f64(x).map_or(serde_json::Value::Null, Into::into)
         }
-        FacetValue::Text(_) | FacetValue::Timestamp(_) => {
-            unimplemented!("text and timestamp values as JSON")
-        }
+        FacetValue::Text(text) => text.as_str().into(),
+        FacetValue::Timestamp(timestamp) => timestamp.to_string().into(),
     }
 }
 
@@ -268,6 +267,14 @@ impl Database {
                         .as_f64()
                         .filter(|x| x.is_finite())
                         .map(FacetValue::Decimal),
+                    "text" => value
+                        .as_str()
+                        .filter(|text| is_bounded_text(text))
+                        .map(|text| FacetValue::Text(text.to_owned())),
+                    "timestamp" => value
+                        .as_str()
+                        .and_then(|text| text.parse::<Timestamp>().ok())
+                        .map(FacetValue::Timestamp),
                     _ => None,
                 }
                 .ok_or(DatabaseError::Schema)?;
