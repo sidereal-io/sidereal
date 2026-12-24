@@ -68,9 +68,7 @@ const decimalsAtExtremes = new Intl.NumberFormat("en-US", {
 // text as written, and a timestamp as the text kept for it.
 function formatValue(fact: Fact): string {
   if (fact.type === "count") return numbers.format(fact.value);
-  if (fact.type === "text" || fact.type === "timestamp") {
-    throw new Error("not implemented: showing text and timestamp values");
-  }
+  if (fact.type === "text" || fact.type === "timestamp") return fact.value;
   // Adding zero turns -0, which another Operator may propose, into 0.
   const value = fact.value + 0;
   const size = Math.abs(value);
