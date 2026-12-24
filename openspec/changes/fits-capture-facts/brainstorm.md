@@ -26,4 +26,4 @@ https://github.com/sidereal-io/sidereal/issues/603
 
 The story's size stands; nothing is split out (D1). The issue thread holds only the `lets-go` claim comment.
 
-Confirmed by user: no
+Confirmed by user: yes
