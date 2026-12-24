@@ -956,9 +956,11 @@ fn assert_unreadable(version: Vec<u8>) {
 }
 
 /// One header card in the standard fixed format: the keyword in bytes 1 to
-/// 8, `= ` in bytes 9 and 10, and the value right-aligned to byte 30.
+/// 8, `= ` in bytes 9 and 10, and the value right-aligned to byte 30, padded
+/// with spaces to 80 bytes. A value longer than 20 bytes runs on past byte
+/// 30 and still makes an 80-byte card.
 fn card(keyword: &str, value: &str) -> String {
-    format!("{keyword:<8}= {value:>20}{:50}", "")
+    line(&format!("{keyword:<8}= {value:>20}"))
 }
 
 /// One card of exactly `text`, padded with spaces to 80 bytes.
