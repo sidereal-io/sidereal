@@ -62,6 +62,26 @@ pub const GAIN_FACET: &str = "astro.fits.gain";
 /// The facet that holds a frame's offset, as its header writes it.
 pub const OFFSET_FACET: &str = "astro.fits.offset";
 
+/// The text facet that holds a frame's filter, as its `FILTER` card writes
+/// it.
+pub const FILTER_FACET: &str = "astro.fits.filter";
+
+/// The text facet that holds what a frame shows, as its `OBJECT` card
+/// writes it.
+pub const OBJECT_FACET: &str = "astro.fits.object";
+
+/// The text facet that holds a frame's type, such as `Light Frame`, as its
+/// `IMAGETYP` card writes it.
+pub const FRAME_TYPE_FACET: &str = "astro.fits.frame-type";
+
+/// The text facet that holds the camera that took a frame, as its
+/// `INSTRUME` card writes it.
+pub const CAMERA_FACET: &str = "astro.fits.camera";
+
+/// The timestamp facet that holds when a frame's exposure started, from its
+/// `DATE-OBS` card, read as UTC.
+pub const CAPTURE_TIME_FACET: &str = "astro.fits.capture-time";
+
 /// The exposure facets this pack declares, as name, label and unit.
 const EXPOSURE_FACETS: [(&str, &str, &str); 4] = [
     (EXPOSURE_TIME_FACET, "Exposure time", "seconds"),

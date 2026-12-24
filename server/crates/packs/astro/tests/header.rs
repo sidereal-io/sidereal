@@ -362,7 +362,7 @@ fn header_of_a_frame_with_all_four_exposure_facts() {
     let proposals: Vec<_> = run
         .proposals
         .iter()
-        .map(|p| (p.name.as_str(), p.value))
+        .map(|p| (p.name.as_str(), p.value.clone()))
         .collect();
     assert_eq!(
         proposals,
@@ -568,7 +568,7 @@ fn exposure_facts(run: &OperatorProposals) -> Vec<(&'static str, f64)> {
     assert_eq!(
         dimensions
             .iter()
-            .map(|p| (p.name.as_str(), p.value))
+            .map(|p| (p.name.as_str(), p.value.clone()))
             .collect::<Vec<_>>(),
         [
             ("image.width", FacetValue::Integer(8)),

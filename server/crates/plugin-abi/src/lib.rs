@@ -435,7 +435,7 @@ impl From<ContextError> for OperatorError {
 
 /// A facet value an Operator proposes. Each [`FacetType`] accepts only its
 /// own kind of value.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum FacetValue {
     /// A whole number. A [`FacetType::Count`] accepts 0 to [`MAX_COUNT`];
     /// the host refuses any other.
@@ -443,7 +443,98 @@ pub enum FacetValue {
     /// A decimal number. A [`FacetType::Decimal`] accepts any finite value;
     /// the host refuses not-a-number and the infinities.
     Decimal(f64),
+    /// A text. A [`FacetType::Text`] accepts 1 to 256 characters (Unicode
+    /// scalar values) with no control character, U+0000 to U+001F or U+007F
+    /// to U+009F; the host refuses any other, and never trims or shortens
+    /// one it accepts. The bound is the host's, not this contract's, so it
+    /// can change without an ABI change.
+    Text(String),
+    /// An instant in UTC. A [`FacetType::Timestamp`] accepts any
+    /// [`Timestamp`], since every one is valid.
+    Timestamp(Timestamp),
 }
+
+/// One instant in UTC, to the millisecond, from 0001-01-01 00:00:00.000 to
+/// 9999-12-31 23:59:59.999, with no leap second.
+///
+/// Only [`Timestamp::from_utc`], [`Timestamp::from_unix_millis`] and
+/// [`str::parse`] make one, and each refuses a date or time that does not
+/// exist in the Gregorian calendar or is outside that range. So every
+/// `Timestamp` is valid, and no reader has to check it again. Its one text
+/// form is `YYYY-MM-DDThh:mm:ss.sssZ`, RFC 3339 in UTC, which sorts by time
+/// as text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Timestamp(i64);
+
+impl Timestamp {
+    /// The timestamp of a date and time in UTC, or `None` when it does not
+    /// exist or is outside the range.
+    ///
+    /// It refuses a month outside 1 to 12, a day past the month's length
+    /// under the Gregorian leap rule, an hour outside 0 to 23, a minute or a
+    /// second outside 0 to 59 (so no leap second), a millisecond outside 0
+    /// to 999, and a year outside 1 to 9999.
+    pub fn from_utc(
+        year: i32,
+        month: u8,
+        day: u8,
+        hour: u8,
+        minute: u8,
+        second: u8,
+        millisecond: u16,
+    ) -> Option<Self> {
+        let _ = (year, month, day, hour, minute, second, millisecond);
+        unimplemented!("Timestamp::from_utc")
+    }
+
+    /// The timestamp `millis` milliseconds after 1970-01-01 00:00:00.000
+    /// UTC (before it, when negative), or `None` when that is outside
+    /// `-62_135_596_800_000..=253_402_300_799_999`.
+    pub fn from_unix_millis(millis: i64) -> Option<Self> {
+        let _ = millis;
+        unimplemented!("Timestamp::from_unix_millis")
+    }
+
+    /// The milliseconds since 1970-01-01 00:00:00.000 UTC: negative before
+    /// it.
+    pub fn unix_millis(&self) -> i64 {
+        self.0
+    }
+}
+
+/// Writes the one text form, `YYYY-MM-DDThh:mm:ss.sssZ`, such as
+/// `2026-12-19T21:04:33.120Z`: always four year digits and three fraction
+/// digits.
+impl fmt::Display for Timestamp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let _ = f;
+        unimplemented!("Timestamp as text")
+    }
+}
+
+/// Reads only the form [`Timestamp`]'s `Display` writes, and refuses any
+/// other text, or a date or time that does not exist, with
+/// [`TimestampParseError`].
+impl std::str::FromStr for Timestamp {
+    type Err = TimestampParseError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let _ = text;
+        unimplemented!("Timestamp from text")
+    }
+}
+
+/// Why a text is not a [`Timestamp`]. It holds no part of the text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TimestampParseError;
+
+impl fmt::Display for TimestampParseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("not a UTC timestamp of the form YYYY-MM-DDThh:mm:ss.sssZ")
+    }
+}
+
+impl std::error::Error for TimestampParseError {}
 
 /// The largest count: the largest whole number a JavaScript client reads
 /// exactly (`Number.MAX_SAFE_INTEGER`).
@@ -526,6 +617,10 @@ pub enum FacetType {
     /// A finite decimal number: whole or not, and positive, zero or
     /// negative.
     Decimal,
+    /// A text of 1 to 256 characters with no control character.
+    Text,
+    /// An instant in UTC, to the millisecond: a [`Timestamp`].
+    Timestamp,
 }
 
 /// What a facet's value describes.

@@ -18,13 +18,15 @@ import { Link } from "./navigation.tsx";
 import "./AssetPage.css";
 
 // A count is a whole number from 0 to Number.MAX_SAFE_INTEGER; a decimal is
-// any finite number.
-interface Fact {
-  label: string;
-  type: "count" | "decimal";
-  value: number;
-  unit: string;
-}
+// any finite number; a text is the string as the server gives it. A
+// timestamp keeps only the text the page shows, `YYYY-MM-DD hh:mm:ss UTC`,
+// taken from the server's text without `Date`, so no time zone touches it.
+type Fact = { label: string; unit: string } & (
+  | { type: "count"; value: number }
+  | { type: "decimal"; value: number }
+  | { type: "text"; value: string }
+  | { type: "timestamp"; value: string }
+);
 
 interface Asset {
   name: string;
@@ -62,9 +64,13 @@ const decimalsAtExtremes = new Intl.NumberFormat("en-US", {
   notation: "scientific",
 });
 
-// A count with every digit, a decimal to at most 6 significant digits.
+// A count with every digit, a decimal to at most 6 significant digits, a
+// text as written, and a timestamp as the text kept for it.
 function formatValue(fact: Fact): string {
   if (fact.type === "count") return numbers.format(fact.value);
+  if (fact.type === "text" || fact.type === "timestamp") {
+    throw new Error("not implemented: showing text and timestamp values");
+  }
   // Adding zero turns -0, which another Operator may propose, into 0.
   const value = fact.value + 0;
   const size = Math.abs(value);
@@ -92,7 +98,7 @@ function formatOf(mediaType: string): string {
 
 // Whether `value` fits a facet of type `type`. Any type but these two fits
 // nothing.
-function fits(type: unknown, value: unknown): type is Fact["type"] {
+function fits(type: unknown, value: unknown): type is "count" | "decimal" {
   if (typeof value !== "number") return false;
   if (type === "count") return Number.isSafeInteger(value) && value >= 0;
   if (type === "decimal") return Number.isFinite(value);

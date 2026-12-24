@@ -167,16 +167,20 @@ fn type_text(value_type: FacetType) -> &'static str {
     match value_type {
         FacetType::Count => "count",
         FacetType::Decimal => "decimal",
+        FacetType::Text | FacetType::Timestamp => unimplemented!("text and timestamp types"),
     }
 }
 
-fn json(value: FacetValue) -> serde_json::Value {
-    match value {
+fn json(value: &FacetValue) -> serde_json::Value {
+    match *value {
         FacetValue::Integer(n) => n.into(),
         // check_facets refuses a decimal that is not finite, so `None`
         // cannot reach storage.
         FacetValue::Decimal(x) => {
             serde_json::Number::from_f64(x).map_or(serde_json::Value::Null, Into::into)
+        }
+        FacetValue::Text(_) | FacetValue::Timestamp(_) => {
+            unimplemented!("text and timestamp values as JSON")
         }
     }
 }
@@ -193,19 +197,23 @@ pub struct FacetEntry {
 }
 
 impl FacetEntry {
-    /// The value's type as `facet_schemas.value_type` names it: `count` or
-    /// `decimal`.
+    /// The value's type as `facet_schemas.value_type` names it: `count`,
+    /// `decimal`, `text` or `timestamp`.
     pub fn value_type(&self) -> &'static str {
         type_text(match self.value {
             FacetValue::Integer(_) => FacetType::Count,
             FacetValue::Decimal(_) => FacetType::Decimal,
+            FacetValue::Text(_) => FacetType::Text,
+            FacetValue::Timestamp(_) => FacetType::Timestamp,
         })
     }
 
-    /// The value as JSON: a whole number for a count, and a number that
-    /// reads back as the same `f64` for a decimal.
+    /// The value as JSON, the same JSON core stores: a whole number for a
+    /// count, a number that reads back as the same `f64` for a decimal, the
+    /// string as stored for a text, and the text form
+    /// `YYYY-MM-DDThh:mm:ss.sssZ` for a timestamp.
     pub fn json_value(&self) -> serde_json::Value {
-        json(self.value)
+        json(&self.value)
     }
 }
 
@@ -535,15 +543,15 @@ fn check_facets(registry: &Registry, proposals: &OperatorProposals) -> Result<()
                 proposals.producer_id
             ));
         }
-        match (declared.schema.value_type, proposal.value) {
-            (FacetType::Count, FacetValue::Integer(n)) if (0..=MAX_COUNT).contains(&n) => {}
-            (FacetType::Count, FacetValue::Integer(n)) => {
+        match (declared.schema.value_type, &proposal.value) {
+            (FacetType::Count, &FacetValue::Integer(n)) if (0..=MAX_COUNT).contains(&n) => {}
+            (FacetType::Count, &FacetValue::Integer(n)) => {
                 return Err(format!(
                     "facet {name} is a count from 0 to {MAX_COUNT}, not {n}"
                 ))
             }
-            (FacetType::Decimal, FacetValue::Decimal(x)) if x.is_finite() => {}
-            (FacetType::Decimal, FacetValue::Decimal(x)) => {
+            (FacetType::Decimal, &FacetValue::Decimal(x)) if x.is_finite() => {}
+            (FacetType::Decimal, &FacetValue::Decimal(x)) => {
                 return Err(format!("facet {name} is a decimal, not {x}"))
             }
             (FacetType::Count, FacetValue::Decimal(_)) => {
@@ -551,6 +559,10 @@ fn check_facets(registry: &Registry, proposals: &OperatorProposals) -> Result<()
             }
             (FacetType::Decimal, FacetValue::Integer(_)) => {
                 return Err(format!("facet {name} is a decimal, not a whole number"))
+            }
+            (FacetType::Text | FacetType::Timestamp, _)
+            | (_, FacetValue::Text(_) | FacetValue::Timestamp(_)) => {
+                unimplemented!("checking text and timestamp facets")
             }
         }
     }
@@ -678,7 +690,7 @@ async fn store(
         .bind(schema.version as i32)
         .bind(asset_id)
         .bind(asset_version_id)
-        .bind(json(proposal.value))
+        .bind(json(&proposal.value))
         .bind(&proposals.producer_id)
         .bind(&proposals.producer_version)
         .bind(run_id)
