@@ -27,7 +27,8 @@ pub(crate) enum HeaderError {
 
 /// One keyword's first card, as [`read_values`] found it: `None` when no
 /// card has the keyword, `Some(None)` when its first card has no `= ` in
-/// bytes 9 and 10, and otherwise the raw bytes between `= ` and any `/`.
+/// bytes 9 and 10, and otherwise every byte after `= `, comment included.
+/// Each reader finds the value's end itself, since a string may hold a `/`.
 pub(crate) type Value = Option<Option<Vec<u8>>>;
 
 /// Read the primary header to `END`, and return the first card's value of
@@ -50,10 +51,7 @@ pub(crate) fn read_values(
             }
             for (value, name) in values.iter_mut().zip(wanted) {
                 if value.is_none() && is_keyword(keyword, name) {
-                    *value = Some(rest.strip_prefix(b"= ").map(|text| {
-                        let end = text.iter().position(|&b| b == b'/').unwrap_or(text.len());
-                        text[..end].to_vec()
-                    }));
+                    *value = Some(rest.strip_prefix(b"= ").map(<[u8]>::to_vec));
                 }
             }
         }
@@ -69,7 +67,7 @@ pub(crate) fn read_values(
 /// before it. Anything else, such as a `-`, a decimal point or a quote,
 /// gives `None`.
 pub(crate) fn whole_number(value: &[u8]) -> Option<i64> {
-    let trimmed = trim_spaces(value);
+    let trimmed = trim_spaces(before_comment(value));
     let digits = trimmed.strip_prefix(b"+").unwrap_or(trimmed);
     if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
         return None;
@@ -88,7 +86,7 @@ pub(crate) fn whole_number(value: &[u8]) -> Option<i64> {
 /// Anything else, and a number too large for an `f64`, gives `None`.
 /// Negative zero gives zero.
 pub(crate) fn decimal(value: &[u8]) -> Option<f64> {
-    let trimmed = trim_spaces(value);
+    let trimmed = trim_spaces(before_comment(value));
     if !is_fits_number(trimmed) {
         return None;
     }
@@ -104,6 +102,45 @@ pub(crate) fn decimal(value: &[u8]) -> Option<f64> {
         .collect();
     let number = text.parse::<f64>().ok().filter(|x| x.is_finite())?;
     Some(number + 0.0)
+}
+
+/// The value bytes as a FITS string: after any spaces, a `'`, then
+/// printable ASCII in which `''` stands for one `'`, up to the next single
+/// `'`. After it, only spaces, or spaces then a `/` and a comment. The
+/// result has the spaces at both ends removed. Anything else, a byte
+/// outside 0x20 to 0x7E, and an empty result give `None`.
+pub(crate) fn string(value: &[u8]) -> Option<String> {
+    let start = value.iter().position(|&b| b != b' ')?;
+    let mut bytes = value[start..].strip_prefix(b"'")?.iter();
+    let mut text = Vec::new();
+    loop {
+        match *bytes.next()? {
+            b'\'' if bytes.as_slice().first() == Some(&b'\'') => {
+                bytes.next();
+                text.push(b'\'');
+            }
+            b'\'' => break,
+            b @ 0x20..=0x7e => text.push(b),
+            _ => return None,
+        }
+    }
+    let after = trim_spaces(bytes.as_slice());
+    if !(after.is_empty() || after.starts_with(b"/")) {
+        return None;
+    }
+    let text = trim_spaces(&text);
+    if text.is_empty() {
+        return None;
+    }
+    // Every byte is printable ASCII, so this is valid UTF-8.
+    String::from_utf8(text.to_vec()).ok()
+}
+
+/// The value bytes up to the first `/`, which starts a comment in a card
+/// that holds no string.
+fn before_comment(value: &[u8]) -> &[u8] {
+    let end = value.iter().position(|&b| b == b'/').unwrap_or(value.len());
+    &value[..end]
 }
 
 /// Whether `text` follows the grammar [`decimal`] describes.

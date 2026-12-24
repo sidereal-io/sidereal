@@ -216,10 +216,11 @@ impl Operator for MeasureFileSize {
     }
 }
 
-/// The keywords [`ReadHeader`] reads: the three axis keywords, then the
-/// keywords of each exposure fact.
-const HEADER_KEYWORDS: [&str; 8] = [
-    "NAXIS", "NAXIS1", "NAXIS2", "EXPTIME", "EXPOSURE", "CCD-TEMP", "GAIN", "OFFSET",
+/// The keywords [`ReadHeader`] reads: the three axis keywords, the
+/// keywords of each exposure fact, then those of each capture fact.
+const HEADER_KEYWORDS: [&str; 13] = [
+    "NAXIS", "NAXIS1", "NAXIS2", "EXPTIME", "EXPOSURE", "CCD-TEMP", "GAIN", "OFFSET", "FILTER",
+    "OBJECT", "IMAGETYP", "INSTRUME", "DATE-OBS",
 ];
 
 /// Each exposure fact, with its keywords in the order they are tried.
@@ -306,6 +307,15 @@ impl Operator for ReadHeader {
             let usable = |&x: &f64| name != EXPOSURE_TIME_FACET || x >= 0.0;
             if let Some(value) = value.filter(usable) {
                 proposals.push((name, FacetValue::Decimal(value)));
+            }
+        }
+        let raw = |keyword: &str| {
+            let i = HEADER_KEYWORDS.iter().position(|&k| k == keyword)?;
+            values[i].as_ref()?.as_deref()
+        };
+        for (name, _, keyword) in CAPTURE_TEXT_FACETS {
+            if let Some(text) = raw(keyword).and_then(header::string) {
+                proposals.push((name, FacetValue::Text(text)));
             }
         }
         for (name, value) in proposals {
