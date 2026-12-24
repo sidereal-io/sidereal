@@ -40,8 +40,10 @@ exactly three fraction digits.
 
 ## Consequences
 
-- No layer after the plugin checks a calendar date again: the contract
-  type cannot hold 30 February or year 0.
+- On the write path, no layer after the plugin checks a calendar date
+  again: the contract type cannot hold 30 February or year 0. A reader of
+  the JSON string, such as core's facet reader or an API client, still
+  checks the text and its date, because the text crosses a trust boundary.
 - The stored row and the API value are the same text, and a person can
   read a row directly.
 - The text has a fixed width, so sorting it as text sorts it by time. An

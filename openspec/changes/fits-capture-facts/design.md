@@ -42,8 +42,9 @@
   check, storage, reader, API, page.
 - One bound on text, in core, that holds for every Operator, and a
   refusal reason that never echoes the refused text.
-- A timestamp type whose values are always valid, so no layer after the
-  Operator has to check a calendar date again.
+- A timestamp type whose values are always valid, so no layer on the
+  write path after the Operator has to check a calendar date again. A
+  reader of the stored or API text still checks it.
 - `astro.read-header` keeps one walk of the header for all its keywords.
 
 **Non-Goals:**
