@@ -22,10 +22,12 @@ artifact is still needed.
    `lets-go` starts an issue, and stop. Otherwise the branch is the
    change's name, `<name>`.
 3. The current branch is `<branch>` and the change name is `<name>`.
-   Take the issue's key, `<i>`, and the route line from the caller.
-   The key is the one `lets backlog` prints, such as `149` on GitHub.
-   The route line names the selected schema and explains the choice.
-   When the caller gives no issue, search for it:
+   Take the issue's key, `<i>`, from the first of these that gives one:
+   the `Key:` line of the step prompt; a key the caller gives; or a
+   search with `lets backlog find <branch>`, as below. The key is the
+   one `lets backlog` prints, such as `149` on GitHub. Take the route
+   line from the caller: it names the selected schema and explains the
+   choice. To search for the issue:
 
    ```bash
    lets backlog find <branch>
@@ -37,6 +39,12 @@ artifact is still needed.
    prints an `error` field, show the user its `message` field, and
    stop. For `error: no-backlog`, say to run the `lets-setup-backlog`
    skill.
+4. Read the item's work item reference, the line the draft pull request
+   names it by. Run `lets backlog item <i>` and keep its `reference`
+   field for the draft pull request: the brainstorm puts it, unchanged,
+   in the pull request's description. When it prints an `error` field,
+   show the user its `message` field and stop here, before `## Plan`, so
+   nothing is written yet and a rerun starts clean.
 
 ## Plan
 
