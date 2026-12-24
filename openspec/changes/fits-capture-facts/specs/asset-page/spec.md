@@ -104,11 +104,12 @@ SHALL drop the fraction of a second, not round it.
 
 A timestamp's value SHALL fit its type only when it is a string of the
 form `YYYY-MM-DDThh:mm:ss`, then optionally a `.` and one or more digits,
-then `Z`, for a date and time that exists. Otherwise the asset page SHALL
-count the answer as not a valid Asset.
+then `Z`, for a date and time that exists from year 1 to year 9999, with
+no leap second. Otherwise the asset page SHALL count the answer as not a
+valid Asset.
 
 #### Scenario: A timestamp that is not UTC text
-- **WHEN** the server answers the asset page's request with a facet whose `type` is `timestamp` and whose value is, in turn, the number 1766178273120, `"2026-12-19 21:04:33"`, `"2026-12-19T21:04:33.120+01:00"`, `"2026-12-19T21:04:33.120"` and `"2026-02-30T21:04:33.000Z"`
+- **WHEN** the server answers the asset page's request with a facet whose `type` is `timestamp` and whose value is, in turn, the number 1766178273120, `"2026-12-19 21:04:33"`, `"2026-12-19T21:04:33.120+01:00"`, `"2026-12-19T21:04:33.120"`, `"2026-02-30T21:04:33.000Z"`, `"0000-01-01T00:00:00Z"` and `"2026-12-19T23:59:60Z"`
 - **THEN** the page shows `The image could not be loaded.` and a Retry button
 
 #### Scenario: A timestamp the page accepts

@@ -1,5 +1,23 @@
 ## MODIFIED Requirements
 
+### Requirement: The astro pack records a frame's file size
+
+The astro pack SHALL register an Operator that accepts exactly
+`image/fits`, lists the image pack's facet `image.file-size` as the only
+facet it writes, and proposes, as its value, the number of bytes in the
+version it reads. The astro pack SHALL declare no facet schema of its own
+for a file's size.
+
+#### Scenario: The sample frame's size
+- **WHEN** core runs the astro pack's file-size Operator over a stored `image/fits` version of 5,760 bytes, with the `image.file-size` schema registered
+- **THEN** the version's `image.file-size` value is 5760
+- **AND** its provenance names the astro pack's file-size Operator and the astro pack's version
+
+#### Scenario: What the Operator accepts and writes
+- **WHEN** the astro pack registers
+- **THEN** its file-size Operator accepts exactly `image/fits` and writes exactly `image.file-size`
+- **AND** the only facet schemas the pack declares are `astro.fits.exposure-time`, `astro.fits.sensor-temperature`, `astro.fits.gain`, `astro.fits.offset`, `astro.fits.filter`, `astro.fits.object`, `astro.fits.frame-type`, `astro.fits.camera` and `astro.fits.capture-time`
+
 ### Requirement: The astro pack registers a header Operator for frames
 
 The astro pack SHALL register a header Operator with the id

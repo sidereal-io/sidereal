@@ -44,10 +44,11 @@ exactly three fraction digits.
   type cannot hold 30 February or year 0.
 - The stored row and the API value are the same text, and a person can
   read a row directly.
-- The text has a fixed width, so sorting it as text sorts it by time. A
-  JSONB query can read it as a PostgreSQL `timestamptz` with
-  `(value #>> '{}')::timestamptz`, and an expression index can serve
-  that later.
+- The text has a fixed width, so sorting it as text sorts it by time. An
+  expression index on the text `(value #>> '{}')` can serve sorting and
+  range queries later. A query can read it as a PostgreSQL `timestamptz`
+  with `(value #>> '{}')::timestamptz`, but an index cannot use that cast,
+  because it depends on the session's settings.
 - Every client can parse RFC 3339 in UTC, and none needs to know a time
   zone to read it.
 - An instant finer than a millisecond is cut to the millisecond, and an

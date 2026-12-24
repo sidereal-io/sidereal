@@ -125,7 +125,17 @@ It also has `unix_millis(&self) -> i64`, `Display`, which writes the one
 text form `YYYY-MM-DDThh:mm:ss.sssZ`, and `FromStr`, which reads only that
 form, as `Display` writes it, and refuses everything else. The calendar
 arithmetic is Howard Hinnant's `days_from_civil` and `civil_from_days`,
-about 30 lines, with no dependency.
+about 30 lines, with no dependency. `Display` splits the milliseconds
+into days and the time of day with `div_euclid(86_400_000)` and
+`rem_euclid(86_400_000)`, so an instant before 1970 that is not at
+midnight, such as `1969-12-31T23:59:59.999Z` (`unix_millis()` -1), writes
+correctly.
+
+`FromStr::Err` is a new public `TimestampParseError`, a unit struct that
+derives `Clone, Copy, Debug, PartialEq, Eq` and implements `fmt::Display`
+(`not a UTC timestamp of the form YYYY-MM-DDThh:mm:ss.sssZ`) and
+`std::error::Error`, as the contract's other error types do. It holds no
+part of the input.
 
 - Why: a `Timestamp` cannot hold an invalid value, so core's check is a
   type match, and the reader, the API and the page never meet a 30
@@ -179,8 +189,11 @@ counts and decimals.
 
 - Why one fixed-width text form for timestamps: it is RFC 3339 in UTC, so
   every client can parse it. With four year digits and three fraction
-  digits it sorts by time as text, and PostgreSQL can read it with
-  `(value #>> '{}')::timestamptz` for a later query or index.
+  digits it sorts by time as text, so a later expression index on the
+  text `(value #>> '{}')`, which is immutable, serves sorting and range
+  queries. A query can still read it with `(value #>> '{}')::timestamptz`,
+  but that cast depends on the session's settings, so PostgreSQL does not
+  allow it in an index.
 - Rejected: storing milliseconds as a JSON number and formatting only in
   the API. Stored rows and API values would differ, and the rows would be
   unreadable by a person.
@@ -284,6 +297,20 @@ byte-level builder makes the frames with bytes 0x09, 0x7F and 0xE9. The
 server's `fits_upload` tests build `light.fits` with `frame_with` and the
 five cards. No new committed fixture: the sample frame stays as it is.
 
+Today `card` in `tests/header.rs` and `frame_with` in
+`server/tests/assets.rs` write `{keyword:<8}= {value:>20}` and then 50
+spaces, so a value longer than 20 bytes, such as
+`'2026-12-19T21:04:33.12'`, makes a card longer than 80 bytes. Both
+builders change to pad each card to exactly 80 bytes, and `frame_with`
+asserts that each card is 80 bytes, as `frame_of_cards` already does.
+
+`header_skips_other_cards_between_the_axis_cards` puts the card
+`DATE-OBS= '2026-12-19T22:00:00'` between the axis cards, and its
+`dimensions` helper asserts exactly two proposals. Once
+`astro.read-header` reads `DATE-OBS`, that frame also gives a capture
+time, so the test changes to assert the width, the height and the
+capture time 2026-12-19 22:00:00.000 UTC.
+
 ## Risks / Trade-offs
 
 - [Rolling the server back after text or timestamp values are stored
@@ -312,6 +339,13 @@ five cards. No new committed fixture: the sample frame stays as it is.
   accepts printable ASCII only. The page shows text as literal text in
   its own line, so such a character cannot reach markup. A stricter
   bound would be a spec change.
+- [Core's text bound of 1 to 256 characters with no control characters
+  holds for every Operator, so a later pack that reads a longer or
+  multi-line text, such as an image description or a FITS `CONTINUE`
+  string, cannot store it as a text facet] → That pack's story widens the
+  bound in the `asset-facets` spec or adds a type. Widening the bound
+  later keeps every stored row valid; narrowing it would make stored rows
+  unreadable, so the bound starts narrow.
 - [`openspec validate --strict` warns about the `issue_kind` key that
   Let's Spec writes into `.openspec.yaml`, and `check-openspec` fails on
   any warning] → This is a tool conflict, not part of the change. The
