@@ -52,8 +52,8 @@ Stage status checked against the code on YYYY-MM-DD.
 ```
 
 1. **<Stage>** — <what happens> — supported
-2. **<Stage>** — <what exists, what's missing> — partial ([#N](https://github.com/<owner>/<repo>/issues/N))
-3. **<Stage>** — <what's missing> — gap ([#N](https://github.com/<owner>/<repo>/issues/N))
+2. **<Stage>** — <what exists, what's missing> — partial ([#N](<issuesUrl>/N))
+3. **<Stage>** — <what's missing> — gap ([#N](<issuesUrl>/N))
 4. **<Stage>** — <what's missing; no story yet> — gap
 
 ### People who build <product name>
@@ -64,4 +64,4 @@ Stage status checked against the code on YYYY-MM-DD.
 
 ## Backlog
 
-Stories are GitHub issues: <https://github.com/<owner>/<repo>/issues>.
+Stories are GitHub issues: <<issuesUrl>>.

@@ -25,8 +25,10 @@ read whether its checkout is a
 checks in a story run's child.
 
 1. Take these from the story prompt: `<i>`, `<name>` and `<parent>`
-   from its first line; `<issue-url>`, `<schema>` and `<route line>`
-   from its second line; `<mode>` from its `## Questions` section; and
+   from its first line; `<issue-url>` and `<route line>` from its
+   second line, and `<schema>`, the change's schema, from the
+   `Change schema:` label on that line, never from `Flow schema:`;
+   `<mode>` from its `## Questions` section; and
    its `## Stack` section, when it has one, with the `<blocker>`,
    `<blocker-branch>` and `<blocker-pr>` it names. A story prompt with
    no `## Stack` section is for a story that is not stacked.
