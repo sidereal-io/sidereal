@@ -318,6 +318,9 @@ impl Operator for ReadHeader {
                 proposals.push((name, FacetValue::Text(text)));
             }
         }
+        if let Some(time) = raw("DATE-OBS").and_then(header::date_obs) {
+            proposals.push((CAPTURE_TIME_FACET, FacetValue::Timestamp(time)));
+        }
         for (name, value) in proposals {
             context
                 .propose_facet(name, value)

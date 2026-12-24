@@ -5,7 +5,7 @@
 //! It works on bytes and never decodes a card as text, so a non-ASCII byte
 //! in a comment changes nothing.
 
-use sidereal_plugin_abi::{AssetContext, MAX_COUNT};
+use sidereal_plugin_abi::{AssetContext, Timestamp, MAX_COUNT};
 
 /// The size of one header block.
 const BLOCK: usize = 2880;
@@ -134,6 +134,57 @@ pub(crate) fn string(value: &[u8]) -> Option<String> {
     }
     // Every byte is printable ASCII, so this is valid UTF-8.
     String::from_utf8(text.to_vec()).ok()
+}
+
+/// The value bytes as a capture time: a [`string`] of the form
+/// `YYYY-MM-DDThh:mm:ss`, then optionally `.` and one or more digits, then
+/// optionally `Z`, for a date and time that exists, read as UTC. The
+/// fraction keeps its first three digits and drops the rest. Anything else
+/// gives `None`.
+pub(crate) fn date_obs(value: &[u8]) -> Option<Timestamp> {
+    const FORM: &[u8; 19] = b"dddd-dd-ddTdd:dd:dd";
+    let text = string(value)?;
+    let bytes = text.as_bytes();
+    let (head, mut rest) = bytes.split_at_checked(FORM.len())?;
+    let matches = head.iter().zip(FORM).all(|(&b, &f)| match f {
+        b'd' => b.is_ascii_digit(),
+        _ => b == f,
+    });
+    if !matches {
+        return None;
+    }
+    let mut millisecond = 0;
+    if let Some(fraction) = rest.strip_prefix(b".") {
+        let digits = fraction.iter().take_while(|b| b.is_ascii_digit()).count();
+        if digits == 0 {
+            return None;
+        }
+        // `.12` is 120 milliseconds: pad on the right, then cut to three.
+        millisecond = fraction[..digits]
+            .iter()
+            .chain(b"00")
+            .take(3)
+            .fold(0, |n, b| n * 10 + u16::from(b - b'0'));
+        rest = &fraction[digits..];
+    }
+    if !(rest.is_empty() || rest == b"Z") {
+        return None;
+    }
+    let number = |range: std::ops::Range<usize>| {
+        head[range]
+            .iter()
+            .fold(0u16, |n, b| n * 10 + u16::from(b - b'0'))
+    };
+    // Each field has at most four digits, so every cast below is exact.
+    Timestamp::from_utc(
+        i32::from(number(0..4)),
+        number(5..7) as u8,
+        number(8..10) as u8,
+        number(11..13) as u8,
+        number(14..16) as u8,
+        number(17..19) as u8,
+        millisecond,
+    )
 }
 
 /// The value bytes up to the first `/`, which starts a comment in a card
