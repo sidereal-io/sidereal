@@ -1,7 +1,9 @@
 //! A run whose proposals all pass stores each value with its provenance.
 use super::fixture::*;
 use super::*;
-use sidereal_plugin_abi::{FacetSchema, FacetScope, FacetValue, OperatorError, MAX_COUNT};
+use sidereal_plugin_abi::{
+    FacetSchema, FacetScope, FacetValue, OperatorError, Timestamp, MAX_COUNT,
+};
 
 #[tokio::test]
 async fn a_test_operator_stores_the_first_byte_it_read() {
@@ -343,4 +345,177 @@ async fn a_stored_decimal_that_is_not_a_number_is_a_damaged_database() {
         .facets(version.id, version.version.id)
         .await;
     assert!(matches!(read, Err(DatabaseError::Schema)), "{read:?}");
+}
+
+#[tokio::test]
+async fn a_text_value_reads_back_as_proposed() {
+    let fixture = Fixture::new(|r| {
+        r.declare_facet(text("test.object"));
+        r.register_operator(op(&["test.object"], |context| {
+            context
+                .propose_facet(
+                    "test.object",
+                    FacetValue::Text("M 31 — \"Andromeda\" <b>".into()),
+                )
+                .map_err(|_| OperatorError::Failed("p".into()))
+        }));
+    })
+    .await;
+    let version = fixture.version(b"abc").await;
+    assert_eq!(fixture.run(&version).await.unwrap(), RunOutcome::Succeeded);
+    let facets = fixture
+        .database
+        .facets(version.id, version.version.id)
+        .await
+        .unwrap();
+    assert_eq!(facets.len(), 1);
+    assert_eq!(facets[0].name, "test.object");
+    assert_eq!(facets[0].value_type(), "text");
+    assert_eq!(
+        facets[0].value,
+        FacetValue::Text("M 31 — \"Andromeda\" <b>".into())
+    );
+    assert_eq!(
+        facets[0].json_value(),
+        serde_json::json!("M 31 — \"Andromeda\" <b>")
+    );
+}
+
+#[tokio::test]
+async fn a_timestamp_value_reads_back_as_proposed() {
+    let expected = Timestamp::from_utc(2026, 12, 19, 21, 4, 33, 120).unwrap();
+    let fixture = Fixture::new(|r| {
+        r.declare_facet(timestamp("test.capture-time"));
+        r.register_operator(op(&["test.capture-time"], |context| {
+            let value = Timestamp::from_utc(2026, 12, 19, 21, 4, 33, 120).unwrap();
+            context
+                .propose_facet("test.capture-time", FacetValue::Timestamp(value))
+                .map_err(|_| OperatorError::Failed("p".into()))
+        }));
+    })
+    .await;
+    let version = fixture.version(b"abc").await;
+    assert_eq!(fixture.run(&version).await.unwrap(), RunOutcome::Succeeded);
+    let facets = fixture
+        .database
+        .facets(version.id, version.version.id)
+        .await
+        .unwrap();
+    assert_eq!(facets.len(), 1);
+    assert_eq!(facets[0].name, "test.capture-time");
+    assert_eq!(facets[0].value_type(), "timestamp");
+    assert_eq!(facets[0].value, FacetValue::Timestamp(expected));
+    assert_eq!(
+        facets[0].json_value(),
+        serde_json::json!("2026-12-19T21:04:33.120Z")
+    );
+}
+
+#[tokio::test]
+async fn the_longest_text_of_256_unicode_characters_is_stored() {
+    let fixture = Fixture::new(|r| {
+        r.declare_facet(text("test.object"));
+        r.register_operator(op(&["test.object"], |context| {
+            context
+                .propose_facet("test.object", FacetValue::Text("é".repeat(256)))
+                .map_err(|_| OperatorError::Failed("p".into()))
+        }));
+    })
+    .await;
+    let version = fixture.version(b"abc").await;
+    assert_eq!(fixture.run(&version).await.unwrap(), RunOutcome::Succeeded);
+    let facets = fixture
+        .database
+        .facets(version.id, version.version.id)
+        .await
+        .unwrap();
+    assert_eq!(facets.len(), 1);
+    let expected = "é".repeat(256);
+    assert_eq!(expected.len(), 512);
+    assert_eq!(facets[0].value, FacetValue::Text(expected));
+}
+
+#[tokio::test]
+async fn a_text_value_is_kept_with_leading_and_trailing_spaces() {
+    let fixture = Fixture::new(|r| {
+        r.declare_facet(text("test.filter"));
+        r.register_operator(op(&["test.filter"], |context| {
+            context
+                .propose_facet("test.filter", FacetValue::Text(" Ha ".into()))
+                .map_err(|_| OperatorError::Failed("p".into()))
+        }));
+    })
+    .await;
+    let version = fixture.version(b"abc").await;
+    assert_eq!(fixture.run(&version).await.unwrap(), RunOutcome::Succeeded);
+    let facets = fixture
+        .database
+        .facets(version.id, version.version.id)
+        .await
+        .unwrap();
+    assert_eq!(facets.len(), 1);
+    assert_eq!(facets[0].value, FacetValue::Text(" Ha ".into()));
+}
+
+#[tokio::test]
+async fn the_first_and_last_timestamp_instants_are_stored() {
+    let first = Timestamp::from_utc(1, 1, 1, 0, 0, 0, 0).unwrap();
+    let last = Timestamp::from_utc(9999, 12, 31, 23, 59, 59, 999).unwrap();
+    let fixture = Fixture::new(|r| {
+        r.declare_facet(timestamp("test.capture-time"));
+        r.register_operator(Box::new(Scripted {
+            id: "test.first",
+            version: "1.2.3",
+            writes: &["test.capture-time"],
+            accepts: &["image/x-test"],
+            makes_previews: false,
+            script: |context| {
+                let value = Timestamp::from_utc(1, 1, 1, 0, 0, 0, 0).unwrap();
+                context
+                    .propose_facet("test.capture-time", FacetValue::Timestamp(value))
+                    .map_err(|_| OperatorError::Failed("p".into()))
+            },
+        }));
+        r.register_operator(Box::new(Scripted {
+            id: "test.last",
+            version: "1.2.3",
+            writes: &["test.capture-time"],
+            accepts: &["image/x-test"],
+            makes_previews: false,
+            script: |context| {
+                let value = Timestamp::from_utc(9999, 12, 31, 23, 59, 59, 999).unwrap();
+                context
+                    .propose_facet("test.capture-time", FacetValue::Timestamp(value))
+                    .map_err(|_| OperatorError::Failed("p".into()))
+            },
+        }));
+    })
+    .await;
+
+    for (operator, bytes, expected, expected_json) in [
+        (
+            "test.first",
+            &b"first"[..],
+            first,
+            "0001-01-01T00:00:00.000Z",
+        ),
+        ("test.last", &b"last"[..], last, "9999-12-31T23:59:59.999Z"),
+    ] {
+        let version = fixture.version(bytes).await;
+        assert_eq!(
+            fixture
+                .run_with(fixture.registry.clone(), operator, &version, Arc::default())
+                .await
+                .unwrap(),
+            RunOutcome::Succeeded
+        );
+        let facets = fixture
+            .database
+            .facets(version.id, version.version.id)
+            .await
+            .unwrap();
+        assert_eq!(facets.len(), 1);
+        assert_eq!(facets[0].value, FacetValue::Timestamp(expected));
+        assert_eq!(facets[0].json_value(), serde_json::json!(expected_json));
+    }
 }

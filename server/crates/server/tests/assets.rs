@@ -3995,6 +3995,136 @@ mod fits_upload {
         }
     }
 
+    /// The sample frame with free-format `keyword = value` cards added after
+    /// its axis cards, before its `END` card. Each card is 80 bytes and the
+    /// header stays in one 2,880-byte block, so the frame is 5,760 bytes.
+    fn frame_with_values(cards: &[(&str, &str)]) -> Vec<u8> {
+        let end = 5 * 80;
+        assert_eq!(&FRAME[end..end + 8], b"END     ");
+        let mut header = FRAME[..end].to_vec();
+        for (keyword, value) in cards {
+            let line = format!("{keyword:<8}= {value:<70}");
+            assert_eq!(line.len(), 80, "{line}");
+            header.extend(line.into_bytes());
+        }
+        header.extend(format!("{:<80}", "END").into_bytes());
+        assert!(header.len() <= 2880);
+        header.resize(2880, b' ');
+        header.extend_from_slice(&FRAME[2880..]);
+        header
+    }
+
+    #[tokio::test]
+    async fn a_frames_upload_records_its_capture_facts() {
+        let instance = Instance::new().await;
+        let light = frame_with_values(&[
+            ("FILTER", "'Ha'"),
+            ("OBJECT", "'M 31'"),
+            ("IMAGETYP", "'Light Frame'"),
+            ("INSTRUME", "'ZWO ASI2600MM Pro'"),
+            ("DATE-OBS", "'2026-12-19T21:04:33.12'"),
+        ]);
+        assert_eq!(light.len(), 5760);
+        let (id, version) = instance.uploaded_ids("light.fits", &light).await;
+        let asset = instance.read_asset(&id).await;
+        assert_eq!(asset["processing"], "satisfied");
+        assert_eq!(
+            asset["facets"],
+            serde_json::json!([
+                {"name": "astro.fits.camera", "label": "Camera", "type": "text", "value": "ZWO ASI2600MM Pro", "unit": ""},
+                {"name": "astro.fits.capture-time", "label": "Capture time", "type": "timestamp", "value": "2026-12-19T21:04:33.120Z", "unit": ""},
+                {"name": "astro.fits.filter", "label": "Filter", "type": "text", "value": "Ha", "unit": ""},
+                {"name": "astro.fits.frame-type", "label": "Frame type", "type": "text", "value": "Light Frame", "unit": ""},
+                {"name": "astro.fits.object", "label": "Object", "type": "text", "value": "M 31", "unit": ""},
+                {"name": "image.file-size", "label": "File size", "type": "count", "value": 5760, "unit": "bytes"},
+                {"name": "image.height", "label": "Height", "type": "count", "value": 8, "unit": "pixels"},
+                {"name": "image.width", "label": "Width", "type": "count", "value": 8, "unit": "pixels"}
+            ])
+        );
+        for facet in [
+            "astro.fits.camera",
+            "astro.fits.capture-time",
+            "astro.fits.filter",
+            "astro.fits.frame-type",
+            "astro.fits.object",
+        ] {
+            assert_eq!(
+                instance.producer_of(&version, facet).await,
+                astro("astro.read-header"),
+                "{facet}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_frame_with_unusable_capture_values_is_still_satisfied() {
+        let instance = Instance::new().await;
+        let light = frame_with_values(&[
+            ("FILTER", "Ha"),
+            ("DATE-OBS", "'19/12/26'"),
+            ("OBJECT", "'M 31'"),
+        ]);
+        let (id, _) = instance.uploaded_ids("light.fits", &light).await;
+        let asset = instance.read_asset(&id).await;
+        assert_eq!(asset["processing"], "satisfied");
+        assert_eq!(asset["processing_messages"], serde_json::json!([]));
+        let facets = &asset["facets"];
+        assert_eq!(
+            entry(facets, "astro.fits.object").unwrap(),
+            &serde_json::json!({
+                "name": "astro.fits.object",
+                "label": "Object",
+                "type": "text",
+                "value": "M 31",
+                "unit": ""
+            })
+        );
+        assert_eq!(entry(facets, "astro.fits.filter"), None);
+        assert_eq!(entry(facets, "astro.fits.capture-time"), None);
+        for (name, value) in [
+            ("image.file-size", 5760),
+            ("image.height", 8),
+            ("image.width", 8),
+        ] {
+            assert_eq!(entry(facets, name).unwrap()["value"], value, "{name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_text_facet_with_quotes_and_markup_reads_back_exact_text() {
+        let instance = Instance::new().await;
+        let light = frame_with_values(&[("OBJECT", "'O''Brien \"M 31\" <b>'")]);
+        let (id, _) = instance.uploaded_ids("light.fits", &light).await;
+        let asset = instance.read_asset(&id).await;
+        let object = entry(&asset["facets"], "astro.fits.object").unwrap();
+        assert_eq!(object["type"], "text");
+        assert_eq!(object["value"], "O'Brien \"M 31\" <b>");
+    }
+
+    #[tokio::test]
+    async fn a_timestamp_facet_on_a_whole_second_and_in_an_early_year() {
+        let instance = Instance::new().await;
+        for (name, date_obs, expected) in [
+            (
+                "whole.fits",
+                "'2026-12-19T21:04:33'",
+                "2026-12-19T21:04:33.000Z",
+            ),
+            (
+                "early.fits",
+                "'0001-01-01T00:00:00'",
+                "0001-01-01T00:00:00.000Z",
+            ),
+        ] {
+            let light = frame_with_values(&[("DATE-OBS", date_obs)]);
+            let (id, _) = instance.uploaded_ids(name, &light).await;
+            let asset = instance.read_asset(&id).await;
+            let capture = entry(&asset["facets"], "astro.fits.capture-time").unwrap();
+            assert_eq!(capture["type"], "timestamp", "{name}");
+            assert_eq!(capture["value"], expected, "{name}");
+        }
+    }
+
     #[tokio::test]
     async fn a_pngs_upload_runs_no_astro_operator() {
         let instance = Instance::new().await;

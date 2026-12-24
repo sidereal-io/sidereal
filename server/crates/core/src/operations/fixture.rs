@@ -117,6 +117,26 @@ pub(crate) fn decimal(name: &str) -> FacetSchema {
     }
 }
 
+/// A text schema at version 1, with an empty unit, on the Asset version.
+pub(crate) fn text(name: &str) -> FacetSchema {
+    FacetSchema {
+        label: "Object".into(),
+        value_type: FacetType::Text,
+        unit: String::new(),
+        ..count(name)
+    }
+}
+
+/// A timestamp schema at version 1, with an empty unit, on the Asset version.
+pub(crate) fn timestamp(name: &str) -> FacetSchema {
+    FacetSchema {
+        label: "Capture time".into(),
+        value_type: FacetType::Timestamp,
+        unit: String::new(),
+        ..count(name)
+    }
+}
+
 /// The pack `test`: the Source, then whatever the test registers.
 pub(crate) struct TestPack(pub Box<dyn Fn(&mut Registry)>);
 impl Pack for TestPack {
