@@ -5,10 +5,10 @@
 While its image is collapsed, the asset page SHALL show the image whole, its
 name as literal text, and then its facts: the `Format` line, then one line
 for each facet the server returns, in the server's order. Each facet line
-SHALL show the facet's label, then its value, as "The asset page formats
-each value by its type" says, then its unit. A line with an empty unit
-SHALL show no unit. Every value and unit SHALL be in the mono
-face. The page SHALL show no provenance.
+SHALL show the facet's label, then its value in the format that the
+requirement for its type gives, then its unit. A line with an empty unit
+SHALL show no unit. Every value and unit SHALL be in the mono face. The
+page SHALL show no provenance.
 
 #### Scenario: A new upload's page
 - **WHEN** Nova opens the asset page of `nebula.png`, uploaded after this change, a PNG of 1,234,567 bytes and 4,096 by 2,160 pixels
@@ -45,11 +45,11 @@ face. The page SHALL show no provenance.
 
 The asset page SHALL count an answer as not a valid Asset when any facet
 in it lacks a `type` of `count`, `decimal`, `text` or `timestamp`, or has
-a value that does not fit its type. A count's value fits when it is a
-whole number from 0 to 9,007,199,254,740,991. A decimal's value fits when
-it is a finite number. A text's value fits when it is a string. "The asset
-page's states are distinct" says what the page shows for an answer that
-is not a valid Asset.
+a value that does not fit its type. A count fits when it is a whole number
+from 0 to 9,007,199,254,740,991, a decimal when it is a finite number, a
+text when it is a string, and a timestamp as "The asset page accepts a
+timestamp only as UTC text" says. "The asset page's states are distinct"
+says what the page then shows.
 
 #### Scenario: A type the page does not know
 - **WHEN** the server answers the asset page's request with a facet whose `type` is `boolean`, or with a facet that has no `type`
