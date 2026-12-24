@@ -96,13 +96,65 @@ function formatOf(mediaType: string): string {
   return Object.hasOwn(formats, mediaType) ? formats[mediaType] : mediaType;
 }
 
-// Whether `value` fits a facet of type `type`. Any type but these two fits
-// nothing.
-function fits(type: unknown, value: unknown): type is "count" | "decimal" {
-  if (typeof value !== "number") return false;
-  if (type === "count") return Number.isSafeInteger(value) && value >= 0;
-  if (type === "decimal") return Number.isFinite(value);
-  return false;
+// RFC 3339 text in UTC: a date, `T`, a time to the second, an optional
+// fraction and `Z`.
+const utcTimestamp =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?Z$/;
+
+function daysInMonth(year: number, month: number): number {
+  if (month === 2) {
+    const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+    return leap ? 29 : 28;
+  }
+  return [4, 6, 9, 11].includes(month) ? 30 : 31;
+}
+
+// The text the page shows for a timestamp, `YYYY-MM-DD hh:mm:ss UTC`, or
+// null when `value` is not UTC text for a date and time that exists from
+// year 1 to 9999. The fraction is dropped, not rounded. It never goes
+// through `Date`, which accepts other forms and changes years 0 to 99.
+function timestampText(value: string): string | null {
+  const match = utcTimestamp.exec(value);
+  if (match === null) return null;
+  const [year, month, day, hour, minute, second] = match
+    .slice(1, 7)
+    .map(Number);
+  const exists =
+    year >= 1 &&
+    month >= 1 &&
+    month <= 12 &&
+    day >= 1 &&
+    day <= daysInMonth(year, month) &&
+    hour <= 23 &&
+    minute <= 59 &&
+    second <= 59;
+  if (!exists) return null;
+  return `${value.slice(0, 10)} ${value.slice(11, 19)} UTC`;
+}
+
+// The fact a facet's type and value make, or null when the value does not
+// fit the type. Any type but these four fits nothing.
+function fact(
+  label: string,
+  unit: string,
+  type: unknown,
+  value: unknown,
+): Fact | null {
+  if (type === "count" || type === "decimal") {
+    if (typeof value !== "number") return null;
+    const fitting =
+      type === "count"
+        ? Number.isSafeInteger(value) && value >= 0
+        : Number.isFinite(value);
+    return fitting ? { label, unit, type, value } : null;
+  }
+  if (typeof value !== "string") return null;
+  if (type === "text") return { label, unit, type, value };
+  if (type === "timestamp") {
+    const text = timestampText(value);
+    return text === null ? null : { label, unit, type, value: text };
+  }
+  return null;
 }
 
 // The facts of a facet list, or null when any item is not a fact. Only the
@@ -115,18 +167,13 @@ function facts(list: unknown): Fact[] | null {
       !isObject(item) ||
       typeof item.name !== "string" ||
       typeof item.label !== "string" ||
-      typeof item.unit !== "string" ||
-      typeof item.value !== "number" ||
-      !fits(item.type, item.value)
+      typeof item.unit !== "string"
     ) {
       return null;
     }
-    found.push({
-      label: item.label,
-      type: item.type,
-      value: item.value,
-      unit: item.unit,
-    });
+    const next = fact(item.label, item.unit, item.type, item.value);
+    if (next === null) return null;
+    found.push(next);
   }
   return found;
 }

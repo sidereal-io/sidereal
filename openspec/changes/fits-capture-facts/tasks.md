@@ -34,3 +34,4 @@
 - 1.2: the version test `decimal_facets_are_abi_version_5` is renamed `text_and_timestamp_facets_are_abi_version_6`.
 - 1.4: the test commit has no test for a damaged `text` row (JSON number 42) or `timestamp` row (`"2026-02-30T21:04:33.000Z"`). The requirement is named under `Tested:`, so the build wrote no test of its own for them; `Database::facets` still treats both as `DatabaseError::Schema`.
 - 2.2 and 2.3: `header::string` is the code of both tasks, so it lands in one commit that ticks 2.3. Task 2.2's test `header_of_a_frame_with_all_five_capture_facts` also asserts the capture time, so 2.2 is ticked with 2.4.
+- 3.1 and 3.2: the test writer's 3.1 tests render text and timestamp lines, so they pass only once 3.2 formats them. The check lands in its own commit with no tick, and 3.1 is ticked with 3.2.
