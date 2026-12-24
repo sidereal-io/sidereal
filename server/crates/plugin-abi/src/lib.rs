@@ -483,16 +483,29 @@ impl Timestamp {
         second: u8,
         millisecond: u16,
     ) -> Option<Self> {
-        let _ = (year, month, day, hour, minute, second, millisecond);
-        unimplemented!("Timestamp::from_utc")
+        let valid = (1..=9999).contains(&year)
+            && (1..=12).contains(&month)
+            && day >= 1
+            && day <= days_in_month(year, month)
+            && hour <= 23
+            && minute <= 59
+            && second <= 59
+            && millisecond <= 999;
+        if !valid {
+            return None;
+        }
+        let days = days_from_civil(year, month, day);
+        let seconds = i64::from(hour) * 3600 + i64::from(minute) * 60 + i64::from(second);
+        Self::from_unix_millis(days * MILLIS_PER_DAY + seconds * 1000 + i64::from(millisecond))
     }
 
     /// The timestamp `millis` milliseconds after 1970-01-01 00:00:00.000
     /// UTC (before it, when negative), or `None` when that is outside
     /// `-62_135_596_800_000..=253_402_300_799_999`.
     pub fn from_unix_millis(millis: i64) -> Option<Self> {
-        let _ = millis;
-        unimplemented!("Timestamp::from_unix_millis")
+        (Self::FIRST_MILLIS..=Self::LAST_MILLIS)
+            .contains(&millis)
+            .then_some(Self(millis))
     }
 
     /// The milliseconds since 1970-01-01 00:00:00.000 UTC: negative before
@@ -500,6 +513,59 @@ impl Timestamp {
     pub fn unix_millis(&self) -> i64 {
         self.0
     }
+
+    /// 0001-01-01 00:00:00.000 UTC.
+    const FIRST_MILLIS: i64 = -62_135_596_800_000;
+    /// 9999-12-31 23:59:59.999 UTC.
+    const LAST_MILLIS: i64 = 253_402_300_799_999;
+}
+
+const MILLIS_PER_DAY: i64 = 86_400_000;
+
+fn is_leap_year(year: i32) -> bool {
+    year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+}
+
+fn days_in_month(year: i32, month: u8) -> u8 {
+    match month {
+        2 if is_leap_year(year) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+/// Days from 1970-01-01 to a date in the proleptic Gregorian calendar.
+/// Howard Hinnant's `days_from_civil`: shifting the year to start in March
+/// puts the leap day last, so each 400-year era has a fixed length.
+fn days_from_civil(year: i32, month: u8, day: u8) -> i64 {
+    let year = i64::from(year) - i64::from(month <= 2);
+    let era = year.div_euclid(400);
+    let year_of_era = year.rem_euclid(400);
+    let month = i64::from(month);
+    let day_of_year = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + i64::from(day) - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}
+
+/// The date of a day counted from 1970-01-01: the inverse of
+/// [`days_from_civil`], also Howard Hinnant's.
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let days = days + 719_468;
+    let era = days.div_euclid(146_097);
+    let day_of_era = days.rem_euclid(146_097);
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted_month = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
+    let month = if shifted_month < 10 {
+        shifted_month + 3
+    } else {
+        shifted_month - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    (year, month, day)
 }
 
 /// Writes the one text form, `YYYY-MM-DDThh:mm:ss.sssZ`, such as
@@ -507,8 +573,16 @@ impl Timestamp {
 /// digits.
 impl fmt::Display for Timestamp {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let _ = f;
-        unimplemented!("Timestamp as text")
+        let (year, month, day) = civil_from_days(self.0.div_euclid(MILLIS_PER_DAY));
+        let millis = self.0.rem_euclid(MILLIS_PER_DAY);
+        let (seconds, millisecond) = (millis / 1000, millis % 1000);
+        write!(
+            f,
+            "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{millisecond:03}Z",
+            seconds / 3600,
+            seconds / 60 % 60,
+            seconds % 60
+        )
     }
 }
 
@@ -519,8 +593,32 @@ impl std::str::FromStr for Timestamp {
     type Err = TimestampParseError;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let _ = text;
-        unimplemented!("Timestamp from text")
+        const FORM: &[u8; 24] = b"dddd-dd-ddTdd:dd:dd.dddZ";
+        let bytes = text.as_bytes();
+        let matches = bytes.len() == FORM.len()
+            && bytes.iter().zip(FORM).all(|(&b, &f)| match f {
+                b'd' => b.is_ascii_digit(),
+                _ => b == f,
+            });
+        if !matches {
+            return Err(TimestampParseError);
+        }
+        let number = |range: std::ops::Range<usize>| {
+            bytes[range]
+                .iter()
+                .fold(0u32, |n, b| n * 10 + u32::from(b - b'0'))
+        };
+        // Each field has at most four digits, so every cast below is exact.
+        Self::from_utc(
+            number(0..4) as i32,
+            number(5..7) as u8,
+            number(8..10) as u8,
+            number(11..13) as u8,
+            number(14..16) as u8,
+            number(17..19) as u8,
+            number(20..23) as u16,
+        )
+        .ok_or(TimestampParseError)
     }
 }
 
