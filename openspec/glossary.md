@@ -69,6 +69,8 @@ Shared vocabulary for Sidereal. A spec folder under `openspec/specs/` may hold i
 - **Original** — an asset a Source brought into the library, as opposed to a derived asset.
   The library lists originals only.
 - **Frame** — one FITS image file as the camera or a stacking program wrote it.
+- **Header card** — one 80-character line of a FITS header that holds a keyword and, for most
+  keywords, a value and a comment.
 
 ## Configuration
 

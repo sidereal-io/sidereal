@@ -722,14 +722,30 @@ describe("AssetPage", () => {
       asset({
         name: "m42.fits",
         media_type: "image/fits",
-        facets: [{ ...fileSize, value: 5760 }],
+        facets: [
+          { ...fileSize, value: 5760 },
+          { name: "image.height", label: "Height", value: 8, unit: "pixels" },
+          { name: "image.width", label: "Width", value: 8, unit: "pixels" },
+        ],
       }),
     ]);
     showPage();
     await screen.findByRole("heading", { name: "m42.fits" });
     screen.getByText("No preview yet.");
-    expect(terms()).toEqual(["Format", "File size", "Processing"]);
-    expect(definitions()).toEqual(["FITS", "5,760 bytes", "Done"]);
+    expect(terms()).toEqual([
+      "Format",
+      "File size",
+      "Height",
+      "Width",
+      "Processing",
+    ]);
+    expect(definitions()).toEqual([
+      "FITS",
+      "5,760 bytes",
+      "8 pixels",
+      "8 pixels",
+      "Done",
+    ]);
     expect(screen.queryByRole("img")).toBeNull();
     expect(document.querySelector("[src]")).toBeNull();
     expect(screen.queryByRole("button", { name: "Expand" })).toBeNull();
