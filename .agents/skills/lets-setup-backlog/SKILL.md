@@ -122,6 +122,33 @@ consequence of the fix before asking. Run a fix only when the user says so.
   Project's settings page, `<project url>/settings`, and say which option to
   add or rename. A rename keeps every item's value.
 
+Then check the older discovery parents. A discovery parent is an open
+issue where a `lets-shape` discovery run keeps its status line, its
+`Input:` line and its `Map:` line, and it carries the discovery-parent
+mark. Parents written before the mark existed lack it. Run
+`lets backlog unmarked`, which lists them:
+
+- **An `error` field:** show its `message` field, mark nothing, and stop.
+- **The `unmarked` field is empty:** nothing to do.
+- **The `unmarked` field is not empty:** it lists open issues that look
+  like parents written before the mark, and lack it. Until they carry it,
+  `lets-shape` and `lets-go` do not find them, and a run on one's input can
+  start a second discovery. Name each one to the user, by its `label`
+  field and its `title` field. Then ask this confirmation question, with
+  no recommendation, where `<list>` holds each entry as its label and
+  title, in the field's order, separated by `; `:
+
+  `Mark these open issues as discovery parents: <list>?`
+
+  - **Yes:** run `lets backlog edit <i> --discovery-parent` for each entry,
+    in order. When one returns `result: failed` or prints an `error`
+    field, stop, and name each entry not marked, with the `message` field. Then run `lets backlog unmarked`
+    again, to show the user what is left.
+  - **Anything else:** mark nothing.
+
+This check is the only place that runs `lets backlog unmarked` or asks
+this question: `lets-shape` and `lets-go` ask nothing about older parents.
+
 When there are no gaps, say the backlog is ready. Then tell the user two
 things:
 

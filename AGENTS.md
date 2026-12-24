@@ -87,7 +87,7 @@ These rules come from lets-spec, and apply to every agent.
   `lets-shape` sets Kind, Priority, Size and Status; `lets-go`
   picks, claims and routes. Never set a Project field with `gh` outside
   those skills. Every piece of work is an issue, and its pull request
-  says `Closes #<n>`. An epic is a parent issue with its stories as
+  holds the work item reference that `lets backlog item` gives. An epic is a parent issue with its stories as
   sub-issues. Dependencies are "blocked by" links on the story they
   block. Put a blocker on each story it blocks, never only on the epic:
   picking the next story cannot see a blocker on a parent issue. A

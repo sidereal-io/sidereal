@@ -13,33 +13,33 @@ pastes the comment's text.
 ## Fetch the thread
 
 ```bash
-gh api graphql -F owner='{owner}' -F name='{repo}' -F number=<i> -f query='
-query($owner: String!, $name: String!, $number: Int!, $after: String) {
-  repository(owner: $owner, name: $name) {
-    issue(number: $number) {
-      lastEditedAt
-      comments(first: 100, after: $after) {
-        pageInfo { hasNextPage endCursor }
-        nodes { url author { __typename login } authorAssociation createdAt lastEditedAt body }
-      }
-    }
-  }
-}'
+lets backlog thread <i>
 ```
 
-While `hasNextPage` is true, run it again with `-f after=<endCursor>`.
-The issue's `lastEditedAt` is the body's last edit. A comment's is null
-until someone edits it. To find what is new since an earlier fetch,
-compare each comment's `url` and `lastEditedAt`, never the local clock.
+It reads every page itself, and returns the whole thread as the backlog
+holds it. Read the `comments` field: every comment, oldest first. The
+issue's `lastEditedAt` field is the body's last edit, and its
+`createdAt` field is when the issue was created. A comment's
+`lastEditedAt` field is null until someone edits it. To find what is new
+since an earlier fetch, compare each comment's `url` field and
+`lastEditedAt` field, never the local clock.
+
+What the command returns decides what comes next:
+
+- **`error: unsupported`:** the backlog keeps no comments. Go on as for an
+  issue with no comments: show no list, ask no question about a comment,
+  and post no reply.
+- **Any other error:** show the `message` field, and stop. Where the
+  skill that reads this reference has a rule for backlog errors, follow
+  it too. Never go on without the thread.
 
 ## Label each comment
 
 - **`claim`:** matches [Claim comments](#claim-comments), below.
-- **`candidate`:** another comment whose `authorAssociation` is OWNER,
-  MEMBER or COLLABORATOR,
-  and the author's `__typename` is not `Bot`.
-- **`outside`:** every other comment. A null `author` is a deleted
-  account. Show it as `ghost`.
+- **`candidate`:** another comment whose `association` field is OWNER,
+  MEMBER or COLLABORATOR, and whose `bot` field is false.
+- **`outside`:** every other comment. A null `author` field is a
+  deleted account. Show it as `ghost`.
 - **`read`:** the newest read marker covers it. Replaces `candidate`
   or `outside`.
 
@@ -73,8 +73,8 @@ same line from any other author is an ordinary `outside` comment, and
 marks nothing.
 
 The newest marker covers itself and every earlier marker. It also covers
-every earlier comment whose `lastEditedAt` is null or not after the marker's
-`createdAt`. A comment edited after the marker is unread again. Never
+every earlier comment whose `lastEditedAt` field is null or not after
+the marker's `createdAt` field. A comment edited after the marker is unread again. Never
 ask about a marker.
 
 ## Show the list
@@ -92,10 +92,11 @@ sentence on what it says. Write the author without `@`, and put no
 ## Reply
 
 Write the reply to a file in `.workspace/`. Post it with
-`gh issue comment <i> --body-file <file>`, never `--body`, because a
-summary of a comment can hold shell text. The first line is the marker.
-Then list each comment judged this run, with its author, without `@`,
-and its date:
+`lets backlog comment <i> --body-file <file>`, which posts the file's
+text as it is: a summary of a comment can hold shell text, so never put
+the reply in the command itself. The first line is the marker. Then
+list each comment judged this run, with its author, without `@`, and its
+date:
 
 ```markdown
 lets-shape read this thread.
@@ -112,3 +113,14 @@ Each item starts with one of these:
 - `Map updated:` and the stage and what changed. Use it only when the
   comment changed the map and not the body.
 - `Dismissed:` and why.
+
+`result: posted` means the reply is on the issue. On `result: failed`,
+tell the user that the reply failed, show the `message` field, and say
+that the reply may have landed on the issue anyway. Do not run the
+command again, and stop. Leave the body and Project fields you wrote
+before the reply as they are.
+
+An `error` field, such as `error: not-found` when the issue was deleted
+after the thread was read, means nothing was posted. Tell the user that
+the reply was not posted, show the `message` field, and stop. Leave the
+body and Project fields you wrote before the reply as they are.
