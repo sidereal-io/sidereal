@@ -210,7 +210,6 @@ impl Fixture {
             &self.objects,
             self.registry.clone(),
             IngestRequest {
-                source: "test.anything",
                 name: "nebula.png",
                 goal: GOAL,
                 actor: Some(self.nova),

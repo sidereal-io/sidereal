@@ -58,6 +58,8 @@ use test_support::TestDatabase;
 const PASSWORD: &str = "correct-horse-battery";
 const SECONDS: Duration = Duration::from_secs(10);
 const PNG: &[u8] = include_bytes!("fixtures/nebula.png");
+/// The astro pack's sample frame.
+const FRAME: &[u8] = include_bytes!("../../packs/astro/tests/fixtures/mono-16-8x8.fits");
 const JPEG: &[u8] = include_bytes!("fixtures/nebula.jpg");
 const BOUNDARY: &str = "sidereal-test-boundary";
 
@@ -1195,10 +1197,11 @@ fn state_of(name: &'static str, processing: &'static str) -> impl Fn(&Value) -> 
 }
 
 /// The fields of a list entry, in order.
-const ENTRY_FIELDS: [&str; 7] = [
+const ENTRY_FIELDS: [&str; 8] = [
     "current_version_id",
     "id",
     "kind",
+    "media_type",
     "name",
     "original_url",
     "preview_url",
@@ -1228,7 +1231,22 @@ mod upload_messages {
         fields.sort_unstable();
         assert_eq!(fields, ENTRY_FIELDS);
         assert_eq!(asset["name"], "nebula.png");
+        assert_eq!(asset["media_type"], "image/png");
         assert_eq!(asset["id"], body["asset"]["id"]);
+        served.settle().await;
+    }
+
+    /// asset-library "A frame's message".
+    #[tokio::test]
+    async fn a_frames_upload_sends_its_media_type() {
+        let db = TestDatabase::new();
+        let served = stored(&db, SLOW, |library| library).await;
+        let mut feed = Feed::open(&served).await;
+        let (status, _) = served.upload("m42.fits", FRAME).await;
+        assert_eq!(status, StatusCode::CREATED);
+        let asset = feed.until(SECONDS, |_| true).await;
+        assert_eq!(asset["name"], "m42.fits");
+        assert_eq!(asset["media_type"], "image/fits");
         served.settle().await;
     }
 

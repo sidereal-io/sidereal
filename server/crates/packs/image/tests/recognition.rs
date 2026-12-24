@@ -193,3 +193,10 @@ fn a_damaged_jpeg_with_its_signature_is_still_recognized() {
         Ok(AssetProposal::new("image", "image/jpeg"))
     );
 }
+
+#[test]
+fn registration_names_png_jpeg_and_tiff_as_the_sources_formats() {
+    let mut registry = Registry::new();
+    registry.register_pack(&runner::pack()).unwrap();
+    assert_eq!(registry.formats(), ["PNG", "JPEG", "TIFF"]);
+}

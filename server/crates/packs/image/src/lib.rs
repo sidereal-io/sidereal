@@ -114,6 +114,10 @@ impl Source for ManualUpload {
         env!("CARGO_PKG_VERSION")
     }
 
+    fn formats(&self) -> &[&str] {
+        formats::names()
+    }
+
     fn run(&self, context: &mut AssetContext<'_>) -> Result<(), SourceError> {
         let head = io::head(context, formats::probe_len())
             .ok_or_else(|| SourceError::Failed("could not read the candidate".into()))?;

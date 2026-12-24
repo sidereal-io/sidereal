@@ -5,13 +5,40 @@
 //! use — and never against `core` internals. That direction is enforced by
 //! `server/scripts/check-arch.sh`.
 //!
-//! The components below are id-bearing stubs with no behaviour yet (no FITS
-//! reading, no plate solving, no ingest). The FITS Source and the
-//! plate-solve Operator say so when run.
+//! Its FITS Source brings a frame, one FITS image file, into the library. It
+//! recognises a frame by its first header card alone and reads nothing
+//! else. Its file-size Operator records a frame's size in bytes under the
+//! image pack's facet `image.file-size`: one facet per fact (ADR-008), and
+//! the pack that adds a format adds its Operators (ADR-019).
+//!
+//! The plate-solve Operator and the Immich Sink are id-bearing stubs with no
+//! behaviour yet; the Operator says so when run.
 
 use sidereal_plugin_abi::{
-    AssetContext, Operator, OperatorError, Pack, Registry, Sink, Source, SourceError,
+    AssetContext, AssetProposal, FacetValue, Operator, OperatorError, Pack, Registry, Sink, Source,
+    SourceError,
 };
+
+/// The id of the FITS Source.
+pub const FITS_SOURCE: &str = "astro.fits";
+
+/// The media type the FITS Source gives a frame.
+const FITS_MEDIA_TYPE: &str = "image/fits";
+
+/// The id of the file-size Operator.
+pub const FILE_SIZE: &str = "astro.measure-file-size";
+
+/// The facet the file-size Operator writes. The image pack declares it;
+/// this pack cannot import that pack's name, so the server checks that the
+/// two names agree.
+pub const FILE_SIZE_FACET: &str = "image.file-size";
+
+/// The refusal the FITS Source gives for anything that is not a frame.
+const NOT_FITS: &str = "only FITS files are supported";
+
+/// How many leading bytes decide: the first card's keyword, `= ` and a
+/// fixed-format logical value, which ends at byte 30.
+const FIRST_CARD_VALUE_END: usize = 30;
 
 /// The astrophotography domain pack.
 pub struct AstroPack;
@@ -23,24 +50,86 @@ impl Pack for AstroPack {
 
     fn register(&self, registry: &mut Registry) {
         registry.register_source(Box::new(FitsSource));
+        registry.register_operator(Box::new(MeasureFileSize));
         registry.register_operator(Box::new(PlateSolveOperator));
         registry.register_sink(Box::new(ImmichSink));
     }
 }
 
-/// Reads FITS/XISF frames into assets (stub).
+/// Brings a frame into the library. It accepts a candidate whose first
+/// header card is `SIMPLE  = ` with the logical value `T`, and reads only
+/// the first 30 bytes to decide.
 struct FitsSource;
 impl Source for FitsSource {
     fn id(&self) -> &str {
-        "astro.fits"
+        FITS_SOURCE
     }
 
     fn version(&self) -> &str {
         env!("CARGO_PKG_VERSION")
     }
 
-    fn run(&self, _context: &mut AssetContext<'_>) -> Result<(), SourceError> {
-        Err(SourceError::Unsupported)
+    fn formats(&self) -> &[&str] {
+        &["FITS"]
+    }
+
+    fn run(&self, context: &mut AssetContext<'_>) -> Result<(), SourceError> {
+        let mut head = [0; FIRST_CARD_VALUE_END];
+        let mut filled = 0;
+        while filled < head.len() {
+            let read = context
+                .read_candidate(filled as u64, &mut head[filled..])
+                .map_err(|_| SourceError::Failed("could not read the candidate".into()))?;
+            if read == 0 {
+                break;
+            }
+            filled += read;
+        }
+        if filled < head.len() || !says_simple_is_true(&head) {
+            return Err(SourceError::Refused(NOT_FITS.into()));
+        }
+        context
+            .propose_asset(AssetProposal::new("image", FITS_MEDIA_TYPE))
+            .map_err(|_| SourceError::Failed("the proposal was refused".into()))
+    }
+}
+
+/// Whether `head` is `SIMPLE  = ` followed by one `T` among 19 spaces. It
+/// compares bytes and trims nothing, so a tab or a line break refuses.
+fn says_simple_is_true(head: &[u8; FIRST_CARD_VALUE_END]) -> bool {
+    let Some(value) = head.strip_prefix(b"SIMPLE  = ") else {
+        return false;
+    };
+    value.iter().filter(|&&b| b == b'T').count() == 1
+        && value.iter().all(|&b| b == b'T' || b == b' ')
+}
+
+/// Records a frame's size in bytes. It reads no bytes: the size is the
+/// fact, and the host has checked that the stored object has that size.
+struct MeasureFileSize;
+impl Operator for MeasureFileSize {
+    fn id(&self) -> &str {
+        FILE_SIZE
+    }
+
+    fn version(&self) -> &str {
+        env!("CARGO_PKG_VERSION")
+    }
+
+    fn writes(&self) -> &[&str] {
+        &[FILE_SIZE_FACET]
+    }
+
+    fn accepts(&self) -> &[&str] {
+        &[FITS_MEDIA_TYPE]
+    }
+
+    fn run(&self, context: &mut AssetContext<'_>) -> Result<(), OperatorError> {
+        let size = i64::try_from(context.candidate_size())
+            .map_err(|_| OperatorError::Failed("the version is too large to count".into()))?;
+        context
+            .propose_facet(FILE_SIZE_FACET, FacetValue::Integer(size))
+            .map_err(|_| OperatorError::Failed("the proposal was refused".into()))
     }
 }
 
@@ -60,7 +149,7 @@ impl Operator for PlateSolveOperator {
     }
 
     fn accepts(&self) -> &[&str] {
-        &["image/fits"]
+        &[FITS_MEDIA_TYPE]
     }
 
     fn run(&self, _context: &mut AssetContext<'_>) -> Result<(), OperatorError> {

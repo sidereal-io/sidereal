@@ -41,6 +41,7 @@ const entry = (id: string, name: string) => ({
   kind: "image",
   name,
   current_version_id: `${id.slice(0, 8)}-0000-4000-8000-000000000000`,
+  media_type: "image/png",
   original_url: `/api/assets/${id}/original`,
   preview_url: null,
   processing: "pending",

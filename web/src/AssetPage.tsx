@@ -7,7 +7,12 @@ import {
   type ReactNode,
 } from "react";
 import { InBar } from "./Bar.tsx";
-import { imageUrlOf, processingWordOf, type ProcessingWord } from "./entry.ts";
+import {
+  imageUrlOf,
+  noPreviewYet,
+  processingWordOf,
+  type ProcessingWord,
+} from "./entry.ts";
 import ImageViewer from "./ImageViewer.tsx";
 import { Link } from "./navigation.tsx";
 import "./AssetPage.css";
@@ -22,6 +27,8 @@ interface Asset {
   name: string;
   // The address the image shows from: its preview, or else its original.
   imageUrl: string;
+  // Whether the current version has a preview.
+  hasPreview: boolean;
   // The current version's media type, such as `image/png`.
   mediaType: string;
   facts: Fact[];
@@ -50,6 +57,7 @@ const formats: Record<string, string> = {
   "image/png": "PNG",
   "image/jpeg": "JPEG",
   "image/tiff": "TIFF",
+  "image/fits": "FITS",
 };
 
 function formatOf(mediaType: string): string {
@@ -117,6 +125,7 @@ function assetOf(body: unknown, id: string): Asset | null {
   return {
     name: asset.name,
     imageUrl,
+    hasPreview: asset.preview_url !== null,
     mediaType: asset.media_type,
     facts: list,
     processing,
@@ -147,8 +156,9 @@ function LibraryLink({ className }: { className?: string }) {
   );
 }
 
-// The image, whole and uncropped. When the browser cannot show it, a 3:2
-// frame says so, and the name and facts stay beside it. Once it has loaded,
+// The image, whole and uncropped. When the browser cannot show it, or it is
+// a frame with no preview yet, a 3:2 frame says so, and the name and facts
+// stay beside it. Once it has loaded,
 // `Expand`, or a click on the image, expands it into the image viewer, which
 // draws from this same `<img>` (design decisions 1 and 6).
 function Picture({ asset }: { asset: Asset }) {
@@ -181,7 +191,9 @@ function Picture({ asset }: { asset: Asset }) {
 
   return (
     <figure className="asset-frame">
-      {state === "broken" ? (
+      {noPreviewYet(asset.mediaType, asset.hasPreview) ? (
+        <p className="asset-broken">No preview yet.</p>
+      ) : state === "broken" ? (
         <p className="asset-broken">This image could not be displayed.</p>
       ) : (
         <img

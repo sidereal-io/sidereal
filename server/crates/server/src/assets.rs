@@ -38,7 +38,8 @@ use sidereal_core::{
     storage::objects::{ObjectStore, StageError, Staged, Staging, MAX_UPLOAD_BYTES},
 };
 use sidereal_pack_astro::AstroPack;
-use sidereal_pack_image::{ImagePack, FILE_SIZE, MAKE_PREVIEW, MANUAL_UPLOAD, READ_HEADER};
+use sidereal_pack_astro::FILE_SIZE as FRAME_FILE_SIZE;
+use sidereal_pack_image::{ImagePack, FILE_SIZE, MAKE_PREVIEW, READ_HEADER};
 use sidereal_plugin_abi::Registry;
 use std::{
     convert::Infallible,
@@ -57,7 +58,8 @@ use tower_http::limit::RequestBodyLimitLayer;
 pub const TRANSPORT_LIMIT: usize = 105_906_176;
 
 /// The processing goal each new original's version gets: its file size,
-/// its header and its preview.
+/// its header and its preview. Each pack's Operators run over the media
+/// types they accept; the others count as done.
 pub const PROCESSED: &str = "processed";
 
 /// Staged writes go to disk in chunks of about this size.
@@ -104,6 +106,7 @@ impl Library {
                 name: PROCESSED.to_owned(),
                 operators: vec![
                     FILE_SIZE.to_owned(),
+                    FRAME_FILE_SIZE.to_owned(),
                     READ_HEADER.to_owned(),
                     MAKE_PREVIEW.to_owned(),
                 ],
@@ -233,11 +236,13 @@ pub(crate) fn routes(database: Database, library: Library, log: Log) -> Router<D
 }
 
 /// The Registry of every compiled-in pack, with the image pack's previews
-/// made by `previews`.
+/// made by `previews`. The image pack registers first, so upload offers a
+/// file to its Source first and the refusal names PNG, JPEG and TIFF
+/// before FITS.
 fn production_registry(previews: &Arc<WorkerRunner>) -> Registry {
     let images = ImagePack::new(previews.clone());
     let mut registry = Registry::new();
-    for pack in [&AstroPack as &dyn sidereal_plugin_abi::Pack, &images] {
+    for pack in [&images as &dyn sidereal_plugin_abi::Pack, &AstroPack] {
         if let Err(error) = registry.register_pack(pack) {
             panic!("a compiled-in pack was refused: {error}");
         }
@@ -245,15 +250,17 @@ fn production_registry(previews: &Arc<WorkerRunner>) -> Registry {
     registry
 }
 
-/// One Asset as the API shows it. `preview_url` is `null` when its current
-/// version has no preview; `processing` is the state of that version's
-/// goal.
+/// One Asset as the API shows it. `media_type` is its current version's,
+/// as its Source recognised it from the bytes; `preview_url` is `null` when
+/// that version has no preview; `processing` is the state of that
+/// version's goal.
 pub(crate) fn entry(record: &AssetRecord) -> Value {
     json!({
         "id": record.id.to_string(),
         "kind": record.kind,
         "name": record.name,
         "current_version_id": record.current_version_id.to_string(),
+        "media_type": record.version.media_type,
         "original_url": format!("/api/assets/{}/original", record.id),
         "preview_url": record
             .has_preview
@@ -276,8 +283,8 @@ async fn list(State(assets): State<Assets>) -> Response {
     }
 }
 
-/// One Asset with its current version's media type, the facet values of
-/// the Asset and that version, and its goal's messages: the reasons of the
+/// One Asset's list entry with the facet values of the Asset and its
+/// current version, and its goal's messages: the reasons of the
 /// runs that failed when the goal needs attention, and none otherwise.
 /// A database failure is 503, so it never reads as a missing Asset or as an
 /// Asset with no facets.
@@ -303,7 +310,6 @@ async fn read(State(assets): State<Assets>, Path(id): Path<String>) -> Response 
         Err(error) => return failed(&error),
     };
     let mut asset = entry(&record);
-    asset["media_type"] = json!(record.version.media_type);
     asset["processing_messages"] = json!(record.processing_messages);
     asset["facets"] = facets
         .iter()
@@ -430,13 +436,13 @@ fn unavailable() -> Response {
 }
 
 /// Every refusal an upload can get, each with a fixed message, apart from
-/// the Source's reason for a format it does not take.
+/// the reason for a file that no Source accepts.
 #[derive(Debug)]
 enum UploadError {
     Malformed,
     TooLarge,
-    /// The Source refused the file, with its own reason. The server names
-    /// no format.
+    /// No Source accepted the file. The reason, from the Registry, names
+    /// every format the Sources recognise; the server keeps no list.
     Unsupported(String),
     NoStorage,
     Failed,
@@ -665,7 +671,6 @@ async fn save(
         objects,
         assets.library.registry.clone(),
         IngestRequest {
-            source: MANUAL_UPLOAD,
             name: &name,
             goal: &assets.library.plan.name,
             actor: Some(actor),
@@ -721,13 +726,45 @@ mod tests {
     fn the_processed_goal_runs_the_file_size_header_and_preview_operators() {
         let library = Library::new(None);
         assert!(library.registry.operator(FILE_SIZE).is_some());
+        assert!(library.registry.operator(FRAME_FILE_SIZE).is_some());
         assert!(library.registry.operator(READ_HEADER).is_some());
         assert!(library.registry.operator(MAKE_PREVIEW).is_some());
-        assert!(library.registry.source(MANUAL_UPLOAD).is_some());
+        assert!(library
+            .registry
+            .source(sidereal_pack_image::MANUAL_UPLOAD)
+            .is_some());
         assert_eq!(library.plan().name, "processed");
         assert_eq!(
             library.plan().operators,
-            [FILE_SIZE, READ_HEADER, MAKE_PREVIEW]
+            [
+                "image.measure-file-size",
+                "astro.measure-file-size",
+                "image.read-header",
+                "image.make-preview"
+            ]
+        );
+    }
+
+    /// The astro pack writes the image pack's facet under a name of its
+    /// own, so a rename of one must reach the other.
+    #[test]
+    fn both_packs_name_the_same_file_size_facet() {
+        assert_eq!(
+            sidereal_pack_astro::FILE_SIZE_FACET,
+            sidereal_pack_image::FILE_SIZE_FACET
+        );
+    }
+
+    #[test]
+    fn the_image_pack_registers_before_the_astro_pack() {
+        let library = Library::new(None);
+        assert_eq!(
+            library.registry.source_ids(),
+            ["image.manual-upload", "astro.fits"]
+        );
+        assert_eq!(
+            library.registry.refusal(),
+            "only PNG, JPEG, TIFF and FITS files are supported"
         );
     }
 }
