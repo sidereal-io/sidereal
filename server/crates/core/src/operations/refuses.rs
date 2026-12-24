@@ -126,6 +126,67 @@ async fn one_refused_proposal_among_valid_ones_stores_none() {
     refused(&fixture).await;
 }
 
+fn propose_decimal(
+    context: &mut AssetContext<'_>,
+    name: &str,
+    value: f64,
+) -> Result<(), OperatorError> {
+    context
+        .propose_facet(name, FacetValue::Decimal(value))
+        .map_err(|_| OperatorError::Failed("proposal".into()))
+}
+
+/// Run an Operator that may write `test.temperature`, a decimal, and
+/// `test.size`, a count, and check that core refused its proposal for
+/// `facet`, naming it.
+async fn refuses_proposal(
+    facet: &str,
+    script: fn(&mut AssetContext<'_>) -> Result<(), OperatorError>,
+) {
+    let fixture = Fixture::new(move |r| {
+        r.declare_facet(decimal("test.temperature"));
+        r.declare_facet(count("test.size"));
+        r.register_operator(op(&["test.temperature", "test.size"], script));
+    })
+    .await;
+    let reason = refused(&fixture).await;
+    assert!(reason.contains(facet), "{reason}");
+}
+
+#[tokio::test]
+async fn a_decimal_that_is_not_a_number_is_refused() {
+    refuses_proposal("test.temperature", |c| {
+        propose_decimal(c, "test.temperature", f64::NAN)
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_infinite_decimal_is_refused() {
+    refuses_proposal("test.temperature", |c| {
+        propose_decimal(c, "test.temperature", f64::INFINITY)
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_minus_infinite_decimal_is_refused() {
+    refuses_proposal("test.temperature", |c| {
+        propose_decimal(c, "test.temperature", f64::NEG_INFINITY)
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_whole_number_for_a_decimal_facet_is_refused() {
+    refuses_proposal("test.temperature", |c| propose(c, "test.temperature", 300)).await;
+}
+
+#[tokio::test]
+async fn a_decimal_for_a_count_facet_is_refused() {
+    refuses_proposal("test.size", |c| propose_decimal(c, "test.size", 300.0)).await;
+}
+
 fn writes_size(unit: &'static str, label: &'static str, scope: FacetScope) -> Arc<Registry> {
     registry(move |r| {
         r.declare_facet(FacetSchema {

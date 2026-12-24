@@ -166,23 +166,47 @@ fn scope_text(scope: FacetScope) -> &'static str {
 fn type_text(value_type: FacetType) -> &'static str {
     match value_type {
         FacetType::Count => "count",
+        FacetType::Decimal => "decimal",
     }
 }
 
 fn json(value: FacetValue) -> serde_json::Value {
     match value {
         FacetValue::Integer(n) => n.into(),
+        // check_facets refuses a decimal that is not finite, so `None`
+        // cannot reach storage.
+        FacetValue::Decimal(x) => {
+            serde_json::Number::from_f64(x).map_or(serde_json::Value::Null, Into::into)
+        }
     }
 }
 
 /// One stored facet value as a reader sees it: no provenance, and the label
-/// and unit of the schema version it was written under.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// and unit of the schema version it was written under. Core checked the
+/// value against that schema version's type when it read it.
+#[derive(Clone, Debug, PartialEq)]
 pub struct FacetEntry {
     pub name: String,
     pub label: String,
-    pub value: i64,
+    pub value: FacetValue,
     pub unit: String,
+}
+
+impl FacetEntry {
+    /// The value's type as `facet_schemas.value_type` names it: `count` or
+    /// `decimal`.
+    pub fn value_type(&self) -> &'static str {
+        type_text(match self.value {
+            FacetValue::Integer(_) => FacetType::Count,
+            FacetValue::Decimal(_) => FacetType::Decimal,
+        })
+    }
+
+    /// The value as JSON: a whole number for a count, and a number that
+    /// reads back as the same `f64` for a decimal.
+    pub fn json_value(&self) -> serde_json::Value {
+        json(self.value)
+    }
 }
 
 impl Database {
@@ -206,10 +230,18 @@ impl Database {
         .await?;
         rows.into_iter()
             .map(|(name, label, value_type, value, unit)| {
-                // Only core writes these rows, and only counts exist: any
-                // other stored value is a damaged database, not a fact.
+                // Only core writes these rows, and only after checking each
+                // value against its type: any other stored value is a
+                // damaged database, not a fact.
                 let value = match value_type.as_str() {
-                    "count" => value.as_i64().filter(|n| (0..=MAX_COUNT).contains(n)),
+                    "count" => value
+                        .as_i64()
+                        .filter(|n| (0..=MAX_COUNT).contains(n))
+                        .map(FacetValue::Integer),
+                    "decimal" => value
+                        .as_f64()
+                        .filter(|x| x.is_finite())
+                        .map(FacetValue::Decimal),
                     _ => None,
                 }
                 .ok_or(DatabaseError::Schema)?;
@@ -509,6 +541,16 @@ fn check_facets(registry: &Registry, proposals: &OperatorProposals) -> Result<()
                 return Err(format!(
                     "facet {name} is a count from 0 to {MAX_COUNT}, not {n}"
                 ))
+            }
+            (FacetType::Decimal, FacetValue::Decimal(x)) if x.is_finite() => {}
+            (FacetType::Decimal, FacetValue::Decimal(x)) => {
+                return Err(format!("facet {name} is a decimal, not {x}"))
+            }
+            (FacetType::Count, FacetValue::Decimal(_)) => {
+                return Err(format!("facet {name} is a count, not a decimal"))
+            }
+            (FacetType::Decimal, FacetValue::Integer(_)) => {
+                return Err(format!("facet {name} is a decimal, not a whole number"))
             }
         }
     }

@@ -25,17 +25,20 @@ pub(crate) enum HeaderError {
     Storage,
 }
 
-/// Read the primary header to `END`, and return the first value of each
-/// keyword in `wanted`, in the same order, as the raw bytes between `= `
-/// and any `/`. The first card with a wanted keyword settles it: a keyword
-/// with no card, or whose first card has no `= ` in bytes 9 and 10, gives
-/// `None`. Reads no byte after the block that holds `END`.
+/// One keyword's first card, as [`read_values`] found it: `None` when no
+/// card has the keyword, `Some(None)` when its first card has no `= ` in
+/// bytes 9 and 10, and otherwise the raw bytes between `= ` and any `/`.
+pub(crate) type Value = Option<Option<Vec<u8>>>;
+
+/// Read the primary header to `END`, and return the first card's value of
+/// each keyword in `wanted`, in the same order. The first card with a
+/// wanted keyword settles it. Reads no byte after the block that holds
+/// `END`.
 pub(crate) fn read_values(
     context: &mut AssetContext<'_>,
     wanted: &[&str],
-) -> Result<Vec<Option<Vec<u8>>>, HeaderError> {
-    let mut values = vec![None; wanted.len()];
-    let mut settled = vec![false; wanted.len()];
+) -> Result<Vec<Value>, HeaderError> {
+    let mut values: Vec<Value> = vec![None; wanted.len()];
     let mut block = [0; BLOCK];
     let mut offset = 0;
     loop {
@@ -45,13 +48,12 @@ pub(crate) fn read_values(
             if keyword == b"END     " {
                 return Ok(values);
             }
-            for (i, name) in wanted.iter().enumerate() {
-                if !settled[i] && is_keyword(keyword, name) {
-                    settled[i] = true;
-                    values[i] = rest.strip_prefix(b"= ").map(|text| {
+            for (value, name) in values.iter_mut().zip(wanted) {
+                if value.is_none() && is_keyword(keyword, name) {
+                    *value = Some(rest.strip_prefix(b"= ").map(|text| {
                         let end = text.iter().position(|&b| b == b'/').unwrap_or(text.len());
                         text[..end].to_vec()
-                    });
+                    }));
                 }
             }
         }
@@ -67,9 +69,7 @@ pub(crate) fn read_values(
 /// before it. Anything else, such as a `-`, a decimal point or a quote,
 /// gives `None`.
 pub(crate) fn whole_number(value: &[u8]) -> Option<i64> {
-    let start = value.iter().position(|&b| b != b' ')?;
-    let end = value.iter().rposition(|&b| b != b' ')? + 1;
-    let trimmed = &value[start..end];
+    let trimmed = trim_spaces(value);
     let digits = trimmed.strip_prefix(b"+").unwrap_or(trimmed);
     if digits.is_empty() || !digits.iter().all(u8::is_ascii_digit) {
         return None;
@@ -79,6 +79,69 @@ pub(crate) fn whole_number(value: &[u8]) -> Option<i64> {
         .parse::<i64>()
         .ok()
         .filter(|&n| n <= MAX_COUNT)
+}
+
+/// The value bytes as a finite decimal number, with only spaces around it.
+/// The text must be, in order: at most one `+` or `-`; digits with at most
+/// one decimal point, and at least one digit; and optionally an exponent of
+/// `E`, `e`, `D` or `d`, at most one `+` or `-`, and at least one digit.
+/// Anything else, and a number too large for an `f64`, gives `None`.
+/// Negative zero gives zero.
+pub(crate) fn decimal(value: &[u8]) -> Option<f64> {
+    let trimmed = trim_spaces(value);
+    if !is_fits_number(trimmed) {
+        return None;
+    }
+    // Rust's parser would also take `inf` and `NaN`, so it only sees text
+    // that passed the FITS grammar, with `D` (FITS's double-precision
+    // exponent) spelled `E`.
+    let text: String = trimmed
+        .iter()
+        .map(|&b| match b {
+            b'D' | b'd' => 'E',
+            other => char::from(other),
+        })
+        .collect();
+    let number = text.parse::<f64>().ok().filter(|x| x.is_finite())?;
+    Some(number + 0.0)
+}
+
+/// Whether `text` follows the grammar [`decimal`] describes.
+fn is_fits_number(text: &[u8]) -> bool {
+    let text = unsigned(text);
+    let split = text
+        .iter()
+        .position(|b| b"EeDd".contains(b))
+        .unwrap_or(text.len());
+    let (mantissa, exponent) = text.split_at(split);
+    let mantissa_ok = mantissa.iter().any(u8::is_ascii_digit)
+        && mantissa.iter().filter(|&&b| b == b'.').count() <= 1
+        && mantissa.iter().all(|&b| b.is_ascii_digit() || b == b'.');
+    let exponent_ok = match exponent.split_first() {
+        None => true,
+        Some((_, rest)) => {
+            let digits = unsigned(rest);
+            !digits.is_empty() && digits.iter().all(u8::is_ascii_digit)
+        }
+    };
+    mantissa_ok && exponent_ok
+}
+
+/// `part` without one leading `+` or `-`.
+fn unsigned(part: &[u8]) -> &[u8] {
+    part.strip_prefix(b"+")
+        .or_else(|| part.strip_prefix(b"-"))
+        .unwrap_or(part)
+}
+
+/// `value` without the space bytes at either end.
+fn trim_spaces(value: &[u8]) -> &[u8] {
+    let start = value.iter().position(|&b| b != b' ').unwrap_or(value.len());
+    let end = value
+        .iter()
+        .rposition(|&b| b != b' ')
+        .map_or(start, |i| i + 1);
+    &value[start..end]
 }
 
 /// Fill `block` from `offset`, with as many reads as it takes, since one

@@ -295,3 +295,52 @@ async fn an_operator_that_reads_its_whole_input_without_changing_it_stores_its_v
     assert_eq!(values[0].facet, "test.size");
     assert_eq!(values[0].value, serde_json::json!(1000));
 }
+
+/// Store `test.temperature`, a decimal, as -9.899999618530273 over a new
+/// version, and answer the fixture and the version.
+async fn stored_temperature() -> (Fixture, crate::assets::AssetRecord) {
+    let fixture = Fixture::new(|r| {
+        r.declare_facet(decimal("test.temperature"));
+        r.register_operator(op(&["test.temperature"], |context| {
+            context
+                .propose_facet("test.temperature", FacetValue::Decimal(-9.899999618530273))
+                .map_err(|_| OperatorError::Failed("p".into()))
+        }));
+    })
+    .await;
+    let version = fixture.version(b"abc").await;
+    assert_eq!(fixture.run(&version).await.unwrap(), RunOutcome::Succeeded);
+    (fixture, version)
+}
+
+#[tokio::test]
+async fn a_decimal_reads_back_as_exactly_the_value_proposed() {
+    let (fixture, version) = stored_temperature().await;
+    let facets = fixture
+        .database
+        .facets(version.id, version.version.id)
+        .await
+        .unwrap();
+    assert_eq!(facets.len(), 1);
+    assert_eq!(facets[0].name, "test.temperature");
+    assert_eq!(facets[0].value_type(), "decimal");
+    let FacetValue::Decimal(value) = facets[0].value else {
+        panic!("{:?}", facets[0].value)
+    };
+    assert_eq!(value.to_bits(), (-9.899999618530273_f64).to_bits());
+    assert_eq!(facets[0].json_value().to_string(), "-9.899999618530273");
+}
+
+#[tokio::test]
+async fn a_stored_decimal_that_is_not_a_number_is_a_damaged_database() {
+    let (fixture, version) = stored_temperature().await;
+    sqlx::query("UPDATE public.facet_values SET value = '\"abc\"'::jsonb")
+        .execute(&mut fixture.conn().await)
+        .await
+        .unwrap();
+    let read = fixture
+        .database
+        .facets(version.id, version.version.id)
+        .await;
+    assert!(matches!(read, Err(DatabaseError::Schema)), "{read:?}");
+}

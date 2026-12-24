@@ -30,7 +30,8 @@ use std::fmt;
 /// - `4`: a [`Source`] names the formats it recognises, and a host offers a
 ///   candidate to every registered Source in turn through
 ///   [`Registry::execute_sources`].
-pub const ABI_VERSION: u32 = 4;
+/// - `5`: a facet can be a decimal, and a decimal value is an `f64`.
+pub const ABI_VERSION: u32 = 5;
 
 /// Brings files into the library as Assets (e.g. manual upload).
 ///
@@ -432,12 +433,16 @@ impl From<ContextError> for OperatorError {
     }
 }
 
-/// A facet value an Operator proposes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A facet value an Operator proposes. Each [`FacetType`] accepts only its
+/// own kind of value.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum FacetValue {
     /// A whole number. A [`FacetType::Count`] accepts 0 to [`MAX_COUNT`];
     /// the host refuses any other.
     Integer(i64),
+    /// A decimal number. A [`FacetType::Decimal`] accepts any finite value;
+    /// the host refuses not-a-number and the infinities.
+    Decimal(f64),
 }
 
 /// The largest count: the largest whole number a JavaScript client reads
@@ -445,7 +450,7 @@ pub enum FacetValue {
 pub const MAX_COUNT: i64 = 9_007_199_254_740_991;
 
 /// One proposed value for one facet.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FacetProposal {
     pub name: String,
     pub value: FacetValue,
@@ -455,7 +460,7 @@ pub struct FacetProposal {
 /// grants and `makes_previews` come from the Operator's registration, never
 /// from the run. Nothing here is checked yet: the host checks it before it
 /// stores it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct OperatorProposals {
     pub producer_id: String,
     pub producer_version: String,
@@ -518,6 +523,9 @@ impl RegisteredOperator {
 pub enum FacetType {
     /// A whole number from 0 to [`MAX_COUNT`].
     Count,
+    /// A finite decimal number: whole or not, and positive, zero or
+    /// negative.
+    Decimal,
 }
 
 /// What a facet's value describes.
@@ -1825,8 +1833,8 @@ mod operator_registration {
     }
 
     #[test]
-    fn source_formats_is_abi_version_4() {
-        assert_eq!(ABI_VERSION, 4);
+    fn decimal_facets_are_abi_version_5() {
+        assert_eq!(ABI_VERSION, 5);
     }
 }
 

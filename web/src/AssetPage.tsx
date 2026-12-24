@@ -17,8 +17,11 @@ import ImageViewer from "./ImageViewer.tsx";
 import { Link } from "./navigation.tsx";
 import "./AssetPage.css";
 
+// A count is a whole number from 0 to Number.MAX_SAFE_INTEGER; a decimal is
+// any finite number.
 interface Fact {
   label: string;
+  type: "count" | "decimal";
   value: number;
   unit: string;
 }
@@ -47,6 +50,29 @@ const sessionEnded = Symbol("session ended");
 // Grouped with commas in every locale, as DESIGN.md shows the values.
 const numbers = new Intl.NumberFormat("en-US");
 
+// A decimal keeps at most 6 significant digits and drops trailing zeros.
+const decimals = new Intl.NumberFormat("en-US", {
+  maximumSignificantDigits: 6,
+});
+
+// Past these bounds a decimal shows in scientific notation, as JavaScript's
+// own number-to-text does, so a damaged value stays short.
+const decimalsAtExtremes = new Intl.NumberFormat("en-US", {
+  maximumSignificantDigits: 6,
+  notation: "scientific",
+});
+
+// A count with every digit, a decimal to at most 6 significant digits.
+function formatValue(fact: Fact): string {
+  if (fact.type === "count") return numbers.format(fact.value);
+  // Adding zero turns -0, which another Operator may propose, into 0.
+  const value = fact.value + 0;
+  const size = Math.abs(value);
+  return size >= 1e21 || (size < 1e-6 && size !== 0)
+    ? decimalsAtExtremes.format(value)
+    : decimals.format(value);
+}
+
 function isObject(body: unknown): body is Record<string, unknown> {
   return typeof body === "object" && body !== null;
 }
@@ -64,8 +90,17 @@ function formatOf(mediaType: string): string {
   return Object.hasOwn(formats, mediaType) ? formats[mediaType] : mediaType;
 }
 
+// Whether `value` fits a facet of type `type`. Any type but these two fits
+// nothing.
+function fits(type: unknown, value: unknown): type is Fact["type"] {
+  if (typeof value !== "number") return false;
+  if (type === "count") return Number.isSafeInteger(value) && value >= 0;
+  if (type === "decimal") return Number.isFinite(value);
+  return false;
+}
+
 // The facts of a facet list, or null when any item is not a fact. Only the
-// label, value and unit are kept: the page shows no provenance.
+// label, type, value and unit are kept: the page shows no provenance.
 function facts(list: unknown): Fact[] | null {
   if (!Array.isArray(list)) return null;
   const found: Fact[] = [];
@@ -76,12 +111,16 @@ function facts(list: unknown): Fact[] | null {
       typeof item.label !== "string" ||
       typeof item.unit !== "string" ||
       typeof item.value !== "number" ||
-      !Number.isSafeInteger(item.value) ||
-      item.value < 0
+      !fits(item.type, item.value)
     ) {
       return null;
     }
-    found.push({ label: item.label, value: item.value, unit: item.unit });
+    found.push({
+      label: item.label,
+      type: item.type,
+      value: item.value,
+      unit: item.unit,
+    });
   }
   return found;
 }
@@ -253,7 +292,7 @@ function Details({ asset }: { asset: Asset }) {
           <div className="asset-fact" key={index}>
             <dt>{fact.label}</dt>
             <dd>
-              {numbers.format(fact.value)}
+              {formatValue(fact)}
               {fact.unit !== "" && ` ${fact.unit}`}
             </dd>
           </div>

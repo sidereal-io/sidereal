@@ -1,11 +1,25 @@
-//! The header Operator, through the public contract only. No facet schema
-//! is registered here: plugin-abi does not check what an Operator writes,
+//! The header Operator, through the public contract only. The image pack is
+//! not registered here: plugin-abi does not check what an Operator writes,
 //! and the server's tests show core storing the values.
 
-use sidereal_pack_astro::{AstroPack, HEIGHT_FACET, READ_HEADER, WIDTH_FACET};
-use sidereal_plugin_abi::{
-    Candidate, ExecutionError, FacetValue, OperatorProposals, Output, Registry,
+use sidereal_pack_astro::{
+    AstroPack, EXPOSURE_TIME_FACET, GAIN_FACET, HEIGHT_FACET, OFFSET_FACET, READ_HEADER,
+    SENSOR_TEMPERATURE_FACET, WIDTH_FACET,
 };
+use sidereal_plugin_abi::{
+    Candidate, ExecutionError, FacetScope, FacetType, FacetValue, OperatorProposals, Output,
+    Registry,
+};
+
+/// What `astro.read-header` writes, in order.
+const WRITES: [&str; 6] = [
+    "image.width",
+    "image.height",
+    "astro.fits.exposure-time",
+    "astro.fits.sensor-temperature",
+    "astro.fits.gain",
+    "astro.fits.offset",
+];
 
 const SAMPLE_FRAME: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -38,15 +52,40 @@ fn run(
 }
 
 #[test]
-fn header_operator_accepts_frames_and_writes_the_image_dimensions() {
+fn header_operator_accepts_frames_and_writes_the_dimensions_and_exposure_facts() {
     assert_eq!(READ_HEADER, "astro.read-header");
     assert_eq!(WIDTH_FACET, "image.width");
     assert_eq!(HEIGHT_FACET, "image.height");
+    assert_eq!(EXPOSURE_TIME_FACET, "astro.fits.exposure-time");
+    assert_eq!(SENSOR_TEMPERATURE_FACET, "astro.fits.sensor-temperature");
+    assert_eq!(GAIN_FACET, "astro.fits.gain");
+    assert_eq!(OFFSET_FACET, "astro.fits.offset");
     let registry = registry();
     let entry = registry.operator(READ_HEADER).unwrap();
     assert_eq!(entry.accepts(), ["image/fits"]);
-    assert_eq!(entry.writes(), ["image.width", "image.height"]);
+    assert_eq!(entry.writes(), WRITES);
     assert_eq!(entry.version(), env!("CARGO_PKG_VERSION"));
+}
+
+#[test]
+fn header_the_astro_pack_declares_the_exposure_schemas() {
+    let registry = registry();
+    for (name, label, unit) in [
+        ("astro.fits.exposure-time", "Exposure time", "seconds"),
+        ("astro.fits.sensor-temperature", "Sensor temperature", "°C"),
+        ("astro.fits.gain", "Gain", ""),
+        ("astro.fits.offset", "Offset", ""),
+    ] {
+        let declared = registry.facet_schema(name).expect(name);
+        assert_eq!(declared.owner, "astro", "{name}");
+        let schema = &declared.schema;
+        assert_eq!(schema.name, name);
+        assert_eq!(schema.label, label, "{name}");
+        assert_eq!(schema.value_type, FacetType::Decimal, "{name}");
+        assert_eq!(schema.unit, unit, "{name}");
+        assert_eq!(schema.version, 1, "{name}");
+        assert_eq!(schema.scope, FacetScope::AssetVersion, "{name}");
+    }
 }
 
 #[test]
@@ -82,7 +121,7 @@ fn header_of_the_sample_frame_gives_8_by_8() {
     assert_eq!(dimensions(&run), (8, 8));
     assert_eq!(run.producer_id, "astro.read-header");
     assert_eq!(run.producer_version, env!("CARGO_PKG_VERSION"));
-    assert_eq!(run.grants, ["image.width", "image.height"]);
+    assert_eq!(run.grants, WRITES);
 }
 
 #[test]
@@ -317,6 +356,240 @@ fn header_run_cancelled_by_its_host_stops_reading() {
     assert_eq!(candidate.reads, 1);
 }
 
+#[test]
+fn header_of_a_frame_with_all_four_exposure_facts() {
+    let run = run(&mut Bytes(light_frame(&[])), "image/fits").unwrap();
+    let proposals: Vec<_> = run
+        .proposals
+        .iter()
+        .map(|p| (p.name.as_str(), p.value))
+        .collect();
+    assert_eq!(
+        proposals,
+        [
+            ("image.width", FacetValue::Integer(8)),
+            ("image.height", FacetValue::Integer(8)),
+            ("astro.fits.exposure-time", FacetValue::Decimal(300.0)),
+            (
+                "astro.fits.sensor-temperature",
+                FacetValue::Decimal(-9.899999618530273)
+            ),
+            ("astro.fits.gain", FacetValue::Decimal(100.0)),
+            ("astro.fits.offset", FacetValue::Decimal(50.0)),
+        ]
+    );
+}
+
+#[test]
+fn header_of_the_sample_frame_gives_no_exposure_fact() {
+    let run = run(&mut Bytes(sample_frame()), "image/fits").unwrap();
+    assert_eq!(exposure_facts(&run), []);
+}
+
+#[test]
+fn header_exposure_time_from_the_second_keyword() {
+    let frame = axes_and(&[("EXPOSURE", "60")]);
+    assert_eq!(
+        exposure_facts_of(frame),
+        [("astro.fits.exposure-time", 60.0)]
+    );
+}
+
+#[test]
+fn header_exposure_time_from_the_first_keyword_on_a_later_card() {
+    let frame = axes_and(&[("EXPOSURE", "60"), ("EXPTIME", "120")]);
+    assert_eq!(
+        exposure_facts_of(frame),
+        [("astro.fits.exposure-time", 120.0)]
+    );
+}
+
+#[test]
+fn header_first_exposure_keyword_with_an_unusable_value_decides() {
+    let frame = axes_and(&[("EXPTIME", "'abc'"), ("EXPOSURE", "60")]);
+    assert_eq!(exposure_facts_of(frame), []);
+}
+
+#[test]
+fn header_first_exposure_keyword_without_its_value_marker_decides() {
+    let frame = frame_of_cards(vec![
+        card("SIMPLE", "T"),
+        card("BITPIX", "16"),
+        card("NAXIS", "2"),
+        card("NAXIS1", "8"),
+        card("NAXIS2", "8"),
+        line("EXPTIME  120"),
+        card("EXPOSURE", "60"),
+    ]);
+    assert_eq!(exposure_facts_of(frame), []);
+}
+
+#[test]
+fn header_cooler_target_is_not_the_sensor_temperature() {
+    let frame = axes_and(&[("SET-TEMP", "-10.0")]);
+    assert_eq!(exposure_facts_of(frame), []);
+}
+
+#[test]
+fn header_exposure_keyword_on_two_cards_takes_the_first() {
+    let frame = axes_and(&[("GAIN", "100"), ("GAIN", "200")]);
+    assert_eq!(exposure_facts_of(frame), [("astro.fits.gain", 100.0)]);
+}
+
+#[test]
+fn header_that_cannot_be_read_gives_no_exposure_fact() {
+    assert_unreadable(frame(&[
+        ("NAXIS", "1"),
+        ("NAXIS1", "4096"),
+        ("EXPTIME", "300.0"),
+    ]));
+}
+
+#[test]
+fn header_exposure_values_in_the_forms_frames_use() {
+    for (value, expected) in [
+        ("300", 300.0),
+        ("300.", 300.0),
+        (".5", 0.5),
+        ("+0.5", 0.5),
+        ("1.5E+01", 15.0),
+        ("1.5D+01", 15.0),
+        ("1.5e1", 15.0),
+        ("1.5d1", 15.0),
+        ("0", 0.0),
+    ] {
+        assert_eq!(
+            exposure_facts_of(axes_and(&[("EXPTIME", value)])),
+            [("astro.fits.exposure-time", expected)],
+            "{value}"
+        );
+    }
+}
+
+#[test]
+fn header_exposure_value_with_a_comment() {
+    let frame = frame_of_cards(vec![
+        card("SIMPLE", "T"),
+        card("BITPIX", "16"),
+        card("NAXIS", "2"),
+        card("NAXIS1", "8"),
+        card("NAXIS2", "8"),
+        line("CCD-TEMP= -10.0 / sensor temperature in C"),
+    ]);
+    assert_eq!(
+        exposure_facts_of(frame),
+        [("astro.fits.sensor-temperature", -10.0)]
+    );
+}
+
+#[test]
+fn header_exposure_values_that_are_not_numbers_give_no_value() {
+    for value in [
+        "'100'", "abc", "T", "1.2.3", "1E", "- 5", "1 0", "1E999", "inf", "NaN", "infinity", "",
+        ".", "+", "E5", "1.5E+", "\t5",
+    ] {
+        assert_eq!(
+            exposure_facts_of(axes_and(&[("GAIN", value)])),
+            [],
+            "{value}"
+        );
+    }
+}
+
+#[test]
+fn header_exposure_card_without_its_value_marker_gives_no_value() {
+    let frame = frame_of_cards(vec![
+        card("SIMPLE", "T"),
+        card("BITPIX", "16"),
+        card("NAXIS", "2"),
+        card("NAXIS1", "8"),
+        card("NAXIS2", "8"),
+        line("OFFSET  50"),
+    ]);
+    assert_eq!(exposure_facts_of(frame), []);
+}
+
+#[test]
+fn header_negative_exposure_time_gives_no_value() {
+    let frame = axes_and(&[("EXPTIME", "-1.0"), ("CCD-TEMP", "-1.0")]);
+    assert_eq!(
+        exposure_facts_of(frame),
+        [("astro.fits.sensor-temperature", -1.0)]
+    );
+}
+
+#[test]
+fn header_negative_zero_is_proposed_as_zero() {
+    let facts = exposure_facts_of(axes_and(&[("EXPTIME", "-0.0"), ("CCD-TEMP", "-0")]));
+    assert_eq!(
+        facts
+            .iter()
+            .map(|&(name, value)| (name, value.to_bits()))
+            .collect::<Vec<_>>(),
+        [
+            ("astro.fits.exposure-time", 0.0_f64.to_bits()),
+            ("astro.fits.sensor-temperature", 0.0_f64.to_bits()),
+        ]
+    );
+}
+
+/// A light frame of 8 by 8 pixels whose header gives `EXPTIME` `300.0`,
+/// `CCD-TEMP` `-9.899999618530273`, `GAIN` `100` and `OFFSET` `50`, then
+/// `extra`.
+fn light_frame(extra: &[(&str, &str)]) -> Vec<u8> {
+    let mut cards = vec![
+        ("EXPTIME", "300.0"),
+        ("CCD-TEMP", "-9.899999618530273"),
+        ("GAIN", "100"),
+        ("OFFSET", "50"),
+    ];
+    cards.extend_from_slice(extra);
+    axes_and(&cards)
+}
+
+/// An 8 by 8 frame whose header gives these cards after its axes.
+fn axes_and(cards: &[(&str, &str)]) -> Vec<u8> {
+    let mut all = vec![("NAXIS", "2"), ("NAXIS1", "8"), ("NAXIS2", "8")];
+    all.extend_from_slice(cards);
+    frame(&all)
+}
+
+/// The exposure facts a run over `frame` proposed, in order, after checking
+/// that it also proposed a width and height of 8.
+fn exposure_facts_of(frame: Vec<u8>) -> Vec<(&'static str, f64)> {
+    let run = run(&mut Bytes(frame), "image/fits").unwrap();
+    exposure_facts(&run)
+}
+
+/// The exposure facts `run` proposed, in order, after checking that it
+/// also proposed a width and height of 8. Each must be a decimal.
+fn exposure_facts(run: &OperatorProposals) -> Vec<(&'static str, f64)> {
+    let (dimensions, facts) = run.proposals.split_at(2);
+    assert_eq!(
+        dimensions
+            .iter()
+            .map(|p| (p.name.as_str(), p.value))
+            .collect::<Vec<_>>(),
+        [
+            ("image.width", FacetValue::Integer(8)),
+            ("image.height", FacetValue::Integer(8)),
+        ]
+    );
+    facts
+        .iter()
+        .map(|p| {
+            let name = WRITES[2..]
+                .iter()
+                .find(|&&n| n == p.name)
+                .unwrap_or_else(|| panic!("{} is not an exposure fact", p.name));
+            let FacetValue::Decimal(value) = p.value else {
+                panic!("{name} is not a decimal: {:?}", p.value)
+            };
+            (*name, value)
+        })
+        .collect()
+}
+
 /// A two-axis frame whose `NAXIS1` value is `width` and whose `NAXIS2` is 8.
 fn axes_with_width(width: &str) -> Vec<u8> {
     frame(&[("NAXIS", "2"), ("NAXIS1", width), ("NAXIS2", "8")])
@@ -389,7 +662,9 @@ fn dimensions(run: &OperatorProposals) -> (i64, i64) {
     assert_eq!(run.proposals.len(), 2, "{:?}", run.proposals);
     let value = |name: &str| {
         let proposal = run.proposals.iter().find(|p| p.name == name).unwrap();
-        let FacetValue::Integer(value) = proposal.value;
+        let FacetValue::Integer(value) = proposal.value else {
+            panic!("{name} is not a whole number: {:?}", proposal.value)
+        };
         value
     };
     (value("image.width"), value("image.height"))

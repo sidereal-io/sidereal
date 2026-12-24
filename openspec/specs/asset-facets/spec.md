@@ -117,11 +117,9 @@ pack registered before it SHALL stay as it was.
 ### Requirement: Core checks every proposal before it stores any
 
 Core SHALL refuse a proposed value whose facet has no registered schema, or
-whose value does not fit the schema's value type. The only value type is a
-count: a whole number from 0 to 9,007,199,254,740,991, the largest whole
-number a JavaScript client reads exactly. When core refuses any proposal
-from a run, it SHALL record the run as failed and SHALL store none of that
-run's proposals.
+whose value does not fit the schema's value type, as "A facet has one of
+two value types" says. When core refuses any proposal from a run, it SHALL
+record the run as failed and SHALL store none of that run's proposals.
 
 #### Scenario: An unknown facet
 - **WHEN** an Operator that lists `test.missing` proposes a value for it, and no pack declares a schema named `test.missing`
@@ -615,3 +613,26 @@ type it does not accept.
 #### Scenario: The Registry refuses a media type the Operator does not accept
 - **WHEN** a host runs a test Operator that accepts `image/png` through the Registry with the media type `image/gif`
 - **THEN** the Registry reports that the Operator does not accept it, and the Operator did not run
+
+### Requirement: A facet has one of two value types
+
+Each facet schema SHALL name one of two value types, and core SHALL accept
+a proposed value only when it fits that type. A count SHALL accept a
+whole-number value from 0 to 9,007,199,254,740,991, the largest whole
+number a JavaScript client reads exactly. A decimal SHALL accept a decimal
+value that is a finite number: whole or not, and positive, zero or
+negative. Neither type SHALL accept the other type's kind of value.
+
+#### Scenario: A decimal value
+- **WHEN** an Operator proposes the decimal value -9.899999618530273 for a decimal facet, and the run succeeds
+- **THEN** core stores that value, and reading the version's facets gives exactly -9.899999618530273
+
+#### Scenario: A decimal that is not finite
+- **WHEN** an Operator proposes, in turn, the decimal values not-a-number, infinity and minus infinity for a decimal facet
+- **THEN** each run is recorded as failed with a reason that names the facet
+- **AND** core stores no facet value from those runs
+
+#### Scenario: A value of the other type
+- **WHEN** an Operator proposes the whole-number value 300 for a decimal facet, and another Operator proposes the decimal value 300.0 for a count facet
+- **THEN** each run is recorded as failed with a reason that names its facet
+- **AND** core stores no facet value from either run

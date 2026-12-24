@@ -53,7 +53,13 @@ const withFacts = (id: string, name: string, value: number) => ({
     processing_messages: [],
     media_type: "image/png",
     facets: [
-      { name: "image.file-size", label: "File size", value, unit: "bytes" },
+      {
+        name: "image.file-size",
+        label: "File size",
+        type: "count",
+        value,
+        unit: "bytes",
+      },
     ],
   },
 });

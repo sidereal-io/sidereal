@@ -39,7 +39,8 @@ rustls = { version = "0.23", default-features = false }
 url = "2"
 # Reads sidereal.toml into a generic table; the loader checks every key itself.
 toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
-serde_json = "1"
+# A stored decimal facet must read back as exactly the double that was written.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 uuid = { version = "1", features = ["v4"] }
 libc = "0.2"
 tower = { version = "0.5", features = ["util"] }

@@ -258,6 +258,31 @@ function setWindow(width: number, height: number, ratio = 1) {
 
 type Answer = [status: number, body?: unknown];
 
+// A body sent as this exact JSON text. Response.json would turn -0 into 0,
+// and cannot write a number too large for a double, such as 1e400.
+class JsonText {
+  readonly text: string;
+  constructor(text: string) {
+    this.text = text;
+  }
+}
+
+// An Asset whose one facet is a decimal written in the body as `value`.
+function assetWithDecimalText(value: string) {
+  const body = asset({
+    facets: [
+      {
+        name: "test.decimal",
+        label: "Decimal",
+        type: "decimal",
+        value: "<value>",
+        unit: "",
+      },
+    ],
+  });
+  return new JsonText(JSON.stringify(body).replace('"<value>"', value));
+}
+
 const id = "0b6f3c2e-8d1a-4f7b-9c3e-2a5d6e7f8091";
 const address = `/api/assets/${id}`;
 
@@ -275,6 +300,9 @@ function stubServer(...answers: (Answer | "network error")[]) {
       return Promise.reject(new TypeError("network error"));
     }
     const [status, body] = answer;
+    if (body instanceof JsonText) {
+      return Promise.resolve(new Response(body.text, { status }));
+    }
     return Promise.resolve(
       body === undefined
         ? new Response(null, { status })
@@ -297,8 +325,17 @@ function deferred() {
 const fileSize = {
   name: "image.file-size",
   label: "File size",
+  type: "count",
   value: 1234567,
   unit: "bytes",
+};
+
+const sensorTemperature = {
+  name: "astro.fits.sensor-temperature",
+  label: "Sensor temperature",
+  type: "decimal",
+  value: -9.899999618530273,
+  unit: "°C",
 };
 
 function asset(overrides: Record<string, unknown> = {}) {
@@ -388,8 +425,20 @@ describe("AssetPage", () => {
         preview_url: `/api/assets/${id}/preview`,
         facets: [
           fileSize,
-          { name: "image.height", label: "Height", value: 600, unit: "pixels" },
-          { name: "image.width", label: "Width", value: 800, unit: "pixels" },
+          {
+            name: "image.height",
+            label: "Height",
+            type: "count",
+            value: 600,
+            unit: "pixels",
+          },
+          {
+            name: "image.width",
+            label: "Width",
+            type: "count",
+            value: 800,
+            unit: "pixels",
+          },
         ],
       }),
     ]);
@@ -548,7 +597,13 @@ describe("AssetPage", () => {
       asset({
         facets: [
           fileSize,
-          { name: "test.width", label: "Width", value: 6000, unit: "px" },
+          {
+            name: "test.width",
+            label: "Width",
+            type: "count",
+            value: 6000,
+            unit: "px",
+          },
         ],
       }),
     ]);
@@ -572,10 +627,17 @@ describe("AssetPage", () => {
           {
             name: "image.height",
             label: "Height",
+            type: "count",
             value: 2160,
             unit: "pixels",
           },
-          { name: "image.width", label: "Width", value: 4096, unit: "pixels" },
+          {
+            name: "image.width",
+            label: "Width",
+            type: "count",
+            value: 4096,
+            unit: "pixels",
+          },
         ],
       }),
     ]);
@@ -724,8 +786,20 @@ describe("AssetPage", () => {
         media_type: "image/fits",
         facets: [
           { ...fileSize, value: 5760 },
-          { name: "image.height", label: "Height", value: 8, unit: "pixels" },
-          { name: "image.width", label: "Width", value: 8, unit: "pixels" },
+          {
+            name: "image.height",
+            label: "Height",
+            type: "count",
+            value: 8,
+            unit: "pixels",
+          },
+          {
+            name: "image.width",
+            label: "Width",
+            type: "count",
+            value: 8,
+            unit: "pixels",
+          },
         ],
       }),
     ]);
@@ -858,6 +932,42 @@ describe("AssetPage", () => {
       [200, asset({ facets: [{ ...fileSize, value: true }] })],
     ],
     ["a null value", [200, asset({ facets: [{ ...fileSize, value: null }] })]],
+    // asset-page "The asset page checks each facet's type".
+    [
+      "a facet type the page does not know",
+      [200, asset({ facets: [{ ...fileSize, type: "text" }] })],
+    ],
+    [
+      "a facet with no type",
+      [200, asset({ facets: [{ ...fileSize, type: undefined }] })],
+    ],
+    [
+      "a count of 0.5",
+      [200, asset({ facets: [{ ...fileSize, type: "count", value: 0.5 }] })],
+    ],
+    [
+      "a count of -1",
+      [200, asset({ facets: [{ ...fileSize, type: "count", value: -1 }] })],
+    ],
+    [
+      "a decimal given as text",
+      [
+        200,
+        asset({ facets: [{ ...fileSize, type: "decimal", value: "0.5" }] }),
+      ],
+    ],
+    [
+      "a decimal of 1e400, past the largest double",
+      [200, assetWithDecimalText("1e400")],
+    ],
+    [
+      "a decimal of -1e400, past the most negative double",
+      [200, assetWithDecimalText("-1e400")],
+    ],
+    [
+      "a facet type that names an object property",
+      [200, asset({ facets: [{ ...fileSize, type: "constructor" }] })],
+    ],
     ["no media type", [200, asset({ media_type: undefined })]],
     ["an empty media type", [200, asset({ media_type: "" })]],
     ["a media type that is not text", [200, asset({ media_type: 7 })]],
@@ -908,6 +1018,154 @@ describe("AssetPage", () => {
       expect(fetch).toHaveBeenCalledTimes(2);
     },
   );
+
+  it("loads a negative decimal", async () => {
+    stubServer([
+      200,
+      asset({
+        facets: [
+          {
+            name: "test.temperature",
+            label: "Temperature",
+            type: "decimal",
+            value: -9.9,
+            unit: "",
+          },
+        ],
+      }),
+    ]);
+    showPage();
+    await loaded();
+    expect(terms()).toEqual(["Format", "Temperature", "Processing"]);
+    expect(definitions()).toEqual(["PNG", "-9.9", "Done"]);
+  });
+
+  // asset-page "The asset page formats each value by its type" and "The
+  // asset page keeps extreme decimals short".
+  it.each([
+    [0.5, "0.5"],
+    [0.00005, "0.00005"],
+    [1234.5, "1,234.5"],
+    [300.25, "300.25"],
+    [123456.7, "123,457"],
+    [1e300, "1E300"],
+    [5e-324, "5E-324"],
+    [1.5e-7, "1.5E-7"],
+  ])("shows the decimal %s as %s", async (value, shown) => {
+    stubServer([
+      200,
+      asset({
+        facets: [
+          {
+            name: "test.decimal",
+            label: "Decimal",
+            type: "decimal",
+            value,
+            unit: "",
+          },
+        ],
+      }),
+    ]);
+    showPage();
+    await loaded();
+    expect(definitions()).toEqual(["PNG", shown, "Done"]);
+  });
+
+  it("shows a decimal of -0 from the server as 0", async () => {
+    stubServer([200, assetWithDecimalText("-0")]);
+    showPage();
+    await loaded();
+    expect(definitions()).toEqual(["PNG", "0", "Done"]);
+  });
+
+  it("shows a long sensor reading to 6 significant digits", async () => {
+    stubServer([
+      200,
+      asset({
+        name: "light.fits",
+        media_type: "image/fits",
+        facets: [sensorTemperature],
+      }),
+    ]);
+    showPage();
+    await screen.findByRole("heading", { name: "light.fits" });
+    expect(terms()).toEqual(["Format", "Sensor temperature", "Processing"]);
+    expect(definitions()).toEqual(["FITS", "-9.9 °C", "Done"]);
+  });
+
+  // asset-page "A frame's exposure facts".
+  it("shows a frame's exposure facts in the server's order", async () => {
+    stubServer([
+      200,
+      asset({
+        name: "light.fits",
+        media_type: "image/fits",
+        facets: [
+          {
+            name: "astro.fits.exposure-time",
+            label: "Exposure time",
+            type: "decimal",
+            value: 300,
+            unit: "seconds",
+          },
+          {
+            name: "astro.fits.gain",
+            label: "Gain",
+            type: "decimal",
+            value: 100,
+            unit: "",
+          },
+          {
+            name: "astro.fits.offset",
+            label: "Offset",
+            type: "decimal",
+            value: 50,
+            unit: "",
+          },
+          sensorTemperature,
+          { ...fileSize, value: 5760 },
+          {
+            name: "image.height",
+            label: "Height",
+            type: "count",
+            value: 8,
+            unit: "pixels",
+          },
+          {
+            name: "image.width",
+            label: "Width",
+            type: "count",
+            value: 8,
+            unit: "pixels",
+          },
+        ],
+      }),
+    ]);
+    showPage();
+    await screen.findByRole("heading", { name: "light.fits" });
+    expect(terms()).toEqual([
+      "Format",
+      "Exposure time",
+      "Gain",
+      "Offset",
+      "Sensor temperature",
+      "File size",
+      "Height",
+      "Width",
+      "Processing",
+    ]);
+    expect(definitions()).toEqual([
+      "FITS",
+      "300 seconds",
+      "100",
+      "50",
+      "-9.9 °C",
+      "5,760 bytes",
+      "8 pixels",
+      "8 pixels",
+      "Done",
+    ]);
+  });
 
   it("stores the largest count and shows it grouped", async () => {
     stubServer([
