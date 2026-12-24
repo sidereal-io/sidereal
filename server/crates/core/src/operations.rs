@@ -196,6 +196,13 @@ fn kind_text(value: &FacetValue) -> &'static str {
     }
 }
 
+/// Whether `text` fits a text facet: 1 to 256 characters (Unicode scalar
+/// values) and no control character. `char::is_control` is exactly U+0000
+/// to U+001F and U+007F to U+009F.
+fn is_bounded_text(text: &str) -> bool {
+    (1..=256).contains(&text.chars().count()) && !text.chars().any(char::is_control)
+}
+
 /// One stored facet value as a reader sees it: no provenance, and the label
 /// and unit of the schema version it was written under. Core checked the
 /// value against that schema version's type when it read it.
@@ -571,7 +578,14 @@ fn check_facets(registry: &Registry, proposals: &OperatorProposals) -> Result<()
             (FacetType::Decimal, FacetValue::Integer(_)) => {
                 return Err(format!("facet {name} is a decimal, not a whole number"))
             }
-            (FacetType::Text, FacetValue::Text(_)) => {}
+            (FacetType::Text, FacetValue::Text(text)) if is_bounded_text(text) => {}
+            // The reason never holds the text: it may come from an
+            // untrusted file, and reasons are stored and shown.
+            (FacetType::Text, FacetValue::Text(_)) => {
+                return Err(format!(
+                    "facet {name} is a text of 1 to 256 characters with no control characters"
+                ))
+            }
             (FacetType::Timestamp, FacetValue::Timestamp(_)) => {}
             (expected, value) => {
                 return Err(format!(
