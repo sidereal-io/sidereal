@@ -579,12 +579,6 @@ fn check_facets(registry: &Registry, proposals: &OperatorProposals) -> Result<()
             (FacetType::Decimal, &FacetValue::Decimal(x)) => {
                 return Err(format!("facet {name} is a decimal, not {x}"))
             }
-            (FacetType::Count, FacetValue::Decimal(_)) => {
-                return Err(format!("facet {name} is a count, not a decimal"))
-            }
-            (FacetType::Decimal, FacetValue::Integer(_)) => {
-                return Err(format!("facet {name} is a decimal, not a whole number"))
-            }
             (FacetType::Text, FacetValue::Text(text)) if is_bounded_text(text) => {}
             // The reason never holds the text: it may come from an
             // untrusted file, and reasons are stored and shown.
