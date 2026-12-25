@@ -19,4 +19,4 @@ https://github.com/sidereal-io/sidereal/issues/604
 
 None. The story stands as written: brightening (#605), other bit depths (#606), colour (#609) and frames over the memory limit (#610) stay out.
 
-Confirmed by user: no
+Confirmed by user: yes
