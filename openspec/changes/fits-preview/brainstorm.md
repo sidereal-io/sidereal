@@ -1,0 +1,22 @@
+<!-- Write questions and answers so a reader without the conversation can understand each decision and its source. Keep the confirmation marker exactly as written. -->
+
+## Story
+
+#604 fits-preview — a 16-bit mono FITS frame shows a preview in the library and viewer,
+https://github.com/sidereal-io/sidereal/issues/604
+
+## Decisions
+
+| # | Question | Answer | Source |
+|---|---|---|---|
+| D1 | How does `packs/astro` use the preview helper, when `check-arch.sh` forbids it to depend on `packs/image`? | Option B, provisional: `plugin-abi` gets the preview runner, the failure list and a trait through which a pack returns 8-bit grey or RGB rows; the helper in the server holds the one JPEG writer for every pack. The ADR has status Proposed and lists option A (one whole preview job per pack, contract in `plugin-abi`) and option C (no `plugin-abi` change, a second runner trait in `packs/astro`) as alternatives. The pull request is where the choice is debated before acceptance. | User |
+| D2 | Which FITS frames does this story preview? | Only a first image with `BITPIX` = 16 and `NAXIS` = 2, uncompressed. Every other frame (another `BITPIX`, or `NAXIS` other than 2, `NAXIS3` = 1 or 3 included) fails its preview run with `the FITS image type is not supported`. #606, #607 and #609 widen the set or reword the reason. | Assumption |
+| D3 | How does a 16-bit FITS sample become an 8-bit preview value? | Physical value v = `BZERO` + `BSCALE` × stored value, with `BZERO` 0 and `BSCALE` 1 when the cards are missing. Clip v to 0 to 65,535, then show round(v × 255 / 65,535), as a 16-bit TIFF is scaled today. Negative values and pixels equal to `BLANK` show black. | Assumption |
+| D4 | What reason does a failed FITS preview run record? | `the FITS image could not be decoded` when the header cannot be read or the data stops before `NAXIS1` × `NAXIS2` samples; `the stored file could not be read` when a read of the stored file fails. The memory, side-length and decoder-stopped reasons stay as they are. | Assumption |
+| D5 | Does the story need a new sample frame, or does the existing fixture serve? | `server/crates/packs/astro/tests/fixtures/mono-16-8x8.fits` (8 × 8, `BITPIX` 16, no `BZERO`) already exists with a recipe test. The story reuses it, and adds fixtures only where a test needs a case it lacks, such as `BZERO` = 32768 or a short data block, each with a recipe in the fixtures README. | Evidence: server/crates/packs/astro/tests/fixtures/README.md |
+
+## Changes from the story
+
+None. The story stands as written: brightening (#605), other bit depths (#606), colour (#609) and frames over the memory limit (#610) stay out.
+
+Confirmed by user: no
