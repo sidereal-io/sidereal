@@ -195,12 +195,13 @@ check SHALL come before the memory limit.
 ### Requirement: A frame's preview decode needs at most 512 MiB
 
 The preview Operator SHALL limit each decode of a frame to 512 MiB
-(536,870,912 bytes). When `NAXIS1` × `NAXIS2` × 2 bytes do not fit, it
-SHALL fail the run before it reads any pixel data, and core SHALL record
-it `failed` with the reason `the image needs more than 512 MiB to decode`.
+(536,870,912 bytes). When the preview's pixels, `NAXIS1` × `NAXIS2`
+bytes, do not fit, it SHALL fail the run before it reads any pixel data,
+and core SHALL record it `failed` with the reason
+`the image needs more than 512 MiB to decode`.
 
 #### Scenario: A frame over the memory limit
-- **WHEN** core runs `astro.make-preview` over a stored file that holds only the header of a 16-bit frame of 20,000 by 20,000 pixels (800,000,000 bytes of samples)
+- **WHEN** core runs `astro.make-preview` over a stored file that holds only the header of a 16-bit frame of 30,000 by 20,000 pixels (600,000,000 bytes of preview pixels)
 - **THEN** its run is `failed` with the reason `the image needs more than 512 MiB to decode`
 
 ### Requirement: Frame previews and image previews share one slot
