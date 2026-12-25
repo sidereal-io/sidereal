@@ -12,7 +12,7 @@ use crate::{
 };
 use sidereal_plugin_abi::{
     AssetProposal, Candidate, ExecutionError, FacetScope, FacetType, FacetValue, OperatorProposals,
-    Output, Registry, MAX_COUNT,
+    Output, Registry, Timestamp, MAX_COUNT,
 };
 use std::{
     fs::File,
@@ -167,18 +167,39 @@ fn type_text(value_type: FacetType) -> &'static str {
     match value_type {
         FacetType::Count => "count",
         FacetType::Decimal => "decimal",
+        FacetType::Text => "text",
+        FacetType::Timestamp => "timestamp",
     }
 }
 
-fn json(value: FacetValue) -> serde_json::Value {
+fn json(value: &FacetValue) -> serde_json::Value {
     match value {
-        FacetValue::Integer(n) => n.into(),
+        &FacetValue::Integer(n) => n.into(),
         // check_facets refuses a decimal that is not finite, so `None`
         // cannot reach storage.
-        FacetValue::Decimal(x) => {
+        &FacetValue::Decimal(x) => {
             serde_json::Number::from_f64(x).map_or(serde_json::Value::Null, Into::into)
         }
+        FacetValue::Text(text) => text.as_str().into(),
+        FacetValue::Timestamp(timestamp) => timestamp.to_string().into(),
     }
+}
+
+/// The kind of a value, as a refusal names it.
+fn kind_text(value: &FacetValue) -> &'static str {
+    match value {
+        FacetValue::Integer(_) => "whole number",
+        FacetValue::Decimal(_) => "decimal",
+        FacetValue::Text(_) => "text",
+        FacetValue::Timestamp(_) => "timestamp",
+    }
+}
+
+/// Whether `text` fits a text facet: 1 to 256 characters (Unicode scalar
+/// values) and no control character. `char::is_control` is exactly U+0000
+/// to U+001F and U+007F to U+009F.
+fn is_bounded_text(text: &str) -> bool {
+    (1..=256).contains(&text.chars().count()) && !text.chars().any(char::is_control)
 }
 
 /// One stored facet value as a reader sees it: no provenance, and the label
@@ -193,19 +214,23 @@ pub struct FacetEntry {
 }
 
 impl FacetEntry {
-    /// The value's type as `facet_schemas.value_type` names it: `count` or
-    /// `decimal`.
+    /// The value's type as `facet_schemas.value_type` names it: `count`,
+    /// `decimal`, `text` or `timestamp`.
     pub fn value_type(&self) -> &'static str {
         type_text(match self.value {
             FacetValue::Integer(_) => FacetType::Count,
             FacetValue::Decimal(_) => FacetType::Decimal,
+            FacetValue::Text(_) => FacetType::Text,
+            FacetValue::Timestamp(_) => FacetType::Timestamp,
         })
     }
 
-    /// The value as JSON: a whole number for a count, and a number that
-    /// reads back as the same `f64` for a decimal.
+    /// The value as JSON, the same JSON core stores: a whole number for a
+    /// count, a number that reads back as the same `f64` for a decimal, the
+    /// string as stored for a text, and the text form
+    /// `YYYY-MM-DDThh:mm:ss.sssZ` for a timestamp.
     pub fn json_value(&self) -> serde_json::Value {
-        json(self.value)
+        json(&self.value)
     }
 }
 
@@ -242,6 +267,14 @@ impl Database {
                         .as_f64()
                         .filter(|x| x.is_finite())
                         .map(FacetValue::Decimal),
+                    "text" => value
+                        .as_str()
+                        .filter(|text| is_bounded_text(text))
+                        .map(|text| FacetValue::Text(text.to_owned())),
+                    "timestamp" => value
+                        .as_str()
+                        .and_then(|text| text.parse::<Timestamp>().ok())
+                        .map(FacetValue::Timestamp),
                     _ => None,
                 }
                 .ok_or(DatabaseError::Schema)?;
@@ -535,22 +568,32 @@ fn check_facets(registry: &Registry, proposals: &OperatorProposals) -> Result<()
                 proposals.producer_id
             ));
         }
-        match (declared.schema.value_type, proposal.value) {
-            (FacetType::Count, FacetValue::Integer(n)) if (0..=MAX_COUNT).contains(&n) => {}
-            (FacetType::Count, FacetValue::Integer(n)) => {
+        match (declared.schema.value_type, &proposal.value) {
+            (FacetType::Count, &FacetValue::Integer(n)) if (0..=MAX_COUNT).contains(&n) => {}
+            (FacetType::Count, &FacetValue::Integer(n)) => {
                 return Err(format!(
                     "facet {name} is a count from 0 to {MAX_COUNT}, not {n}"
                 ))
             }
-            (FacetType::Decimal, FacetValue::Decimal(x)) if x.is_finite() => {}
-            (FacetType::Decimal, FacetValue::Decimal(x)) => {
+            (FacetType::Decimal, &FacetValue::Decimal(x)) if x.is_finite() => {}
+            (FacetType::Decimal, &FacetValue::Decimal(x)) => {
                 return Err(format!("facet {name} is a decimal, not {x}"))
             }
-            (FacetType::Count, FacetValue::Decimal(_)) => {
-                return Err(format!("facet {name} is a count, not a decimal"))
+            (FacetType::Text, FacetValue::Text(text)) if is_bounded_text(text) => {}
+            // The reason never holds the text: it may come from an
+            // untrusted file, and reasons are stored and shown.
+            (FacetType::Text, FacetValue::Text(_)) => {
+                return Err(format!(
+                    "facet {name} is a text of 1 to 256 characters with no control characters"
+                ))
             }
-            (FacetType::Decimal, FacetValue::Integer(_)) => {
-                return Err(format!("facet {name} is a decimal, not a whole number"))
+            (FacetType::Timestamp, FacetValue::Timestamp(_)) => {}
+            (expected, value) => {
+                return Err(format!(
+                    "facet {name} is a {}, not a {}",
+                    type_text(expected),
+                    kind_text(value)
+                ))
             }
         }
     }
@@ -678,7 +721,7 @@ async fn store(
         .bind(schema.version as i32)
         .bind(asset_id)
         .bind(asset_version_id)
-        .bind(json(proposal.value))
+        .bind(json(&proposal.value))
         .bind(&proposals.producer_id)
         .bind(&proposals.producer_version)
         .bind(run_id)

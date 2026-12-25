@@ -31,7 +31,9 @@ use std::fmt;
 ///   candidate to every registered Source in turn through
 ///   [`Registry::execute_sources`].
 /// - `5`: a facet can be a decimal, and a decimal value is an `f64`.
-pub const ABI_VERSION: u32 = 5;
+/// - `6`: a facet can be a text or a timestamp, and `FacetValue` is no
+///   longer `Copy`.
+pub const ABI_VERSION: u32 = 6;
 
 /// Brings files into the library as Assets (e.g. manual upload).
 ///
@@ -435,7 +437,7 @@ impl From<ContextError> for OperatorError {
 
 /// A facet value an Operator proposes. Each [`FacetType`] accepts only its
 /// own kind of value.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum FacetValue {
     /// A whole number. A [`FacetType::Count`] accepts 0 to [`MAX_COUNT`];
     /// the host refuses any other.
@@ -443,7 +445,196 @@ pub enum FacetValue {
     /// A decimal number. A [`FacetType::Decimal`] accepts any finite value;
     /// the host refuses not-a-number and the infinities.
     Decimal(f64),
+    /// A text. A [`FacetType::Text`] accepts 1 to 256 characters (Unicode
+    /// scalar values) with no control character, U+0000 to U+001F or U+007F
+    /// to U+009F; the host refuses any other, and never trims or shortens
+    /// one it accepts. The bound is the host's, not this contract's, so it
+    /// can change without an ABI change.
+    Text(String),
+    /// An instant in UTC. A [`FacetType::Timestamp`] accepts any
+    /// [`Timestamp`], since every one is valid.
+    Timestamp(Timestamp),
 }
+
+/// One instant in UTC, to the millisecond, from 0001-01-01 00:00:00.000 to
+/// 9999-12-31 23:59:59.999, with no leap second.
+///
+/// Only [`Timestamp::from_utc`], [`Timestamp::from_unix_millis`] and
+/// [`str::parse`] make one, and each refuses a date or time that does not
+/// exist in the Gregorian calendar or is outside that range. So every
+/// `Timestamp` is valid, and no reader has to check it again. Its one text
+/// form is `YYYY-MM-DDThh:mm:ss.sssZ`, RFC 3339 in UTC, which sorts by time
+/// as text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Timestamp(i64);
+
+impl Timestamp {
+    /// The timestamp of a date and time in UTC, or `None` when it does not
+    /// exist or is outside the range.
+    ///
+    /// It refuses a month outside 1 to 12, a day past the month's length
+    /// under the Gregorian leap rule, an hour outside 0 to 23, a minute or a
+    /// second outside 0 to 59 (so no leap second), a millisecond outside 0
+    /// to 999, and a year outside 1 to 9999.
+    pub fn from_utc(
+        year: i32,
+        month: u8,
+        day: u8,
+        hour: u8,
+        minute: u8,
+        second: u8,
+        millisecond: u16,
+    ) -> Option<Self> {
+        let valid = (1..=9999).contains(&year)
+            && (1..=12).contains(&month)
+            && day >= 1
+            && day <= days_in_month(year, month)
+            && hour <= 23
+            && minute <= 59
+            && second <= 59
+            && millisecond <= 999;
+        if !valid {
+            return None;
+        }
+        let days = days_from_civil(year, month, day);
+        let seconds = i64::from(hour) * 3600 + i64::from(minute) * 60 + i64::from(second);
+        Self::from_unix_millis(days * MILLIS_PER_DAY + seconds * 1000 + i64::from(millisecond))
+    }
+
+    /// The timestamp `millis` milliseconds after 1970-01-01 00:00:00.000
+    /// UTC (before it, when negative), or `None` when that is outside
+    /// `-62_135_596_800_000..=253_402_300_799_999`.
+    pub fn from_unix_millis(millis: i64) -> Option<Self> {
+        (Self::FIRST_MILLIS..=Self::LAST_MILLIS)
+            .contains(&millis)
+            .then_some(Self(millis))
+    }
+
+    /// The milliseconds since 1970-01-01 00:00:00.000 UTC: negative before
+    /// it.
+    pub fn unix_millis(&self) -> i64 {
+        self.0
+    }
+
+    /// 0001-01-01 00:00:00.000 UTC.
+    const FIRST_MILLIS: i64 = -62_135_596_800_000;
+    /// 9999-12-31 23:59:59.999 UTC.
+    const LAST_MILLIS: i64 = 253_402_300_799_999;
+}
+
+const MILLIS_PER_DAY: i64 = 86_400_000;
+
+fn is_leap_year(year: i32) -> bool {
+    year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+}
+
+fn days_in_month(year: i32, month: u8) -> u8 {
+    match month {
+        2 if is_leap_year(year) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+/// Days from 1970-01-01 to a date in the proleptic Gregorian calendar.
+/// Howard Hinnant's `days_from_civil`: shifting the year to start in March
+/// puts the leap day last, so each 400-year era has a fixed length.
+fn days_from_civil(year: i32, month: u8, day: u8) -> i64 {
+    let year = i64::from(year) - i64::from(month <= 2);
+    let era = year.div_euclid(400);
+    let year_of_era = year.rem_euclid(400);
+    let month = i64::from(month);
+    let day_of_year = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + i64::from(day) - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
+}
+
+/// The date of a day counted from 1970-01-01: the inverse of
+/// [`days_from_civil`], also Howard Hinnant's.
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let days = days + 719_468;
+    let era = days.div_euclid(146_097);
+    let day_of_era = days.rem_euclid(146_097);
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted_month = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
+    let month = if shifted_month < 10 {
+        shifted_month + 3
+    } else {
+        shifted_month - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    (year, month, day)
+}
+
+/// Writes the one text form, `YYYY-MM-DDThh:mm:ss.sssZ`, such as
+/// `2026-12-19T21:04:33.120Z`: always four year digits and three fraction
+/// digits.
+impl fmt::Display for Timestamp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (year, month, day) = civil_from_days(self.0.div_euclid(MILLIS_PER_DAY));
+        let millis = self.0.rem_euclid(MILLIS_PER_DAY);
+        let (seconds, millisecond) = (millis / 1000, millis % 1000);
+        write!(
+            f,
+            "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{millisecond:03}Z",
+            seconds / 3600,
+            seconds / 60 % 60,
+            seconds % 60
+        )
+    }
+}
+
+/// Reads only the form [`Timestamp`]'s `Display` writes, and refuses any
+/// other text, or a date or time that does not exist, with
+/// [`TimestampParseError`].
+impl std::str::FromStr for Timestamp {
+    type Err = TimestampParseError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        const FORM: &[u8; 24] = b"dddd-dd-ddTdd:dd:dd.dddZ";
+        let bytes = text.as_bytes();
+        let matches = bytes.len() == FORM.len()
+            && bytes.iter().zip(FORM).all(|(&b, &f)| match f {
+                b'd' => b.is_ascii_digit(),
+                _ => b == f,
+            });
+        if !matches {
+            return Err(TimestampParseError);
+        }
+        let number = |range: std::ops::Range<usize>| {
+            bytes[range]
+                .iter()
+                .fold(0u32, |n, b| n * 10 + u32::from(b - b'0'))
+        };
+        // Each field has at most four digits, so every cast below is exact.
+        Self::from_utc(
+            number(0..4) as i32,
+            number(5..7) as u8,
+            number(8..10) as u8,
+            number(11..13) as u8,
+            number(14..16) as u8,
+            number(17..19) as u8,
+            number(20..23) as u16,
+        )
+        .ok_or(TimestampParseError)
+    }
+}
+
+/// Why a text is not a [`Timestamp`]. It holds no part of the text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TimestampParseError;
+
+impl fmt::Display for TimestampParseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("not a UTC timestamp of the form YYYY-MM-DDThh:mm:ss.sssZ")
+    }
+}
+
+impl std::error::Error for TimestampParseError {}
 
 /// The largest count: the largest whole number a JavaScript client reads
 /// exactly (`Number.MAX_SAFE_INTEGER`).
@@ -526,6 +717,10 @@ pub enum FacetType {
     /// A finite decimal number: whole or not, and positive, zero or
     /// negative.
     Decimal,
+    /// A text of 1 to 256 characters with no control character.
+    Text,
+    /// An instant in UTC, to the millisecond: a [`Timestamp`].
+    Timestamp,
 }
 
 /// What a facet's value describes.
@@ -1833,8 +2028,8 @@ mod operator_registration {
     }
 
     #[test]
-    fn decimal_facets_are_abi_version_5() {
-        assert_eq!(ABI_VERSION, 5);
+    fn text_and_timestamp_facets_are_abi_version_6() {
+        assert_eq!(ABI_VERSION, 6);
     }
 }
 

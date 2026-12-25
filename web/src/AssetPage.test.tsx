@@ -932,11 +932,6 @@ describe("AssetPage", () => {
       [200, asset({ facets: [{ ...fileSize, value: true }] })],
     ],
     ["a null value", [200, asset({ facets: [{ ...fileSize, value: null }] })]],
-    // asset-page "The asset page checks each facet's type".
-    [
-      "a facet type the page does not know",
-      [200, asset({ facets: [{ ...fileSize, type: "text" }] })],
-    ],
     [
       "a facet with no type",
       [200, asset({ facets: [{ ...fileSize, type: undefined }] })],
@@ -1016,6 +1011,78 @@ describe("AssetPage", () => {
       fireEvent.click(screen.getByRole("button", { name: "Retry" }));
       await loaded();
       expect(fetch).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  // asset-page "The asset page checks each facet's type".
+  it("says the image could not be loaded after a facet type the page does not know, and Retry asks again", async () => {
+    const validText = asset({
+      facets: [
+        {
+          name: "astro.fits.filter",
+          label: "Filter",
+          type: "text",
+          value: "Ha",
+          unit: "",
+        },
+      ],
+    });
+    const fetch = stubServer(
+      [200, asset({ facets: [{ ...fileSize, type: "boolean", value: true }] })],
+      [200, validText],
+    );
+    showPage();
+    await screen.findByText(failedLine, { exact: false });
+    expect(screen.queryByRole("term")).toBeNull();
+    expect(screen.queryByRole("img")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await loaded();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(terms()).toEqual(["Format", "Filter", "Processing"]);
+    expect(definitions()).toEqual(["PNG", "Ha", "Done"]);
+  });
+
+  it.each([
+    ["the number 42", 42],
+    ["null", null],
+  ])(
+    "says the image could not be loaded for a text facet whose value is %s",
+    async (_, badValue) => {
+      const validText = asset({
+        facets: [
+          {
+            name: "astro.fits.filter",
+            label: "Filter",
+            type: "text",
+            value: "Ha",
+            unit: "",
+          },
+        ],
+      });
+      const fetch = stubServer(
+        [
+          200,
+          asset({
+            facets: [
+              {
+                name: "astro.fits.filter",
+                label: "Filter",
+                type: "text",
+                value: badValue,
+                unit: "",
+              },
+            ],
+          }),
+        ],
+        [200, validText],
+      );
+      showPage();
+      await screen.findByText(failedLine, { exact: false });
+      expect(screen.queryByRole("term")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      await loaded();
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(definitions()).toEqual(["PNG", "Ha", "Done"]);
     },
   );
 
@@ -1163,6 +1230,316 @@ describe("AssetPage", () => {
       "5,760 bytes",
       "8 pixels",
       "8 pixels",
+      "Done",
+    ]);
+  });
+
+  // asset-page "A frame's capture facts".
+  it("shows a frame's capture facts in the server's order", async () => {
+    stubServer([
+      200,
+      asset({
+        name: "light.fits",
+        media_type: "image/fits",
+        facets: [
+          {
+            name: "astro.fits.camera",
+            label: "Camera",
+            type: "text",
+            value: "ZWO ASI2600MM Pro",
+            unit: "",
+          },
+          {
+            name: "astro.fits.capture-time",
+            label: "Capture time",
+            type: "timestamp",
+            value: "2026-12-19T21:04:33.120Z",
+            unit: "",
+          },
+          {
+            name: "astro.fits.filter",
+            label: "Filter",
+            type: "text",
+            value: "Ha",
+            unit: "",
+          },
+          {
+            name: "astro.fits.frame-type",
+            label: "Frame type",
+            type: "text",
+            value: "Light Frame",
+            unit: "",
+          },
+          {
+            name: "astro.fits.object",
+            label: "Object",
+            type: "text",
+            value: "M 31",
+            unit: "",
+          },
+          { ...fileSize, value: 5760 },
+          {
+            name: "image.height",
+            label: "Height",
+            type: "count",
+            value: 8,
+            unit: "pixels",
+          },
+          {
+            name: "image.width",
+            label: "Width",
+            type: "count",
+            value: 8,
+            unit: "pixels",
+          },
+        ],
+      }),
+    ]);
+    showPage();
+    await screen.findByRole("heading", { name: "light.fits" });
+    expect(terms()).toEqual([
+      "Format",
+      "Camera",
+      "Capture time",
+      "Filter",
+      "Frame type",
+      "Object",
+      "File size",
+      "Height",
+      "Width",
+      "Processing",
+    ]);
+    expect(definitions()).toEqual([
+      "FITS",
+      "ZWO ASI2600MM Pro",
+      "2026-12-19 21:04:33 UTC",
+      "Ha",
+      "Light Frame",
+      "M 31",
+      "5,760 bytes",
+      "8 pixels",
+      "8 pixels",
+      "Done",
+    ]);
+    expect(declarations(assetPageCss, ".asset-fact dd")).toMatchObject({
+      "font-family": "var(--sr-font-family-mono)",
+    });
+  });
+
+  // asset-page "The asset page shows a text value as written".
+  it("shows a text value with its spaces kept", async () => {
+    stubServer([
+      200,
+      asset({
+        name: "light.fits",
+        media_type: "image/fits",
+        facets: [
+          {
+            name: "astro.fits.object",
+            label: "Object",
+            type: "text",
+            value: "NGC  7000",
+            unit: "",
+          },
+        ],
+      }),
+    ]);
+    showPage();
+    await screen.findByRole("heading", { name: "light.fits" });
+    expect(terms()).toEqual(["Format", "Object", "Processing"]);
+    expect(definitions()).toEqual(["FITS", "NGC  7000", "Done"]);
+    expect(declarations(assetPageCss, ".asset-fact dd")).toMatchObject({
+      "white-space": "pre-wrap",
+    });
+  });
+
+  it("shows a text value holding markup as literal text", async () => {
+    stubServer([
+      200,
+      asset({
+        name: "light.fits",
+        media_type: "image/fits",
+        facets: [
+          {
+            name: "astro.fits.object",
+            label: "Object",
+            type: "text",
+            value: "<b>M 31</b>",
+            unit: "",
+          },
+        ],
+      }),
+    ]);
+    const { container } = showPage();
+    await screen.findByRole("heading", { name: "light.fits" });
+    expect(terms()).toEqual(["Format", "Object", "Processing"]);
+    expect(definitions()).toEqual(["FITS", "<b>M 31</b>", "Done"]);
+    expect(container.querySelector("b")).toBeNull();
+  });
+
+  it("shows a 256-character text value and wraps it at any character", async () => {
+    const longObject = "M".repeat(256);
+    stubServer([
+      200,
+      asset({
+        name: "light.fits",
+        media_type: "image/fits",
+        facets: [
+          {
+            name: "astro.fits.object",
+            label: "Object",
+            type: "text",
+            value: longObject,
+            unit: "",
+          },
+        ],
+      }),
+    ]);
+    showPage();
+    await screen.findByRole("heading", { name: "light.fits" });
+    expect(terms()).toEqual(["Format", "Object", "Processing"]);
+    expect(definitions()).toEqual(["FITS", longObject, "Done"]);
+    expect(declarations(assetPageCss, ".asset-fact dd")).toMatchObject({
+      "white-space": "pre-wrap",
+      "overflow-wrap": "anywhere",
+    });
+    expect(declarations(assetPageCss, ".asset-details")).toMatchObject({
+      "min-width": "0",
+    });
+  });
+
+  // asset-page "The asset page shows a timestamp in UTC to the second".
+  it.each([
+    ["2026-12-19T21:04:33.999Z", "2026-12-19 21:04:33 UTC"],
+    ["2026-12-19T21:04:33.000Z", "2026-12-19 21:04:33 UTC"],
+    ["0001-01-01T00:00:00.000Z", "0001-01-01 00:00:00 UTC"],
+  ])("shows the timestamp %s as %s", async (value, shown) => {
+    stubServer([
+      200,
+      asset({
+        name: "light.fits",
+        media_type: "image/fits",
+        facets: [
+          {
+            name: "astro.fits.capture-time",
+            label: "Capture time",
+            type: "timestamp",
+            value,
+            unit: "",
+          },
+        ],
+      }),
+    ]);
+    showPage();
+    await screen.findByRole("heading", { name: "light.fits" });
+    expect(terms()).toEqual(["Format", "Capture time", "Processing"]);
+    expect(definitions()).toEqual(["FITS", shown, "Done"]);
+  });
+
+  // asset-page "The asset page accepts a timestamp only as UTC text".
+  it.each([
+    ["the number 1766178273120", 1766178273120],
+    ["a space-separated string", "2026-12-19 21:04:33"],
+    ["an offset timestamp", "2026-12-19T21:04:33.120+01:00"],
+    ["a timestamp without Z", "2026-12-19T21:04:33.120"],
+    ["a date that does not exist", "2026-02-30T21:04:33.000Z"],
+    ["year 0000", "0000-01-01T00:00:00Z"],
+    ["a leap second", "2026-12-19T23:59:60Z"],
+    ["a non-leap century Feb 29", "2100-02-29T00:00:00Z"],
+    ["a trailing dot with no digits", "2026-12-19T21:04:33.Z"],
+  ])(
+    "says the image could not be loaded for a timestamp with %s",
+    async (_, badValue) => {
+      const validTimestamp = asset({
+        facets: [
+          {
+            name: "astro.fits.capture-time",
+            label: "Capture time",
+            type: "timestamp",
+            value: "2026-12-19T21:04:33.120Z",
+            unit: "",
+          },
+        ],
+      });
+      const fetch = stubServer(
+        [
+          200,
+          asset({
+            facets: [
+              {
+                name: "astro.fits.capture-time",
+                label: "Capture time",
+                type: "timestamp",
+                value: badValue,
+                unit: "",
+              },
+            ],
+          }),
+        ],
+        [200, validTimestamp],
+      );
+      showPage();
+      await screen.findByText(failedLine, { exact: false });
+      expect(screen.queryByRole("term")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      await loaded();
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(definitions()).toEqual(["PNG", "2026-12-19 21:04:33 UTC", "Done"]);
+    },
+  );
+
+  it("accepts timestamps with or without a fraction of a second", async () => {
+    stubServer([
+      200,
+      asset({
+        facets: [
+          {
+            name: "astro.fits.capture-time",
+            label: "Capture time",
+            type: "timestamp",
+            value: "2026-12-19T21:04:33.120Z",
+            unit: "",
+          },
+          {
+            name: "test.whole-second",
+            label: "Whole second",
+            type: "timestamp",
+            value: "2026-12-19T21:04:33Z",
+            unit: "",
+          },
+          {
+            name: "test.leap-day",
+            label: "Leap day",
+            type: "timestamp",
+            value: "2024-02-29T00:00:00.5Z",
+            unit: "",
+          },
+          {
+            name: "test.last-year",
+            label: "Last year",
+            type: "timestamp",
+            value: "9999-12-31T23:59:59.999999Z",
+            unit: "",
+          },
+        ],
+      }),
+    ]);
+    showPage();
+    await loaded();
+    expect(terms()).toEqual([
+      "Format",
+      "Capture time",
+      "Whole second",
+      "Leap day",
+      "Last year",
+      "Processing",
+    ]);
+    expect(definitions()).toEqual([
+      "PNG",
+      "2026-12-19 21:04:33 UTC",
+      "2026-12-19 21:04:33 UTC",
+      "2024-02-29 00:00:00 UTC",
+      "9999-12-31 23:59:59 UTC",
       "Done",
     ]);
   });

@@ -54,6 +54,27 @@ fn file_size_the_astro_pack_declares_no_file_size_schema() {
 }
 
 #[test]
+fn file_size_the_astro_pack_declares_the_nine_fits_schemas() {
+    let registry = registry();
+    for name in [
+        "astro.fits.exposure-time",
+        "astro.fits.sensor-temperature",
+        "astro.fits.gain",
+        "astro.fits.offset",
+        "astro.fits.filter",
+        "astro.fits.object",
+        "astro.fits.frame-type",
+        "astro.fits.camera",
+        "astro.fits.capture-time",
+    ] {
+        let declared = registry.facet_schema(name).expect(name);
+        assert_eq!(declared.owner, "astro", "{name}");
+    }
+    assert!(registry.facet_schema("image.file-size").is_none());
+    assert!(registry.facet_schema("astro.file-size").is_none());
+}
+
+#[test]
 fn file_size_of_the_sample_frame_is_its_byte_count() {
     let registry = registry();
     let run = registry

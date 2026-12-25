@@ -3,22 +3,28 @@
 //! and the server's tests show core storing the values.
 
 use sidereal_pack_astro::{
-    AstroPack, EXPOSURE_TIME_FACET, GAIN_FACET, HEIGHT_FACET, OFFSET_FACET, READ_HEADER,
+    AstroPack, CAMERA_FACET, CAPTURE_TIME_FACET, EXPOSURE_TIME_FACET, FILTER_FACET,
+    FRAME_TYPE_FACET, GAIN_FACET, HEIGHT_FACET, OBJECT_FACET, OFFSET_FACET, READ_HEADER,
     SENSOR_TEMPERATURE_FACET, WIDTH_FACET,
 };
 use sidereal_plugin_abi::{
     Candidate, ExecutionError, FacetScope, FacetType, FacetValue, OperatorProposals, Output,
-    Registry,
+    Registry, Timestamp,
 };
 
 /// What `astro.read-header` writes, in order.
-const WRITES: [&str; 6] = [
+const WRITES: [&str; 11] = [
     "image.width",
     "image.height",
     "astro.fits.exposure-time",
     "astro.fits.sensor-temperature",
     "astro.fits.gain",
     "astro.fits.offset",
+    "astro.fits.filter",
+    "astro.fits.object",
+    "astro.fits.frame-type",
+    "astro.fits.camera",
+    "astro.fits.capture-time",
 ];
 
 const SAMPLE_FRAME: &str = concat!(
@@ -60,6 +66,11 @@ fn header_operator_accepts_frames_and_writes_the_dimensions_and_exposure_facts()
     assert_eq!(SENSOR_TEMPERATURE_FACET, "astro.fits.sensor-temperature");
     assert_eq!(GAIN_FACET, "astro.fits.gain");
     assert_eq!(OFFSET_FACET, "astro.fits.offset");
+    assert_eq!(FILTER_FACET, "astro.fits.filter");
+    assert_eq!(OBJECT_FACET, "astro.fits.object");
+    assert_eq!(FRAME_TYPE_FACET, "astro.fits.frame-type");
+    assert_eq!(CAMERA_FACET, "astro.fits.camera");
+    assert_eq!(CAPTURE_TIME_FACET, "astro.fits.capture-time");
     let registry = registry();
     let entry = registry.operator(READ_HEADER).unwrap();
     assert_eq!(entry.accepts(), ["image/fits"]);
@@ -164,7 +175,24 @@ fn header_skips_other_cards_between_the_axis_cards() {
         line("COMMENT   NAXIS2  =                    1"),
         card("NAXIS2", "4000"),
     ]);
-    assert_eq!(dimensions_of(frame), (6000, 4000));
+    let run = run(&mut Bytes(frame), "image/fits").unwrap();
+    let mut proposals: Vec<_> = run
+        .proposals
+        .iter()
+        .map(|p| (p.name.as_str(), p.value.clone()))
+        .collect();
+    proposals.sort_by_key(|(name, _)| *name);
+    assert_eq!(
+        proposals,
+        [
+            (
+                "astro.fits.capture-time",
+                FacetValue::Timestamp(Timestamp::from_utc(2026, 12, 19, 22, 0, 0, 0).unwrap()),
+            ),
+            ("image.height", FacetValue::Integer(4000)),
+            ("image.width", FacetValue::Integer(6000)),
+        ]
+    );
 }
 
 #[test]
@@ -362,7 +390,7 @@ fn header_of_a_frame_with_all_four_exposure_facts() {
     let proposals: Vec<_> = run
         .proposals
         .iter()
-        .map(|p| (p.name.as_str(), p.value))
+        .map(|p| (p.name.as_str(), p.value.clone()))
         .collect();
     assert_eq!(
         proposals,
@@ -533,6 +561,327 @@ fn header_negative_zero_is_proposed_as_zero() {
     );
 }
 
+#[test]
+fn header_the_astro_pack_declares_the_capture_schemas() {
+    let registry = registry();
+    for (name, label, value_type) in [
+        ("astro.fits.filter", "Filter", FacetType::Text),
+        ("astro.fits.object", "Object", FacetType::Text),
+        ("astro.fits.frame-type", "Frame type", FacetType::Text),
+        ("astro.fits.camera", "Camera", FacetType::Text),
+        (
+            "astro.fits.capture-time",
+            "Capture time",
+            FacetType::Timestamp,
+        ),
+    ] {
+        let declared = registry.facet_schema(name).expect(name);
+        assert_eq!(declared.owner, "astro", "{name}");
+        let schema = &declared.schema;
+        assert_eq!(schema.name, name);
+        assert_eq!(schema.label, label, "{name}");
+        assert_eq!(schema.value_type, value_type, "{name}");
+        assert_eq!(schema.unit, "", "{name}");
+        assert_eq!(schema.version, 1, "{name}");
+        assert_eq!(schema.scope, FacetScope::AssetVersion, "{name}");
+    }
+}
+
+/// An 8 by 8 frame whose header holds these 80-byte cards after its axes.
+fn axes_and_lines(lines: Vec<String>) -> Vec<u8> {
+    let mut cards = vec![
+        card("SIMPLE", "T"),
+        card("BITPIX", "16"),
+        card("NAXIS", "2"),
+        card("NAXIS1", "8"),
+        card("NAXIS2", "8"),
+    ];
+    cards.extend(lines);
+    frame_of_cards(cards)
+}
+
+/// One card with `= ` in bytes 9 and 10 and `value` from byte 11, padded
+/// with spaces to 80 bytes.
+fn value_card(keyword: &str, value: &str) -> String {
+    line(&format!("{keyword:<8}= {value}"))
+}
+
+/// An 8 by 8 frame whose header holds these `keyword = value` cards after
+/// its axes.
+fn axes_and_values(cards: &[(&str, &str)]) -> Vec<u8> {
+    axes_and_lines(cards.iter().map(|&(k, v)| value_card(k, v)).collect())
+}
+
+/// The capture facts proposed by running `astro.read-header` over `frame`,
+/// sorted by facet name, after checking that width and height are both 8.
+fn capture_facts_of(frame: Vec<u8>) -> Vec<(String, FacetValue)> {
+    let run = run(&mut Bytes(frame), "image/fits").unwrap();
+    let mut dims = Vec::new();
+    let mut rest = Vec::new();
+    for p in &run.proposals {
+        if p.name == "image.width" || p.name == "image.height" {
+            dims.push((p.name.as_str(), p.value.clone()));
+        } else {
+            rest.push((p.name.clone(), p.value.clone()));
+        }
+    }
+    dims.sort_by_key(|(name, _)| *name);
+    assert_eq!(
+        dims,
+        [
+            ("image.height", FacetValue::Integer(8)),
+            ("image.width", FacetValue::Integer(8)),
+        ]
+    );
+    rest.sort_by(|a, b| a.0.cmp(&b.0));
+    rest
+}
+
+#[test]
+fn header_of_a_frame_with_all_five_capture_facts() {
+    let frame = axes_and_values(&[
+        ("FILTER", "'Ha      '"),
+        ("OBJECT", "'M 31'"),
+        ("IMAGETYP", "'Light Frame'"),
+        ("INSTRUME", "'ZWO ASI2600MM Pro'"),
+        ("DATE-OBS", "'2026-12-19T21:04:33.12'"),
+    ]);
+    let run = run(&mut Bytes(frame), "image/fits").unwrap();
+    assert_eq!(run.producer_id, "astro.read-header");
+    assert_eq!(run.producer_version, env!("CARGO_PKG_VERSION"));
+    let mut proposals: Vec<_> = run
+        .proposals
+        .iter()
+        .map(|p| (p.name.as_str(), p.value.clone()))
+        .collect();
+    proposals.sort_by_key(|(name, _)| *name);
+    assert_eq!(
+        proposals,
+        [
+            (
+                "astro.fits.camera",
+                FacetValue::Text("ZWO ASI2600MM Pro".into()),
+            ),
+            (
+                "astro.fits.capture-time",
+                FacetValue::Timestamp(Timestamp::from_utc(2026, 12, 19, 21, 4, 33, 120).unwrap()),
+            ),
+            ("astro.fits.filter", FacetValue::Text("Ha".into())),
+            (
+                "astro.fits.frame-type",
+                FacetValue::Text("Light Frame".into()),
+            ),
+            ("astro.fits.object", FacetValue::Text("M 31".into())),
+            ("image.height", FacetValue::Integer(8)),
+            ("image.width", FacetValue::Integer(8)),
+        ]
+    );
+}
+
+#[test]
+fn header_that_cannot_be_read_gives_no_capture_fact() {
+    assert_eq!(
+        capture_facts_of(axes_and_values(&[("FILTER", "'Ha'")])),
+        [("astro.fits.filter".into(), FacetValue::Text("Ha".into()))]
+    );
+    let unreadable = frame_of_cards(vec![
+        card("SIMPLE", "T"),
+        card("BITPIX", "16"),
+        card("NAXIS", "1"),
+        card("NAXIS1", "4096"),
+        value_card("FILTER", "'Ha'"),
+    ]);
+    assert_unreadable(unreadable);
+}
+
+#[test]
+fn header_capture_spellings_are_kept() {
+    for (raw, expected) in [
+        ("'LIGHT'", "LIGHT"),
+        ("'Light Frame'", "Light Frame"),
+        ("'light'", "light"),
+    ] {
+        assert_eq!(
+            capture_facts_of(axes_and_values(&[("IMAGETYP", raw)])),
+            [(
+                "astro.fits.frame-type".into(),
+                FacetValue::Text(expected.into()),
+            )],
+            "{raw}"
+        );
+    }
+}
+
+#[test]
+fn header_capture_keyword_on_two_cards_takes_the_first() {
+    let two_valid = axes_and_values(&[("FILTER", "'Ha'"), ("FILTER", "'OIII'")]);
+    assert_eq!(
+        capture_facts_of(two_valid),
+        [("astro.fits.filter".into(), FacetValue::Text("Ha".into()))]
+    );
+
+    let first_unusable =
+        axes_and_values(&[("FILTER", "42"), ("FILTER", "'OIII'"), ("OBJECT", "'M 31'")]);
+    assert_eq!(
+        capture_facts_of(first_unusable),
+        [("astro.fits.object".into(), FacetValue::Text("M 31".into()))]
+    );
+}
+
+#[test]
+fn header_text_values_in_the_forms_frames_use() {
+    for (raw, expected) in [
+        ("'Ha'", "Ha"),
+        ("'Ha      '", "Ha"),
+        ("' Ha'", "Ha"),
+        ("   'Ha'", "Ha"),
+        ("'L/R'", "L/R"),
+        ("'O''Brien'", "O'Brien"),
+        ("'Ha' / filter used", "Ha"),
+    ] {
+        assert_eq!(
+            capture_facts_of(axes_and_values(&[("FILTER", raw)])),
+            [(
+                "astro.fits.filter".into(),
+                FacetValue::Text(expected.into()),
+            )],
+            "{raw}"
+        );
+    }
+}
+
+#[test]
+fn header_text_value_keeps_spaces_inside() {
+    assert_eq!(
+        capture_facts_of(axes_and_values(&[("OBJECT", "'  NGC  7000  '")])),
+        [(
+            "astro.fits.object".into(),
+            FacetValue::Text("NGC  7000".into()),
+        )]
+    );
+}
+
+#[test]
+fn header_text_values_that_are_not_usable_strings_give_no_value() {
+    for raw in ["Ha", "''", "'    '", "'Ha", "'Ha' x", "T", "42", ""] {
+        let frame = axes_and_values(&[("FILTER", raw), ("OBJECT", "'M 31'")]);
+        assert_eq!(
+            capture_facts_of(frame),
+            [("astro.fits.object".into(), FacetValue::Text("M 31".into()))],
+            "{raw}"
+        );
+    }
+}
+
+#[test]
+fn header_text_with_a_byte_outside_printable_ascii_gives_no_value() {
+    for bad_byte in [0xE9_u8, 0x09, 0x7F] {
+        let mut header = [
+            card("SIMPLE", "T"),
+            card("BITPIX", "16"),
+            card("NAXIS", "2"),
+            card("NAXIS1", "8"),
+            card("NAXIS2", "8"),
+            value_card("FILTER", "'Ha'"),
+        ]
+        .concat()
+        .into_bytes();
+        let mut object_card = b"OBJECT  = 'M".to_vec();
+        object_card.push(bad_byte);
+        object_card.extend_from_slice(b"31'");
+        object_card.resize(80, b' ');
+        header.extend_from_slice(&object_card);
+        header.extend_from_slice(line("END").as_bytes());
+        header.resize(2880, b' ');
+        header.resize(5760, 0);
+        assert_eq!(
+            capture_facts_of(header),
+            [("astro.fits.filter".into(), FacetValue::Text("Ha".into()))],
+            "0x{bad_byte:02X}"
+        );
+    }
+}
+
+#[test]
+fn header_text_card_without_its_value_marker_gives_no_value() {
+    let frame = axes_and_lines(vec![line("INSTRUME 'ZWO'"), value_card("FILTER", "'Ha'")]);
+    assert_eq!(
+        capture_facts_of(frame),
+        [("astro.fits.filter".into(), FacetValue::Text("Ha".into()))]
+    );
+}
+
+#[test]
+fn header_capture_times_in_the_forms_frames_use() {
+    for (raw, ms) in [
+        ("'2026-12-19T21:04:33'", 0),
+        ("'2026-12-19T21:04:33.12'", 120),
+        ("'2026-12-19T21:04:33.123999'", 123),
+        ("'2026-12-19T21:04:33Z'", 0),
+        ("'2026-12-19T21:04:33.5Z'", 500),
+    ] {
+        let expected = Timestamp::from_utc(2026, 12, 19, 21, 4, 33, ms).unwrap();
+        assert_eq!(
+            capture_facts_of(axes_and_values(&[("DATE-OBS", raw)])),
+            [(
+                "astro.fits.capture-time".into(),
+                FacetValue::Timestamp(expected),
+            )],
+            "{raw}"
+        );
+    }
+}
+
+#[test]
+fn header_capture_time_ignores_timesys() {
+    let expected = Timestamp::from_utc(2026, 12, 19, 21, 4, 33, 0).unwrap();
+    let frame = axes_and_values(&[("DATE-OBS", "'2026-12-19T21:04:33'"), ("TIMESYS", "'TAI'")]);
+    assert_eq!(
+        capture_facts_of(frame),
+        [(
+            "astro.fits.capture-time".into(),
+            FacetValue::Timestamp(expected),
+        )]
+    );
+}
+
+#[test]
+fn header_capture_time_accepts_a_leap_day() {
+    let expected = Timestamp::from_utc(2024, 2, 29, 0, 0, 0, 0).unwrap();
+    let frame = axes_and_values(&[("DATE-OBS", "'2024-02-29T00:00:00'")]);
+    assert_eq!(
+        capture_facts_of(frame),
+        [(
+            "astro.fits.capture-time".into(),
+            FacetValue::Timestamp(expected),
+        )]
+    );
+}
+
+#[test]
+fn header_capture_times_that_cannot_be_used_give_no_value() {
+    for raw in [
+        "'2026-12-19'",
+        "'19/12/26'",
+        "'2026-02-30T21:04:33'",
+        "'2026-12-19T25:00:00'",
+        "'2026-12-19T23:59:60'",
+        "'0000-01-01T00:00:00'",
+        "'2026-12-19 21:04:33'",
+        "'2026-12-19T21:04:33.'",
+        "'2026-12-19T21:04:33+01:00'",
+        "'2026-12-19T21:04:33z'",
+        "2026-12-19T21:04:33",
+    ] {
+        let frame = axes_and_values(&[("DATE-OBS", raw), ("OBJECT", "'M 31'")]);
+        assert_eq!(
+            capture_facts_of(frame),
+            [("astro.fits.object".into(), FacetValue::Text("M 31".into()))],
+            "{raw}"
+        );
+    }
+}
+
 /// A light frame of 8 by 8 pixels whose header gives `EXPTIME` `300.0`,
 /// `CCD-TEMP` `-9.899999618530273`, `GAIN` `100` and `OFFSET` `50`, then
 /// `extra`.
@@ -568,7 +917,7 @@ fn exposure_facts(run: &OperatorProposals) -> Vec<(&'static str, f64)> {
     assert_eq!(
         dimensions
             .iter()
-            .map(|p| (p.name.as_str(), p.value))
+            .map(|p| (p.name.as_str(), p.value.clone()))
             .collect::<Vec<_>>(),
         [
             ("image.width", FacetValue::Integer(8)),
@@ -607,9 +956,11 @@ fn assert_unreadable(version: Vec<u8>) {
 }
 
 /// One header card in the standard fixed format: the keyword in bytes 1 to
-/// 8, `= ` in bytes 9 and 10, and the value right-aligned to byte 30.
+/// 8, `= ` in bytes 9 and 10, and the value right-aligned to byte 30, padded
+/// with spaces to 80 bytes. A value longer than 20 bytes runs on past byte
+/// 30 and still makes an 80-byte card.
 fn card(keyword: &str, value: &str) -> String {
-    format!("{keyword:<8}= {value:>20}{:50}", "")
+    line(&format!("{keyword:<8}= {value:>20}"))
 }
 
 /// One card of exactly `text`, padded with spaces to 80 bytes.

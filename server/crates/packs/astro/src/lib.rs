@@ -62,12 +62,41 @@ pub const GAIN_FACET: &str = "astro.fits.gain";
 /// The facet that holds a frame's offset, as its header writes it.
 pub const OFFSET_FACET: &str = "astro.fits.offset";
 
+/// The text facet that holds a frame's filter, as its `FILTER` card writes
+/// it.
+pub const FILTER_FACET: &str = "astro.fits.filter";
+
+/// The text facet that holds what a frame shows, as its `OBJECT` card
+/// writes it.
+pub const OBJECT_FACET: &str = "astro.fits.object";
+
+/// The text facet that holds a frame's type, such as `Light Frame`, as its
+/// `IMAGETYP` card writes it.
+pub const FRAME_TYPE_FACET: &str = "astro.fits.frame-type";
+
+/// The text facet that holds the camera that took a frame, as its
+/// `INSTRUME` card writes it.
+pub const CAMERA_FACET: &str = "astro.fits.camera";
+
+/// The timestamp facet that holds when a frame's exposure started, from its
+/// `DATE-OBS` card, read as UTC.
+pub const CAPTURE_TIME_FACET: &str = "astro.fits.capture-time";
+
 /// The exposure facets this pack declares, as name, label and unit.
 const EXPOSURE_FACETS: [(&str, &str, &str); 4] = [
     (EXPOSURE_TIME_FACET, "Exposure time", "seconds"),
     (SENSOR_TEMPERATURE_FACET, "Sensor temperature", "°C"),
     (GAIN_FACET, "Gain", ""),
     (OFFSET_FACET, "Offset", ""),
+];
+
+/// The text capture facets this pack declares, as name, label and the
+/// keyword it reads.
+const CAPTURE_TEXT_FACETS: [(&str, &str, &str); 4] = [
+    (FILTER_FACET, "Filter", "FILTER"),
+    (OBJECT_FACET, "Object", "OBJECT"),
+    (FRAME_TYPE_FACET, "Frame type", "IMAGETYP"),
+    (CAMERA_FACET, "Camera", "INSTRUME"),
 ];
 
 /// The refusal the FITS Source gives for anything that is not a frame.
@@ -88,11 +117,17 @@ impl Pack for AstroPack {
     fn register(&self, registry: &mut Registry) {
         registry.register_source(Box::new(FitsSource));
         registry.register_operator(Box::new(MeasureFileSize));
-        for (name, label, unit) in EXPOSURE_FACETS {
+        let exposure =
+            EXPOSURE_FACETS.map(|(name, label, unit)| (name, label, FacetType::Decimal, unit));
+        let capture = CAPTURE_TEXT_FACETS
+            .map(|(name, label, _)| (name, label, FacetType::Text, ""))
+            .into_iter()
+            .chain([(CAPTURE_TIME_FACET, "Capture time", FacetType::Timestamp, "")]);
+        for (name, label, value_type, unit) in exposure.into_iter().chain(capture) {
             registry.declare_facet(FacetSchema {
                 name: name.into(),
                 label: label.into(),
-                value_type: FacetType::Decimal,
+                value_type,
                 unit: unit.into(),
                 version: 1,
                 scope: FacetScope::AssetVersion,
@@ -181,10 +216,11 @@ impl Operator for MeasureFileSize {
     }
 }
 
-/// The keywords [`ReadHeader`] reads: the three axis keywords, then the
-/// keywords of each exposure fact.
-const HEADER_KEYWORDS: [&str; 8] = [
-    "NAXIS", "NAXIS1", "NAXIS2", "EXPTIME", "EXPOSURE", "CCD-TEMP", "GAIN", "OFFSET",
+/// The keywords [`ReadHeader`] reads: the three axis keywords, the
+/// keywords of each exposure fact, then those of each capture fact.
+const HEADER_KEYWORDS: [&str; 13] = [
+    "NAXIS", "NAXIS1", "NAXIS2", "EXPTIME", "EXPOSURE", "CCD-TEMP", "GAIN", "OFFSET", "FILTER",
+    "OBJECT", "IMAGETYP", "INSTRUME", "DATE-OBS",
 ];
 
 /// Each exposure fact, with its keywords in the order they are tried.
@@ -196,12 +232,13 @@ const EXPOSURE_KEYWORDS: [(&str, &[&str]); 4] = [
 ];
 
 /// Records a frame's width and height from `NAXIS1` and `NAXIS2` in its
-/// primary header, and its exposure facts from the same reading. It reads
+/// primary header, and its exposure and capture facts from the same
+/// reading. It reads
 /// the header to its `END` card and no further, so it never reads pixel
 /// data. Any header it cannot get both axis lengths from fails the run with
 /// one reason, and a failed run proposes nothing; a failed read fails it as
-/// a storage problem. An exposure fact with no usable value gets no value,
-/// and the run still succeeds.
+/// a storage problem. An exposure or capture fact with no usable value gets
+/// no value, and the run still succeeds.
 struct ReadHeader;
 impl Operator for ReadHeader {
     fn id(&self) -> &str {
@@ -220,6 +257,11 @@ impl Operator for ReadHeader {
             SENSOR_TEMPERATURE_FACET,
             GAIN_FACET,
             OFFSET_FACET,
+            FILTER_FACET,
+            OBJECT_FACET,
+            FRAME_TYPE_FACET,
+            CAMERA_FACET,
+            CAPTURE_TIME_FACET,
         ]
     }
 
@@ -266,6 +308,18 @@ impl Operator for ReadHeader {
             if let Some(value) = value.filter(usable) {
                 proposals.push((name, FacetValue::Decimal(value)));
             }
+        }
+        let raw = |keyword: &str| {
+            let i = HEADER_KEYWORDS.iter().position(|&k| k == keyword)?;
+            values[i].as_ref()?.as_deref()
+        };
+        for (name, _, keyword) in CAPTURE_TEXT_FACETS {
+            if let Some(text) = raw(keyword).and_then(header::string) {
+                proposals.push((name, FacetValue::Text(text)));
+            }
+        }
+        if let Some(time) = raw("DATE-OBS").and_then(header::date_obs) {
+            proposals.push((CAPTURE_TIME_FACET, FacetValue::Timestamp(time)));
         }
         for (name, value) in proposals {
             context

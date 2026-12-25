@@ -6,6 +6,7 @@ use super::fixture::*;
 use super::*;
 use sidereal_plugin_abi::{
     AssetContext, AssetProposal, FacetSchema, FacetScope, FacetValue, Operator, OperatorError,
+    Timestamp,
 };
 use sqlx::Executor;
 use std::sync::atomic::Ordering;
@@ -327,4 +328,183 @@ async fn an_operator_that_proposes_an_asset_and_stops_keeps_its_own_reason() {
         refused_without_an_asset(&fixture).await,
         "could not make a preview"
     );
+}
+
+fn propose_text(
+    context: &mut AssetContext<'_>,
+    name: &str,
+    value: impl Into<String>,
+) -> Result<(), OperatorError> {
+    context
+        .propose_facet(name, FacetValue::Text(value.into()))
+        .map_err(|_| OperatorError::Failed("proposal".into()))
+}
+
+#[tokio::test]
+async fn a_text_for_a_decimal_facet_is_refused() {
+    refuses_proposal("test.temperature", |c| {
+        propose_text(c, "test.temperature", "300")
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_text_for_a_timestamp_facet_is_refused() {
+    let fixture = Fixture::new(|r| {
+        r.declare_facet(timestamp("test.capture-time"));
+        r.register_operator(op(&["test.capture-time"], |c| {
+            propose_text(c, "test.capture-time", "2026-12-19T21:04:33Z")
+        }));
+    })
+    .await;
+    let reason = refused(&fixture).await;
+    assert!(reason.contains("test.capture-time"), "{reason}");
+}
+
+#[tokio::test]
+async fn a_timestamp_for_a_text_facet_is_refused() {
+    let ts = Timestamp::from_utc(2026, 12, 19, 21, 4, 33, 120).unwrap();
+    let fixture = Fixture::new(move |r| {
+        r.declare_facet(text("test.object"));
+        r.register_operator(Box::new(ProposeOne {
+            facet: "test.object",
+            value: FacetValue::Timestamp(ts),
+        }));
+    })
+    .await;
+    let reason = refused(&fixture).await;
+    assert!(reason.contains("test.object"), "{reason}");
+}
+
+#[tokio::test]
+async fn a_text_longer_than_256_characters_is_refused_without_echoing_the_value() {
+    let too_long = "x".repeat(257);
+    let fixture = Fixture::new(|r| {
+        r.declare_facet(text("test.object"));
+        r.register_operator(op(&["test.object"], |c| {
+            propose_text(c, "test.object", "x".repeat(257))
+        }));
+    })
+    .await;
+    let reason = refused(&fixture).await;
+    assert!(reason.contains("test.object"), "{reason}");
+    assert!(!reason.contains(&too_long), "{reason}");
+}
+
+#[tokio::test]
+async fn an_empty_text_is_refused() {
+    let fixture = Fixture::new(|r| {
+        r.declare_facet(text("test.object"));
+        r.register_operator(op(&["test.object"], |c| propose_text(c, "test.object", "")));
+    })
+    .await;
+    let reason = refused(&fixture).await;
+    assert!(reason.contains("test.object"), "{reason}");
+}
+
+/// An Operator `test.op` that proposes one given facet value.
+struct ProposeOne {
+    facet: &'static str,
+    value: FacetValue,
+}
+
+impl Operator for ProposeOne {
+    fn id(&self) -> &str {
+        "test.op"
+    }
+    fn version(&self) -> &str {
+        "1.2.3"
+    }
+    fn writes(&self) -> &[&str] {
+        std::slice::from_ref(&self.facet)
+    }
+    fn accepts(&self) -> &[&str] {
+        &["image/x-test"]
+    }
+    fn run(&self, context: &mut AssetContext<'_>) -> Result<(), OperatorError> {
+        context
+            .propose_facet(self.facet, self.value.clone())
+            .map_err(|_| OperatorError::Failed("proposal".into()))
+    }
+}
+
+#[tokio::test]
+async fn a_text_with_a_control_character_is_refused() {
+    let fixture = Fixture::new(|_| {}).await;
+    let version = fixture.version(b"abc").await;
+    let cases = [
+        ("nul", "Ha\u{0000}"),
+        ("tab", "H\u{0009}a"),
+        ("lf", "Ha\u{000A}"),
+        ("us", "Ha\u{001F}"),
+        ("del", "Ha\u{007F}"),
+        ("pad", "Ha\u{0080}"),
+        ("csi", "Ha\u{009B}"),
+        ("apc", "Ha\u{009F}"),
+    ];
+    for (label, value) in cases {
+        let reg = registry(move |r| {
+            r.declare_facet(text("test.object"));
+            r.register_operator(Box::new(ProposeOne {
+                facet: "test.object",
+                value: FacetValue::Text(value.into()),
+            }));
+        });
+        let outcome = fixture
+            .run_with(reg, "test.op", &version, Arc::default())
+            .await
+            .unwrap();
+        let RunOutcome::Failed(reason) = outcome else {
+            panic!("{label}: {outcome:?}");
+        };
+        assert!(reason.contains("test.object"), "{label}: {reason}");
+        assert!(!reason.contains("Ha"), "{label}: {reason}");
+        assert!(!reason.contains(value), "{label}: {reason}");
+    }
+    assert!(fixture.values().await.is_empty());
+    let runs = fixture.runs().await;
+    assert_eq!(runs.len(), cases.len());
+    assert!(runs.iter().all(|run| run.status == "failed"));
+}
+
+#[tokio::test]
+async fn a_text_out_of_bound_after_valid_text_and_timestamp_stores_none() {
+    let fixture = Fixture::new(|r| {
+        r.declare_facet(text("test.object"));
+        r.declare_facet(text("test.filter"));
+        r.declare_facet(timestamp("test.capture-time"));
+        r.register_operator(op(
+            &["test.object", "test.filter", "test.capture-time"],
+            |c| {
+                propose_text(c, "test.object", "M 31")?;
+                c.propose_facet(
+                    "test.capture-time",
+                    FacetValue::Timestamp(
+                        Timestamp::from_utc(2026, 12, 19, 21, 4, 33, 120).unwrap(),
+                    ),
+                )
+                .map_err(|_| OperatorError::Failed("proposal".into()))?;
+                propose_text(c, "test.filter", "")
+            },
+        ));
+    })
+    .await;
+    let reason = refused(&fixture).await;
+    assert_eq!(
+        reason,
+        "facet test.filter is a text of 1 to 256 characters with no control characters"
+    );
+}
+
+#[tokio::test]
+async fn a_wrong_kind_names_the_facet_its_type_and_the_kind() {
+    let fixture = Fixture::new(|r| {
+        r.declare_facet(timestamp("test.capture-time"));
+        r.register_operator(op(&["test.capture-time"], |c| {
+            propose_text(c, "test.capture-time", "2026-12-19T21:04:33Z")
+        }));
+    })
+    .await;
+    let reason = refused(&fixture).await;
+    assert_eq!(reason, "facet test.capture-time is a timestamp, not a text");
 }
