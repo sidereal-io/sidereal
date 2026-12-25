@@ -1,0 +1,23 @@
+<!-- Each task makes sense alone. design.md's decisions are cited as "design N". Run every verify command from the repo root. -->
+
+## 1. Shared preview contract
+
+- [ ] 1.1 [medium] `plugin-abi` exports the preview contract of design 1 from a new `preview` module: `PreviewRunner`, `PreviewFailure` with exit statuses 70 to 75, `from_status` and `reason(format)` giving today's reason texts (such as `the FITS image type is not supported` for `FITS`), `MAX_PREVIEW_SIDE` with `check_preview_sides`, `PreviewInput`, `PreviewColor`, `PreviewImage` and `PreviewDecoder`; the status and reason unit tests move here from the image pack (verify: `cd server && cargo test -p sidereal-plugin-abi preview`)
+- [ ] 1.2 [complex] Image previews run through the contract with no change of pixels or reasons: each image format is a `PreviewDecoder` and `Pixels` a `PreviewImage` (design 4); the image pack exports `preview_decoders()` and loses `make_preview`, `encode`, `JobFailure` and `jpeg-encoder`; the server holds the JPEG writer in `preview_jpeg.rs` (design 3), and the helper and `WorkerRunner` find the decoder and its format name by media type in a joined decoder table (design 2); every existing image preview test passes unchanged (verify: `cd server && cargo test -p sidereal-pack-image && cargo test -p sidereal-server --test preview_worker`)
+
+## 2. Astro pack previews [depends-on: 1]
+
+- [ ] 2.1 [parallel] [easy] The fixtures folder holds `mono-16-bzero-8x8.fits` (`BZERO` 32768, `BSCALE` 1, `ROWORDER` `'TOP-DOWN'`, physical value `1,040 × (8y + x)`, 5,760 bytes), its recipe is in the fixtures README, and the recipe test rebuilds it byte for byte, per "Each sample frame is described beside it" (design 8) (verify: `cd server && cargo test -p sidereal-pack-astro --test fixtures`)
+- [ ] 2.2 [medium] The astro header reader reads a primary header from any positioned input, returns the offset of the first data block, and reads signed whole numbers such as `BITPIX` -32; `astro.read-header` keeps its behaviour (design 5) (verify: `cd server && cargo test -p sidereal-pack-astro`)
+- [ ] 2.3 [complex] The FITS decoder from `preview_decoders()` turns a 16-bit mono frame into 8-bit gray rows by the rules of "Frame values are scaled to 8 bits with no brightening", "A BLANK pixel shows black" and "A frame's ROWORDER card decides which row shows at the top", and reads no byte after the last sample (design 6); tested in `tests/preview.rs` through the `PreviewDecoder` trait (verify: `cd server && cargo test -p sidereal-pack-astro --test preview`)
+- [ ] 2.4 [medium] The FITS decoder fails with `Unsupported`, `Invalid`, `Unreadable`, `TooLarge` or `Budget` in the order of design 6, as the specs' requirements for another type, a damaged frame, a failed read, the side limit and the 512 MiB limit say, before it reads any pixel data where the specs require it (verify: `cd server && cargo test -p sidereal-pack-astro --test preview`)
+- [ ] 2.5 [medium] The astro pack registers `astro.make-preview`, which makes previews, lists no facets, accepts exactly `image/fits` and proposes one `image/jpeg` preview per run; `AstroPack::new` takes the runner, the astro tests use a `NoPreviews` runner in `tests/common/`, and `production_registry` passes the one `WorkerRunner` to both packs (design 7) (verify: `cd server && cargo test -p sidereal-pack-astro --test registration && cargo build -p sidereal-server`)
+
+## 3. Server integration [depends-on: 2]
+
+- [ ] 3.1 [easy] A server unit test proves that no media type has two decoders in the joined table and that each pack's preview Operator accepts exactly the media types of that pack's decoders (design 2) (verify: `cd server && cargo test -p sidereal-server --lib preview`)
+- [ ] 3.2 [complex] Through the real helper, `astro.make-preview` gives each fits-frames preview scenario its JPEG or reason, and a frame's preview run shares the one slot and the two-minute deadline with `image.make-preview`; tested in `tests/preview_worker.rs` with an astro registry (verify: `cd server && cargo test -p sidereal-server --test preview_worker`)
+- [ ] 3.3 [medium] The `processed` goal names `astro.make-preview` after `image.make-preview`, so an uploaded `m42.fits` gets a `preview_url` that serves an 8 by 8 JPEG, `float.fits` needs attention with `the FITS image type is not supported`, and a PNG gets no `astro.make-preview` run; update the existing frame scenarios in `tests/assets.rs` that expect no preview (verify: `cd server && cargo test -p sidereal-server --test assets fits`)
+- [ ] 3.4 [medium] Every requirement in this change's `specs/` has at least one black-box or invariant test, and the whole gate passes (verify: `mise run check`)
+
+## Deviations Ledger
