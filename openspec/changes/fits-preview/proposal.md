@@ -66,9 +66,11 @@ None.
   `server/crates/server` (`preview.rs`, `preview_worker.rs` and
   `assets.rs`: decoder dispatch by media type, the JPEG writer, the
   goal's Operator list).
-- **Public contract:** `plugin-abi` gains public preview types. Packs
-  that use `sidereal_pack_image::preview` today, which are the server and
-  its tests only, move to the `plugin-abi` names.
+- **Public contract:** `plugin-abi` gains public preview types. The code
+  that uses `sidereal_pack_image::preview` today, which is the server, its
+  tests and the image pack's own test runner
+  (`packs/image/tests/common/runner.rs`), moves to the `plugin-abi`
+  names.
 - **Dependencies:** `jpeg-encoder` becomes a normal dependency of the
   server, which has it as a dev-dependency today. The image pack keeps it
   as a dev-dependency only, for the test input its JPEG tests build. No

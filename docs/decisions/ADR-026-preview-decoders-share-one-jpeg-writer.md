@@ -38,6 +38,12 @@ and writes every JPEG with one writer.
 
 - A new format, or a new pack, adds a decoder only. The JPEG settings,
   the encoder dependency and the row streaming live in one place.
+- A decoder decodes the whole image into memory within the budget, and
+  the writer then reads its rows from memory. A row read cannot fail. An
+  image over the memory limit cannot stream from the stored file through
+  this contract. To do that later, the decoder and image traits must
+  change: the image must keep its input and report a failed row read,
+  and the JPEG writer must handle that failure.
 - Stretching and colour work for later formats build on the same rows:
   a pack changes what its rows hold, not how a JPEG is written.
 - The plugin contract grows by three traits, two enums, a constant and

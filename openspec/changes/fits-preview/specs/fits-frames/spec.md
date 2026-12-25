@@ -211,7 +211,7 @@ The preview runs of the astro pack and of the image pack SHALL run one at
 a time, through one preview slot, and each SHALL have the two-minute time
 limit of image previews.
 
-#### Scenario: A frame waits for an image's preview
+#### Scenario: An image's preview waits for a frame's preview
 - **WHEN** core runs `image.make-preview` over a stored PNG version while a run of `astro.make-preview` holds the preview slot
 - **THEN** the PNG's run begins to copy its input only after the frame's run has released the slot
 

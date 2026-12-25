@@ -157,7 +157,8 @@ image scenarios and their assertions, not the test code's calls.
 implementation for `AssetContext` (the header Operator, with the
 cancellation check it has today) and one for `dyn Candidate` (the
 helper). It returns the values and the offset of the first data block:
-the block after the one that holds `END`. A new `integer` reader accepts
+the block after the one that holds `END`. A new `integer` reader returns
+an `i64` and accepts
 one leading `+` or `-`, for `BITPIX`, `NAXIS` and `BLANK`.
 
 ### 6. The FITS decoder keeps 8-bit shown values
@@ -173,9 +174,15 @@ one leading `+` or `-`, for `BITPIX`, `NAXIS` and `BLANK`.
 3. An axis length that is not whole or is less than 1, or a `BZERO`,
    `BSCALE` or `BLANK` value of the wrong kind: `Invalid`. An axis length
    that is whole and above 65,500 is not `Invalid`; step 4 gives
-   `TooLarge`.
+   `TooLarge`. This includes a length above `u32::MAX`: the decoder
+   compares each length with 65,500 as an `i64` before it narrows it to
+   `u32` for `check_preview_sides`, so a failed narrowing never becomes
+   `Invalid`.
 4. `check_preview_sides`, then `NAXIS1 × NAXIS2 ≤ budget` (checked
    multiply): `TooLarge` or `Budget`. No pixel data has been read yet.
+   Then, when `data offset + 2 × NAXIS1 × NAXIS2` is more than the
+   input's `size`, the frame is short: `Invalid`, with no pixel buffer
+   reserved and no pixel data read.
 5. Reserves the pixel buffer once, with `Vec::with_capacity(NAXIS1 ×
    NAXIS2)`, so that it never grows. The helper's `realloc` holds the old
    and the new block together, which a growing buffer would count twice
@@ -184,8 +191,10 @@ one leading `+` or `-`, for `BITPIX`, `NAXIS` and `BLANK`.
    `BZERO`, `BSCALE`, clip, scale, round), then reads the data in 64 KiB
    chunks and stores one byte per pixel. The last chunk ends at the last
    sample, `data offset + 2 × NAXIS1 × NAXIS2`, so the decoder reads no
-   byte after it. A short read is `Invalid`; a failed read is
-   `Unreadable`.
+   byte after it. `Candidate::read_at` can return fewer bytes than asked
+   for, so the decoder calls it again until the chunk is full. A sample
+   can be split across two calls. `Ok(0)` before the last sample is
+   `Invalid`; an `Err` is `Unreadable`.
 6. `row(y)` returns stored row `y`, or row `height − 1 − y` when
    `ROWORDER` is `BOTTOM-UP`.
 
