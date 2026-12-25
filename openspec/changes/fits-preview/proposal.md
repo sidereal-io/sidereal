@@ -17,6 +17,8 @@ its first preview. It is half of the exit demonstration of #357.
   `NAXIS` 2, uncompressed (D2). It applies `BZERO` and `BSCALE`, then
   scales each value to 8 bits as a 16-bit TIFF is scaled today, with no
   brightening. A `BLANK` pixel and a negative value show black (D3).
+  With a `ROWORDER` card of `BOTTOM-UP`, the first stored row shows at
+  the bottom; otherwise it shows at the top (D6).
 - Any other frame fails its preview run with
   `the FITS image type is not supported` (D2). A damaged or short frame
   fails with `the FITS image could not be decoded`, and a failed read
