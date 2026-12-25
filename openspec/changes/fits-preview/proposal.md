@@ -32,9 +32,10 @@ its first preview. It is half of the exit demonstration of #357.
   gray or RGB rows. The helper in the server picks the pack's decoder by
   media type and holds the one JPEG writer for every pack. The image pack
   keeps its decoders and its scaling and loses its JPEG writer. This is a
-  public contract change. The contract stays open to change until M2. A new
-  ADR records the choice with status Proposed, so that the pull request
-  can debate it before it is accepted.
+  public contract change, so `ABI_VERSION` goes from 6 to 7. The contract
+  stays open to change until M2. A new ADR records the choice with status
+  Proposed, so that the pull request can debate it before it is accepted.
+  The build starts only after a person accepts it (D7).
 - The astro pack's fixtures gain the frames that the tests need, each
   with a recipe in the fixtures README (D5).
 
@@ -52,6 +53,8 @@ None.
   frames.
 - `processing-goals`: the `processed` goal names `astro.make-preview` as
   its last Operator.
+- `asset-library`: a frame's list entry carries its preview's URL, not
+  `null`.
 
 ## Impact
 
@@ -66,8 +69,10 @@ None.
 - **Public contract:** `plugin-abi` gains public preview types. Packs
   that use `sidereal_pack_image::preview` today, which are the server and
   its tests only, move to the `plugin-abi` names.
-- **Dependencies:** `jpeg-encoder` moves from the image pack to the
-  server. No new crate. No C library: the FITS decoder is plain Rust
+- **Dependencies:** `jpeg-encoder` becomes a normal dependency of the
+  server, which has it as a dev-dependency today. The image pack keeps it
+  as a dev-dependency only, for the test input its JPEG tests build. No
+  new crate. No C library: the FITS decoder is plain Rust
   inside the helper's bounded heap.
 - **Data:** no schema change and no migration. A frame uploaded before
   this change keeps a satisfied goal with no preview, as for any goal

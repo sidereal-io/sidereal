@@ -40,8 +40,10 @@ and writes every JPEG with one writer.
   the encoder dependency and the row streaming live in one place.
 - Stretching and colour work for later formats build on the same rows:
   a pack changes what its rows hold, not how a JPEG is written.
-- The plugin contract grows by four traits, an enum and a constant, and
-  third-party authors may come to depend on them. A change to them is a
+- The plugin contract grows by three traits, two enums, a constant and
+  a function, and third-party authors may come to depend on them. The
+  decoder reads its input through the contract's existing candidate
+  trait. A change to them is a
   public contract change.
 - Each pack's preview Operator must accept exactly the media types its
   decoders handle, and no media type may have two decoders. Neither

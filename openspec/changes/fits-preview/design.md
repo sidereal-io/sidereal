@@ -83,13 +83,17 @@ root, holds:
 | `PreviewRunner` | Moved unchanged from the image pack. |
 | `PreviewFailure` | `JobFailure`, renamed for a public name. Same six variants and exit statuses 70 to 75. `reason(self, format: &str)` takes the format name, such as `FITS`, instead of a media type. |
 | `MAX_PREVIEW_SIDE`, `check_preview_sides` | The 65,500-pixel side limit and its check, moved from the image pack. |
-| `PreviewInput` | One positioned read (`read_at`) and the input's `size`. |
 | `PreviewColor` | `Gray` or `Rgb`. |
 | `PreviewImage` | A decoded image: `width`, `height`, `color`, and `row(y, out)`, which fills one top-to-bottom row of 8-bit samples (1 or 3 per pixel). |
-| `PreviewDecoder` | `media_type`, `format_name`, and `decode(input, budget)`, which returns a `PreviewImage` or a `PreviewFailure`. |
+| `PreviewDecoder` | `media_type`, `format_name`, and `decode(input: &mut dyn Candidate, budget)`, which returns a `PreviewImage` or a `PreviewFailure`. |
 
-A decoder owns its own checks, in the order the specs give: type, then
-sides, then budget, then pixels. Alternatives (options A and C) are in the
+A decoder reads its input through the existing `Candidate` trait, which
+already gives `size` and a positioned `read_at`. A second trait with the
+same two methods would add nothing. A decoder owns its own checks, in the
+order the specs give: type, then sides, then budget, then pixels.
+
+The contract changes, so `ABI_VERSION` goes from 6 to 7, with a line in
+its version list. Alternatives (options A and C) are in the
 ADR. This is the decision the pull request debates; the rest of the
 design follows it.
 
@@ -101,6 +105,12 @@ one table. The helper finds a decoder by its media-type argument; with no
 match it fails with `PreviewFailure::Invalid`, as today. `WorkerRunner`
 finds the format name for a reason in the same table, and uses `image`
 when it finds none.
+
+The Operator copies the whole stored file to the helper, as it does
+today. The rules that limit reads, "no byte after the last sample" and
+"no pixel data over the memory limit", apply to the decoder in the
+helper, so its tests assert them through the `PreviewDecoder` trait with
+a counting `Candidate`.
 
 A server unit test checks that no media type appears twice in the table
 and that each pack's preview Operator accepts exactly the media types of
@@ -114,26 +124,38 @@ a runner the helper does not have.
 
 `encode` and its `Rows` adapter move from the image pack to a new server
 module, `server/src/preview_jpeg.rs`, and take a `&dyn PreviewImage`.
-`fill_buffers` asks the image for one row into a scratch buffer and passes
-it to the encoder. Quality 90, baseline, 4:4:4, luma for gray. The
-`jpeg-encoder` dependency moves from the image pack to the server's normal
-dependencies (it is already a dev-dependency there).
+Before it writes, it runs `check_preview_sides` on the image's width and
+height and fails with `TooLarge` on a breach, so a decoder that skips the
+check cannot reach the encoder with a side over 65,500. `fill_buffers`
+asks the image for one row into a scratch buffer and passes it to the
+encoder. Quality 90, baseline, 4:4:4, luma for gray. `jpeg-encoder`
+becomes a normal dependency of the server (it is a dev-dependency there
+today).
 
 ### 4. The image pack adapts its formats; its pixels stay
 
 `Pixels` implements `PreviewImage`: `row` runs the existing `to_8_bits`
 over one row, so alpha over black and every scaling rule stay in the
 pack. Each `ImageFormat` gets a small `PreviewDecoder` wrapper that calls
-`render_preview` through an adapter from `PreviewInput` to the internal
+`render_preview` through an adapter from `Candidate` to the internal
 `ImageInput`. `make_preview`, `render`, `encode`, `JobFailure` and
 `MAX_SIDE` leave the pack; `MakePreview` keeps its id and behaviour and
 takes the runner from `plugin-abi`.
+
+The pack's unit tests that call `preview::render` today
+(`formats/tiff.rs` and `measured_preview` in `src/testing.rs`) call
+`PreviewDecoder::decode` and read rows with `PreviewImage::row` instead.
+Their inputs and expected values stay. `formats/jpeg.rs` builds its test
+input with `jpeg-encoder`, so the image pack keeps that crate as a
+dev-dependency. `tests/preview_worker.rs` in the server imports
+`PreviewRunner` from `plugin-abi`. "Unchanged" in the tasks means the
+image scenarios and their assertions, not the test code's calls.
 
 ### 5. The astro header reader reads any positioned input
 
 `header::read_values` takes an internal `Input` trait with an
 implementation for `AssetContext` (the header Operator, with the
-cancellation check it has today) and one for `dyn PreviewInput` (the
+cancellation check it has today) and one for `dyn Candidate` (the
 helper). It returns the values and the offset of the first data block:
 the block after the one that holds `END`. A new `integer` reader accepts
 one leading `+` or `-`, for `BITPIX`, `NAXIS` and `BLANK`.
@@ -148,13 +170,22 @@ one leading `+` or `-`, for `BITPIX`, `NAXIS` and `BLANK`.
    and `ROWORDER`. A missing `END` or a read failure ends here.
 2. `BITPIX` or `NAXIS` missing or not whole: `Invalid`. Whole but not 16
    and 2: `Unsupported`.
-3. Axis lengths, `BZERO`, `BSCALE` and `BLANK` checked: `Invalid`.
+3. An axis length that is not whole or is less than 1, or a `BZERO`,
+   `BSCALE` or `BLANK` value of the wrong kind: `Invalid`. An axis length
+   that is whole and above 65,500 is not `Invalid`; step 4 gives
+   `TooLarge`.
 4. `check_preview_sides`, then `NAXIS1 × NAXIS2 ≤ budget` (checked
-   multiply): `TooLarge` or `Budget`.
-5. Builds a 65,536-entry lookup table from stored sample to shown value
-   (step 1 of the spec's rule for `BLANK`, then `BZERO`, `BSCALE`, clip,
-   scale, round), then reads the data in 64 KiB chunks and stores one byte
-   per pixel. A short read is `Invalid`; a failed read is `Unreadable`.
+   multiply): `TooLarge` or `Budget`. No pixel data has been read yet.
+5. Reserves the pixel buffer once, with `Vec::with_capacity(NAXIS1 ×
+   NAXIS2)`, so that it never grows. The helper's `realloc` holds the old
+   and the new block together, which a growing buffer would count twice
+   against the budget. Builds a 65,536-entry lookup table from stored
+   sample to shown value (step 1 of the spec's rule for `BLANK`, then
+   `BZERO`, `BSCALE`, clip, scale, round), then reads the data in 64 KiB
+   chunks and stores one byte per pixel. The last chunk ends at the last
+   sample, `data offset + 2 × NAXIS1 × NAXIS2`, so the decoder reads no
+   byte after it. A short read is `Invalid`; a failed read is
+   `Unreadable`.
 6. `row(y)` returns stored row `y`, or row `height − 1 − y` when
    `ROWORDER` is `BOTTOM-UP`.
 
@@ -188,8 +219,10 @@ built in the test from cards, with a small builder in the test code.
   → The existing tests assert `the TIFF image type is not supported` and
   the PNG and JPEG reasons; keep them unchanged.
 - [`plugin-abi` gains a contract that the debate may reject] → The ADR is
-  Proposed. Options A and C reuse most of the decoder and fixture work,
-  so a change of option moves code but does not redo it.
+  Proposed, and the build starts only after a person accepts it (D7). If
+  the debate picks option A or C, the plan is revised before the build.
+  Those options reuse most of the decoder and fixture work, so a change of
+  option moves code but does not redo it.
 - [Two packs claim one media type, and the helper picks the wrong
   decoder] → The server unit test in decision 2.
 - [The generalised header reader changes the header Operator] → The

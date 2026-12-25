@@ -36,11 +36,12 @@ first image, uncropped and unscaled.
 ### Requirement: The preview Operator decodes the first image of a 16-bit mono frame
 
 The preview Operator SHALL decode a frame whose primary header gives
-`BITPIX` 16 and `NAXIS` 2. It SHALL read the pixel data that starts at the
-first 2,880-byte block after the block that holds the `END` card, as
-`NAXIS1` × `NAXIS2` big-endian signed 16-bit samples, row by row. It SHALL
-read no byte after the last sample: a later image, a table or missing
-padding at the end of the last block SHALL NOT change the preview.
+`BITPIX` 16 and `NAXIS` 2. Its decoder, which runs in the preview helper,
+SHALL read the pixel data that starts at the first 2,880-byte block after
+the block that holds the `END` card, as `NAXIS1` × `NAXIS2` big-endian
+signed 16-bit samples, row by row. The decoder SHALL read no byte after
+the last sample: a later image, a table or missing padding at the end of
+the last block SHALL NOT change the preview.
 
 #### Scenario: A frame followed by an extension
 - **WHEN** core runs `astro.make-preview` over a stored version of `mono-16-8x8.fits` with a second header and data unit of 4 by 4 pixels appended
@@ -57,8 +58,8 @@ padding at the end of the last block SHALL NOT change the preview.
 ### Requirement: Frame values are scaled to 8 bits with no brightening
 
 The preview Operator SHALL turn each stored sample `s` into the physical
-value `v = BZERO + BSCALE × s`, with `BZERO` 0 and `BSCALE` 1 when the
-header has no card for it. It SHALL take `v` below 0 as 0 and `v` above
+value `v = BZERO + BSCALE × s`. When the header has no `BZERO` card,
+`BZERO` SHALL be 0. When it has no `BSCALE` card, `BSCALE` SHALL be 1. It SHALL take `v` below 0 as 0 and `v` above
 65,535 as 65,535, and SHALL show `v × 255 / 65,535`, rounded to the
 nearest whole number. It SHALL apply no other change of brightness or
 contrast, so a frame with `BZERO` 32768 shows as a 16-bit TIFF does.
@@ -116,7 +117,7 @@ SHALL NOT flip or turn the image in any other way.
 ### Requirement: A frame of another type fails the preview run
 
 When a frame's `BITPIX` and `NAXIS` are whole numbers but `BITPIX` is not
-16 or `NAXIS` is not 2, the preview Operator SHALL decode no pixel. Core
+16 or `NAXIS` is not 2, the preview's decoder SHALL decode no pixel. Core
 SHALL record its run `failed` with the reason
 `the FITS image type is not supported`, and commit no Asset. This reason
 SHALL win over the damaged-frame reason when other cards are also
@@ -183,7 +184,7 @@ commit no Asset.
 ### Requirement: A frame's preview sides fit a JPEG
 
 A frame's preview SHALL have at most 65,500 pixels on each side. For a
-wider or taller frame, the preview Operator SHALL decode no pixel, and
+wider or taller frame, the preview's decoder SHALL decode no pixel, and
 core SHALL record its run `failed` with the reason
 `the image is wider or taller than a browser-ready JPEG can hold`. This
 check SHALL come before the memory limit.
@@ -196,8 +197,8 @@ check SHALL come before the memory limit.
 
 The preview Operator SHALL limit each decode of a frame to 512 MiB
 (536,870,912 bytes). When the preview's pixels, `NAXIS1` × `NAXIS2`
-bytes, do not fit, it SHALL fail the run before it reads any pixel data,
-and core SHALL record it `failed` with the reason
+bytes, do not fit, the preview's decoder SHALL stop before it reads any
+pixel data, and core SHALL record the run `failed` with the reason
 `the image needs more than 512 MiB to decode`.
 
 #### Scenario: A frame over the memory limit
@@ -282,3 +283,24 @@ frame as capture programs write one.
 #### Scenario: The unsigned sample frame
 - **WHEN** a test reads `mono-16-bzero-8x8.fits`
 - **THEN** it is 5,760 bytes long, its header cards give `BITPIX` 16, `NAXIS` 2, `NAXIS1` 8, `NAXIS2` 8, `BZERO` 32768, `BSCALE` 1 and `ROWORDER` `'TOP-DOWN'`, the physical value at column `x` and row `y` is `1,040 × (8y + x)`, and the `astro.fits` Source accepts it
+
+### Requirement: Upload records a frame's width and height
+
+The processing goal of each new version SHALL run `astro.read-header` over
+that version, after the image pack's header Operator and before the image
+pack's preview Operator, started by the uploading administrator. For a PNG,
+JPEG or TIFF, `astro.read-header` SHALL count as done without a run.
+
+#### Scenario: A frame's dimensions after upload
+- **WHEN** Nova uploads the sample frame as `m42.fits`, and its goal is carried out
+- **THEN** reading that Asset returns `image.width` 8 and `image.height` 8, each labelled and with the unit `pixels`
+- **AND** one operation run of `astro.read-header` exists for its version, with outcome `succeeded`, started by Nova
+
+#### Scenario: A frame whose header cannot be read
+- **WHEN** Nova uploads `bad.fits`, a file whose first card is the sample frame's first card and whose header gives `NAXIS` 1, and its goal is carried out
+- **THEN** the upload answers 201, the goal is `needs_attention` with the two messages `the FITS header could not be read` and `the FITS image type is not supported`, in that order
+- **AND** reading the Asset returns its `image.file-size` and no `image.width` or `image.height`
+
+#### Scenario: A PNG's upload
+- **WHEN** Nova uploads `nebula.png`, and its goal is carried out
+- **THEN** no run of `astro.read-header` exists for its version, and its `image.width` provenance names `image.read-header`
