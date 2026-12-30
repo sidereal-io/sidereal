@@ -141,6 +141,11 @@ authorised to propose. Core owns validation and persistence.
 
 ## AssetContext and execution model
 
+> **Under discussion.** [ADR-027](./decisions/ADR-027-pack-boundaries-and-shared-format-readers.md)
+> proposes host-supplied format readers for Operators that need decoded samples.
+> The current plugin contract provides no such reader. A Source can still
+> recognize a file independently of support for decoding its pixels.
+
 Every invocation receives a run-scoped `AssetContext`. It exposes only approved capabilities:
 
 - **Asset and immutable-version handles**, plus approved metadata and facets.

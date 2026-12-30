@@ -143,8 +143,8 @@ facet query rather than bespoke schema. → [ADR-008](./decisions/ADR-008-facet-
 
 ## Architecture decisions
 
-Each decision has an ADR in [`docs/decisions/`](./decisions/) with the full context, options, and
-rationale. All are **Accepted** except ADR-012 (scripting engine), which stays Proposed pending its spike.
+The table highlights selected decisions. See the [full decision directory](./decisions/)
+for each record’s status, alternatives and rationale.
 
 | ADR | Decision | Status |
 |---|---|---|
@@ -160,6 +160,7 @@ rationale. All are **Accepted** except ADR-012 (scripting engine), which stays P
 | [010](./decisions/ADR-010-migration-strategy.md) | Migration strategy | Accepted (clean break + one-way importer) |
 | [011](./decisions/ADR-011-storage-tree-layout.md) | Storage tree layout & cross-filesystem moves | Accepted (Option B — BLAKE3 internal object store) |
 | [012](./decisions/ADR-012-embedded-scripting-engine.md) | Embedded scripting engine | **Proposed** — Rhai, pending spike |
+| [027](./decisions/ADR-027-pack-boundaries-and-shared-format-readers.md) | Domain packs and shared format readers | **Proposed** |
 
 **ADR-001 and ADR-007 are coupled** — the execution profile says how code runs; grants and
 `AssetContext` say what it may do. Neither is complete without the other.
